@@ -48,15 +48,6 @@ spring:
         enabled: ${REDIS_SSL_ENABLED:false}
       timeout: 3000ms
 
-  # ==============================================================================
-  # 4. AUTH & SECURITY SERVICE (Clerk OAuth2)
-  # ==============================================================================
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          issuer-uri: ${CLERK_ISSUER_URI:}
-
   devtools:
     restart:
       enabled: true
@@ -67,8 +58,13 @@ spring:
         - src/main/resources
 
 # ==============================================================================
-# CLERK SERVICE CONFIGURATION
+# 4. AUTH & SECURITY SERVICE (Clerk JWT/JWKS + Svix Webhook) — see SecurityConfig
 # ==============================================================================
+app:
+  clerk:
+    issuer-uri: ${CLERK_ISSUER_URI:}         # vd: https://<your-app>.clerk.accounts.dev
+    secret-key: ${CLERK_SECRET_KEY:}         # sk_... — Clerk Backend API, dùng cho JIT provisioning
+    webhook-secret: ${CLERK_WEBHOOK_SECRET:} # whsec_... — Signing secret của endpoint /api/v1/webhooks/clerk
 
 springdoc:
   api-docs:
