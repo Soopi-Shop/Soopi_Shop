@@ -1,9 +1,10 @@
-import { ClerkProvider } from '@clerk/react'
+import { ClerkProvider, useAuth } from '@clerk/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { AuthContext } from './hooks/useAuthContext.ts'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,13 +29,24 @@ if (!isClerkConfigured) {
   )
 }
 
+function AuthProviderWrapper({ children }: { children: React.ReactNode }) {
+  const { getToken } = useAuth();
+  return (
+    <AuthContext.Provider value={{ getToken }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isClerkConfigured && PUBLISHABLE_KEY ? (
       <ClerkProvider publishableKey={PUBLISHABLE_KEY}>
-        <QueryClientProvider client={queryClient}>
-          <App />
-        </QueryClientProvider>
+        <AuthProviderWrapper>
+          <QueryClientProvider client={queryClient}>
+            <App />
+          </QueryClientProvider>
+        </AuthProviderWrapper>
       </ClerkProvider>
     ) : (
       <QueryClientProvider client={queryClient}>
