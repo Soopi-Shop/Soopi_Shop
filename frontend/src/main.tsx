@@ -32,7 +32,7 @@ if (!isClerkConfigured) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isClerkConfigured && PUBLISHABLE_KEY ? (
-      <ClerkProvider publishableKey={PUBLISHABLE_KEY}>
+      <ClerkProvider publishableKey={PUBLISHABLE_KEY} signInFallbackRedirectUrl="/" signUpFallbackRedirectUrl="/">
         <QueryClientProvider client={queryClient}>
           <AuthProviderWrapper>
             <App />

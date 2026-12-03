@@ -61,6 +61,19 @@ Khi thiếu publishable key hoặc dùng giá trị mẫu, trang chủ chạy �
 
 Backend trên `main` (sau PR #4) đã thực thi RBAC trong `SecurityConfig`: `/api/v1/admin/**` yêu cầu ADMIN; `/api/v1/staff/**` yêu cầu STAFF hoặc ADMIN. `ClerkJwtAuthenticationConverter` lấy role từ `users.role` trong DB, không lấy từ Clerk token/metadata. Guard frontend chỉ kiểm soát giao diện; backend vẫn quyết định quyền của mỗi request. Khi chạy nhánh này độc lập, cần backend đã có các thay đổi của PR #4 để endpoint profile hoạt động.
 
+### Phạm vi N1-27 và luồng xác thực
+
+Task gồm Header, Footer, Navigation, Sidebar Admin responsive và đăng ký/đăng nhập/đăng xuất qua Clerk; không yêu cầu một trang tài khoản tự xây riêng. Header có nút Đăng ký và Đăng nhập mở modal Clerk. Khi đã đăng nhập, người dùng có UserButton và nút Đăng xuất ở cả cửa hàng và khu vực admin. Clerk hiển thị lỗi xác thực trong form; lỗi đăng xuất được hiển thị bằng thông báo trên trang.
+
+Lỗi API 401, 403, lỗi máy chủ và lỗi kết nối có thông báo tiếng Việt trên giao diện. Khi tải profile thất bại, người dùng có thể nhấn Thử lại. Khách chưa đăng nhập và tài khoản không có quyền nhận được giải thích ngay tại trang quản trị, thay vì bị chuyển trang mà không có thông báo.
+
+### Xác minh giao diện và điều kiện nghiệm thu
+
+- Đã kiểm tra trình duyệt ở các chiều rộng 320, 375, 768 và 1440 px: không tràn ngang; sidebar mobile mở/đóng và tự đóng khi chọn link.
+- Đã kiểm tra với Clerk/API giả lập: nút đăng ký/đăng nhập yêu cầu modal, đăng xuất thành công/thất bại, lỗi profile 401/503, thử lại sau lỗi và chặn tài khoản không có quyền từ DB.
+- `npm test` kiểm tra role từ DB, cache theo phiên, JWT và thông báo lỗi. `npm run build` và `npm run lint` kiểm tra mã nguồn.
+- **Chưa nghiệm thu xác thực thật:** môi trường local đang dùng khóa Clerk mẫu. Trước khi đóng task, cấu hình publishable key thật, bật phương thức đăng ký trong Clerk và chạy backend có PR #4. Kiểm tra đăng ký (kèm xác minh email nếu được bật), đăng nhập, đăng xuất trên desktop/mobile; xác nhận request `/api/v1/users/me` có Bearer token và tài khoản ADMIN trong DB vào được `/admin`. Không đưa token, mật khẩu hoặc mã xác minh vào log hay commit.
+
 ---
 
 ## 💻 Hướng dẫn chạy với NPM
@@ -97,6 +110,7 @@ Backend trên `main` (sau PR #4) đã thực thi RBAC trong `SecurityConfig`: `/
 | `npm run dev` | Khởi chạy Vite dev server hỗ trợ Hot Module Replacement (HMR) |
 | `npm run build` | Kiểm tra kiểu TypeScript và build ứng dụng tối ưu vào thư mục `dist/` |
 | `npm run lint` | Chạy bộ linter Oxlint kiểm tra lỗi mã nguồn |
+| `npm test` | Chạy các test xác thực, phân quyền, JWT và thông báo lỗi |
 | `npm run preview` | Khởi chạy server local để xem trước bản build từ `dist/` |
 
 ---

@@ -5,6 +5,9 @@ interface AuthContextType {
   isLoaded: boolean;
   isSignedIn: boolean;
   isAdmin: boolean;
+  profileError: string | null;
+  retryProfile: () => void;
+  isRetryingProfile: boolean;
   getToken: () => Promise<string | null>;
 }
 
@@ -13,6 +16,9 @@ export const AuthContext = createContext<AuthContextType>({
   isLoaded: true,
   isSignedIn: false,
   isAdmin: false,
+  profileError: null,
+  retryProfile: () => {},
+  isRetryingProfile: false,
   getToken: async () => null,
 });
 

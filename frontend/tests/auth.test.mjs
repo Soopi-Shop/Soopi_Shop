@@ -24,6 +24,7 @@ let MainLayout;
 let api;
 let loadCurrentUser;
 let client;
+let feedback;
 
 before(async () => {
   server = await createServer({
@@ -37,7 +38,8 @@ before(async () => {
       transform(code, id) {
         const path = id.replaceAll('\\', '/');
         if (path.endsWith('/components/AuthProviderWrapper.tsx') ||
-            path.endsWith('/components/AuthSync.tsx')) {
+            path.endsWith('/components/AuthSync.tsx') ||
+            path.endsWith('/components/AuthActions.tsx')) {
           code = code.replace("from '@clerk/react'", "from 'virtual:test-clerk'");
         }
         if (path.endsWith('/components/AuthSync.tsx')) {
@@ -51,8 +53,15 @@ before(async () => {
       load(id) {
         if (id === '\0virtual:test-clerk') {
           return `
+            import { createElement } from 'react';
             export const useAuth = () => globalThis.__soopiAuthTest.auth;
-            export const useUser = () => globalThis.__soopiAuthTest.user;
+            export const useClerk = () => ({ signOut: async () => {} });
+            export const ClerkFailed = () => null;
+            export const Show = ({ when, children }) =>
+              (when === 'signed-in') === globalThis.__soopiAuthTest.auth.isSignedIn ? children : null;
+            export const SignInButton = ({ children }) => children;
+            export const SignUpButton = ({ children }) => children;
+            export const UserButton = () => createElement('button', null, 'Tài khoản');
           `;
         }
         if (id === '\0virtual:test-effects') {
@@ -71,6 +80,7 @@ before(async () => {
   ({ MainLayout } = await server.ssrLoadModule('/src/layouts/MainLayout.tsx'));
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
   ({ loadCurrentUser } = await server.ssrLoadModule('/src/lib/currentUser.ts'));
+  feedback = await server.ssrLoadModule('/src/lib/apiFeedback.ts');
 });
 
 const cleanupEffects = () => {
@@ -79,6 +89,7 @@ const cleanupEffects = () => {
 
 beforeEach(() => {
   cleanupEffects();
+  feedback.clearApiError();
   client?.clear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['current-user', 'session-admin'], { role: 'ADMIN', status: 'ACTIVE' });
@@ -140,7 +151,67 @@ for (const [name, auth, profile, allowed, loading] of [
 test('profile API failure denies admin even with previously cached ADMIN data', () => {
   const query = client.getQueryCache().find({ queryKey: ['current-user', 'session-admin'] });
   query.setState({ status: 'error', error: new Error('API unavailable') });
-  assert.doesNotMatch(renderAdmin(), /Admin Products/);
+  const html = renderAdmin();
+  assert.doesNotMatch(html, /Admin Products/);
+  assert.match(html, /role="alert"/);
+  assert.match(html, /thử lại/i);
+});
+
+test('guest admin access explains sign-in and provides registration', () => {
+  state.auth.isSignedIn = false;
+  const html = renderAdmin();
+  assert.match(html, /Vui lòng đăng nhập bằng tài khoản quản trị/);
+  assert.match(html, /Đăng ký/);
+  assert.match(html, /Đăng nhập/);
+});
+
+test('non-admin access explains denied permission', () => {
+  client.setQueryData(['current-user', 'session-admin'], { role: 'CUSTOMER', status: 'ACTIVE' });
+  assert.match(renderAdmin(), /Bạn không có quyền truy cập trang quản trị/);
+});
+
+for (const [status, expected] of [
+  [401, /Phiên đăng nhập đã hết hạn/],
+  [403, /không có quyền truy cập/],
+  [503, /Máy chủ đang gặp sự cố/],
+  [undefined, /Không thể kết nối/],
+]) {
+  test(`API error ${status ?? 'network'} produces readable feedback`, async () => {
+    await assert.rejects(api.get('/test', {
+      adapter: async (config) => {
+        throw { isAxiosError: true, config, response: status ? { status } : undefined };
+      },
+    }));
+    assert.match(feedback.getApiError(), expected);
+    feedback.clearApiError();
+    assert.equal(feedback.getApiError(), null);
+  });
+}
+
+test('profile errors are handled inline without a duplicate global notice', async () => {
+  await assert.rejects(api.get('/users/me', {
+    notifyOnError: false,
+    adapter: async (config) => { throw { isAxiosError: true, config, response: { status: 401 } }; },
+  }));
+  assert.equal(feedback.getApiError(), null);
+});
+
+test('cancelled requests do not display an API error', async () => {
+  await assert.rejects(api.get('/test', {
+    adapter: async () => { throw { __CANCEL__: true }; },
+  }));
+  assert.equal(feedback.getApiError(), null);
+});
+
+test('API feedback notifies mounted subscribers and supports cleanup', () => {
+  let updates = 0;
+  const unsubscribe = feedback.subscribeApiErrors(() => { updates++; });
+  feedback.showApiError('Lỗi kết nối');
+  feedback.clearApiError();
+  assert.equal(updates, 2);
+  unsubscribe();
+  feedback.showApiError('Lỗi khác');
+  assert.equal(updates, 2);
 });
 
 test('current user request uses API v1, a fresh JWT, and the response envelope', async () => {

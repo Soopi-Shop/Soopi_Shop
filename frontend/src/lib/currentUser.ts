@@ -15,6 +15,7 @@ export const loadCurrentUser = async (
 
   const response = await api.get<{ success: boolean; data: CurrentUser }>('/users/me', {
     signal,
+    notifyOnError: false,
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.data.success || !response.data.data) {
