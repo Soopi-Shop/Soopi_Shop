@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -21,6 +22,8 @@ import vn.soopishop.common.ErrorCode;
 import vn.soopishop.common.GlobalExceptionHandler;
 import vn.soopishop.common.TraceIdFilter;
 import vn.soopishop.config.SecurityConfig;
+import vn.soopishop.order.OrderController;
+import vn.soopishop.order.OrderService;
 import vn.soopishop.seed.DatabaseSeeder;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
@@ -34,11 +37,16 @@ import java.util.Base64;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -47,7 +55,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * N1-26 acceptance: admin/staff endpoints enforce RBAC on the backend with clear 401/403,
  * locked accounts are refused, webhook is signature-checked. Real security chain, mocked JWT decoder + DB.
  */
-@WebMvcTest(controllers = {UserController.class, ClerkWebhookController.class, SecurityRbacTest.ProbeController.class})
+@WebMvcTest(controllers = {UserController.class, ClerkWebhookController.class, OrderController.class,
+        SecurityRbacTest.ProbeController.class})
 @Import({SecurityConfig.class, ClerkJwtAuthenticationConverter.class, SecurityErrorHandler.class,
         GlobalExceptionHandler.class, TraceIdFilter.class, SecurityRbacTest.ProbeController.class})
 @TestPropertySource(properties = "app.clerk.webhook-secret=" + SecurityRbacTest.WEBHOOK_SECRET)
@@ -57,16 +66,19 @@ class SecurityRbacTest {
 
     @RestController
     static class ProbeController {
-        @GetMapping("/api/v1/admin/probe")
+        @PreAuthorize("hasRole('ADMIN')")
+        @GetMapping("/api/v1/probe/admin-capability")
         String admin() { return "ok"; }
 
-        @GetMapping("/api/v1/staff/probe")
+        @PreAuthorize("hasAnyRole('STAFF', 'ADMIN')")
+        @GetMapping("/api/v1/probe/staff-capability")
         String staff() { return "ok"; }
     }
 
     @Autowired MockMvc mvc;
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean UserAccountService accounts;
+    @MockitoBean OrderService orderService;
     // SoopiShopApplication's CLI runner bean needs these; not part of this slice.
     @MockitoBean DatabaseSeeder seeder;
     @MockitoBean vn.soopishop.verify.DatabaseVerifier dbVerifier;
@@ -96,8 +108,8 @@ class SecurityRbacTest {
                 .andExpect(jsonPath("$.error.code").value("AUTH_UNAUTHORIZED"))
                 .andExpect(jsonPath("$.path").value("/api/v1/users/me"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
-        mvc.perform(get("/api/v1/admin/probe")).andExpect(status().isUnauthorized());
-        mvc.perform(get("/api/v1/staff/probe")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/probe/admin-capability")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/probe/staff-capability")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -112,8 +124,8 @@ class SecurityRbacTest {
 
     @Test
     void customerIsForbiddenFromAdminAndStaff() throws Exception {
-        expect("customer", "/api/v1/admin/probe", 403, "AUTH_FORBIDDEN");
-        expect("customer", "/api/v1/staff/probe", 403, "AUTH_FORBIDDEN");
+        expect("customer", "/api/v1/probe/admin-capability", 403, "AUTH_FORBIDDEN");
+        expect("customer", "/api/v1/probe/staff-capability", 403, "AUTH_FORBIDDEN");
         mvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer customer"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
@@ -122,19 +134,67 @@ class SecurityRbacTest {
 
     @Test
     void staffReachesStaffButNotAdmin() throws Exception {
-        expect("staff", "/api/v1/staff/probe", 200, null);
-        expect("staff", "/api/v1/admin/probe", 403, "AUTH_FORBIDDEN");
+        expect("staff", "/api/v1/probe/staff-capability", 200, null);
+        expect("staff", "/api/v1/probe/admin-capability", 403, "AUTH_FORBIDDEN");
     }
 
     @Test
     void adminReachesBoth() throws Exception {
-        expect("admin", "/api/v1/admin/probe", 200, null);
-        expect("admin", "/api/v1/staff/probe", 200, null);
+        expect("admin", "/api/v1/probe/admin-capability", 200, null);
+        expect("admin", "/api/v1/probe/staff-capability", 200, null);
+    }
+
+    @Test
+    void customerCanReadOnlyCustomerOrderRoutes() throws Exception {
+        expect("customer", "/api/v1/orders", 200, null);
+        verify(orderService).customerOrders(eq("user_customer"), eq(null), eq(0), eq(20));
+        expect("customer", "/api/v1/orders/31", 200, null);
+        verify(orderService).customerOrder("user_customer", 31L);
+    }
+
+    @Test
+    void staffAndAdminCannotUseCustomerOrderReadRoutes() throws Exception {
+        expect("staff", "/api/v1/orders", 403, "AUTH_FORBIDDEN");
+        expect("staff", "/api/v1/orders/31", 403, "AUTH_FORBIDDEN");
+        expect("admin", "/api/v1/orders", 403, "AUTH_FORBIDDEN");
+        expect("admin", "/api/v1/orders/31", 403, "AUTH_FORBIDDEN");
+    }
+
+    @Test
+    void orderStatusChangesRequireStaffOrAdminAnnotation() throws Exception {
+        mvc.perform(put("/api/v1/orders/5/status")
+                        .header("Authorization", "Bearer customer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CONFIRMED\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+        verify(orderService, never()).transition(anyString(), anyLong(), any(), any());
+
+        mvc.perform(put("/api/v1/orders/5/status")
+                        .header("Authorization", "Bearer staff")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CONFIRMED\"}"))
+                .andExpect(status().isOk());
+        verify(orderService).transition(eq("user_staff"), eq(5L), any(), isNull());
+
+        mvc.perform(put("/api/v1/orders/5/status")
+                        .header("Authorization", "Bearer admin")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CONFIRMED\"}"))
+                .andExpect(status().isOk());
+        verify(orderService).transition(eq("user_admin"), eq(5L), any(), isNull());
+    }
+
+    @Test
+    void malformedOrderIdGetsValidationError() throws Exception {
+        mvc.perform(get("/api/v1/orders/not-a-number").header("Authorization", "Bearer customer"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
 
     @Test
     void lockedAccountIsRefusedEvenAsAdmin() throws Exception {
-        expect("locked", "/api/v1/admin/probe", 403, "AUTH_ACCOUNT_LOCKED");
+        expect("locked", "/api/v1/probe/admin-capability", 403, "AUTH_ACCOUNT_LOCKED");
     }
 
     @Test

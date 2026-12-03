@@ -11,6 +11,9 @@ public enum ErrorCode {
     AUTH_ACCOUNT_LOCKED(HttpStatus.FORBIDDEN, "Tài khoản đang bị khóa trên hệ thống, vui lòng liên hệ hỗ trợ"),
     AUTH_FORBIDDEN(HttpStatus.FORBIDDEN, "Bạn không có quyền truy cập chức năng này"),
     AUTH_USER_NOT_SYNCED(HttpStatus.SERVICE_UNAVAILABLE, "Tài khoản đang được đồng bộ, vui lòng thử lại sau giây lát"),
+    ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng"),
+    ORDER_INVALID_TRANSITION(HttpStatus.CONFLICT, "Chuyển đổi trạng thái đơn hàng không hợp lệ"),
+    ORDER_CANCELLATION_NOT_ALLOWED(HttpStatus.CONFLICT, "Đơn hàng không thể hủy ở trạng thái hiện tại"),
     // Not in catalog v1.2 yet (proposed for v1.3): unknown route, so it does not fall into SYS_INTERNAL_ERROR.
     SYS_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy đường dẫn yêu cầu"),
     SYS_METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Phương thức HTTP không được hỗ trợ cho đường dẫn này"),
