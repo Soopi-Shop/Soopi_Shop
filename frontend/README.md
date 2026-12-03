@@ -51,6 +51,16 @@ VITE_API_BASE_URL=http://localhost:8000/api
 
 ---
 
+## Phân quyền giao diện admin
+
+Các route `/admin/*` chờ Clerk tải xong và chỉ hiển thị cho người dùng đã đăng nhập có `publicMetadata.role` bằng `ADMIN`. Thiết lập public metadata này từ Clerk Dashboard hoặc backend đáng tin cậy; không dùng `unsafeMetadata` do client có thể sửa. Tài khoản không có quyền được chuyển về trang chủ.
+
+Khi thiếu publishable key hoặc dùng giá trị mẫu, trang chủ chạy ở chế độ fallback, ẩn các thành phần Clerk và chặn toàn bộ route admin. Axios lấy token còn hiệu lực từ Clerk trước mỗi request, thay vì lưu một JWT cho cả phiên.
+
+Guard này chỉ kiểm soát giao diện. API quản trị phải xác thực JWT và kiểm tra quyền ở backend; `SecurityConfig` hiện tại chưa ánh xạ quyền `ADMIN`, nên cần hoàn thiện trước khi triển khai API quản trị.
+
+---
+
 ## 💻 Hướng dẫn chạy với NPM
 
 ### Yêu cầu hệ thống

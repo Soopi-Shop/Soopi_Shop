@@ -1,21 +1,23 @@
 import { useAuth } from '@clerk/react';
-import { useEffect } from 'react';
-import { setAuthToken } from '../lib/axios';
+import { useLayoutEffect } from 'react';
+import api from '../lib/axios';
 
 export const AuthSync = () => {
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken } = useAuth();
 
-  useEffect(() => {
-    const syncToken = async () => {
-      if (isSignedIn) {
-        const token = await getToken();
-        setAuthToken(token);
+  useLayoutEffect(() => {
+    const interceptor = api.interceptors.request.use(async (config) => {
+      const token = await getToken();
+      if (token) {
+        config.headers.set('Authorization', `Bearer ${token}`);
       } else {
-        setAuthToken(null);
+        config.headers.delete('Authorization');
       }
-    };
-    syncToken();
-  }, [getToken, isSignedIn]);
+      return config;
+    });
+
+    return () => api.interceptors.request.eject(interceptor);
+  }, [getToken]);
 
   return null;
 };

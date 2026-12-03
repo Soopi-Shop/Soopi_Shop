@@ -7,20 +7,6 @@ const api = axios.create({
   },
 });
 
-// Hàm để set token từ bên ngoài (có thể gọi từ AuthContext/Component)
-let authToken: string | null = null;
-export const setAuthToken = (token: string | null) => {
-  authToken = token;
-};
-
-// Request interceptor
-api.interceptors.request.use(async (config) => {
-  if (authToken) {
-    config.headers.Authorization = `Bearer ${authToken}`;
-  }
-  return config;
-});
-
 // Response interceptor
 api.interceptors.response.use(
   (response) => response,
