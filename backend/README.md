@@ -245,7 +245,7 @@ Sau khi ứng dụng khởi động, truy cập các URL sau:
 
 > [!IMPORTANT]
 > Xác thực Clerk JWT + RBAC **luôn bật** (BR-AUTH-02). Không cần token: `GET /api/v1/categories|brands|products/**`, `POST /api/v1/webhooks/clerk` (kiểm tra chữ ký Svix), Swagger và `/actuator/health`.
-> `/api/v1/admin/**` chỉ `ADMIN`; `/api/v1/staff/**` cho `STAFF` và `ADMIN`; còn lại cần đăng nhập. Tài khoản `LOCKED` bị trả `403 AUTH_ACCOUNT_LOCKED`.
+> API được bảo vệ bằng Clerk JWT; quyền truy cập theo vai trò được khai báo tại từng controller method bằng `@PreAuthorize`, không dựa trên tiền tố URL `/admin` hoặc `/staff`. Tài khoản `LOCKED` bị trả `403 AUTH_ACCOUNT_LOCKED`.
 > Thiếu `CLERK_ISSUER_URI` thì app vẫn chạy (seed/verify, API public) nhưng mọi API cần đăng nhập trả `401`.
 >
 > **Đồng bộ user:** Webhook `user.created/updated/deleted` ghi vào bảng `users` (`user.deleted` → khóa `LOCKED`, không xóa cứng).
