@@ -47,14 +47,13 @@ class OrderServiceTest {
     @Test
     void customerCancellationRestocksOnceAndRefundsPaidMockOrder() {
         User customer = user(11L, User.Role.CUSTOMER);
-        OrderRepository.OrderRow pending = order(90L, 11L, "PENDING", "PAID");
+        OrderRepository.OrderRow pending = order(90L, 11L, 8L, "PENDING", "PAID");
         OrderRepository.OrderRow cancelled = order(90L, 11L, "CANCELLED", "REFUNDED");
         when(accounts.loadOrProvision("clerk-customer")).thenReturn(customer);
         when(orders.findById(90L, 11L, true)).thenReturn(Optional.of(pending));
         when(orders.findById(90L, 11L, false)).thenReturn(Optional.of(cancelled));
         when(orders.findItems(90L)).thenReturn(List.of(item(300L, 2)));
         when(orders.lockVariantStock(300L)).thenReturn(4);
-        when(orders.findVoucherId(90L)).thenReturn(8L);
         when(orders.findHistory(90L)).thenReturn(List.of());
 
         OrderDtos.OrderDetail result = service.cancelCustomerOrder("clerk-customer", 90L, "Khách đổi ý");
@@ -119,7 +118,6 @@ class OrderServiceTest {
                 .thenReturn(Optional.of(order(90L, 11L, "CANCELLED", "UNPAID")));
         when(orders.findItems(90L)).thenReturn(List.of(item(300L, 1)));
         when(orders.lockVariantStock(300L)).thenReturn(4);
-        when(orders.findVoucherId(90L)).thenReturn(null);
         when(orders.findHistory(90L)).thenReturn(List.of());
 
         OrderDtos.OrderDetail result = service.transition("clerk-staff", 90L, Status.CANCELLED, "Hàng lỗi");
@@ -150,8 +148,13 @@ class OrderServiceTest {
     }
 
     private static OrderRepository.OrderRow order(long id, long userId, String status, String paymentStatus) {
+        return order(id, userId, null, status, paymentStatus);
+    }
+
+    private static OrderRepository.OrderRow order(long id, long userId, Long voucherId,
+                                                  String status, String paymentStatus) {
         OffsetDateTime now = OffsetDateTime.now();
-        return new OrderRepository.OrderRow(id, userId, "ORD-TEST", status, "MOCK", paymentStatus,
+        return new OrderRepository.OrderRow(id, userId, voucherId, "ORD-TEST", status, "MOCK", paymentStatus,
                 "Customer", "0900000000", "Address", null, BigDecimal.TEN, BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.TEN, null, now, now);
     }

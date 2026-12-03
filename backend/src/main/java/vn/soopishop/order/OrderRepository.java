@@ -16,7 +16,8 @@ import java.util.Optional;
 public class OrderRepository {
 
     public record OrderRow(
-            long id, long userId, String orderCode, String status, String paymentMethod, String paymentStatus,
+            long id, long userId, Long voucherId, String orderCode, String status,
+            String paymentMethod, String paymentStatus,
             String recipientName, String recipientPhone, String shippingAddress, String note,
             BigDecimal subtotal, BigDecimal voucherDiscount, BigDecimal shippingFee, BigDecimal finalTotal,
             String cancelReason, OffsetDateTime createdAt, OffsetDateTime updatedAt
@@ -76,7 +77,7 @@ public class OrderRepository {
 
     public Optional<OrderRow> findById(long orderId, Long ownerId, boolean lock) {
         String sql = """
-                SELECT id, user_id, order_code, status, payment_method, payment_status,
+                SELECT id, user_id, voucher_id, order_code, status, payment_method, payment_status,
                        recipient_name, recipient_phone, shipping_address, note, subtotal_amount,
                        voucher_discount, shipping_fee, final_total, cancel_reason, created_at, updated_at
                 FROM orders
@@ -178,15 +179,10 @@ public class OrderRepository {
                 """, orderId);
     }
 
-    public Long findVoucherId(long orderId) {
-        List<Long> voucherIds = jdbc.queryForList(
-                "SELECT voucher_id FROM orders WHERE id = ? AND voucher_id IS NOT NULL", Long.class, orderId);
-        return voucherIds.isEmpty() ? null : voucherIds.get(0);
-    }
-
     private OrderRow orderRow(ResultSet rs, int rowNum) throws SQLException {
         return new OrderRow(
-                rs.getLong("id"), rs.getLong("user_id"), rs.getString("order_code"), rs.getString("status"),
+                rs.getLong("id"), rs.getLong("user_id"), rs.getObject("voucher_id", Long.class),
+                rs.getString("order_code"), rs.getString("status"),
                 rs.getString("payment_method"), rs.getString("payment_status"),
                 rs.getString("recipient_name"), rs.getString("recipient_phone"), rs.getString("shipping_address"),
                 rs.getString("note"), rs.getBigDecimal("subtotal_amount"), rs.getBigDecimal("voucher_discount"),

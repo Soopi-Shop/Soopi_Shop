@@ -186,6 +186,32 @@ class SecurityRbacTest {
     }
 
     @Test
+    void customerCanCancelOrder() throws Exception {
+        mvc.perform(post("/api/v1/orders/5/cancel")
+                        .header("Authorization", "Bearer customer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Changed my mind\"}"))
+                .andExpect(status().isOk());
+        verify(orderService).cancelCustomerOrder("user_customer", 5L, "Changed my mind");
+    }
+
+    @Test
+    void staffAndAdminCannotCancelOrderThroughCustomerEndpoint() throws Exception {
+        expectCancelForbidden("staff");
+        expectCancelForbidden("admin");
+        verify(orderService, never()).cancelCustomerOrder(anyString(), anyLong(), anyString());
+    }
+
+    private void expectCancelForbidden(String token) throws Exception {
+        mvc.perform(post("/api/v1/orders/5/cancel")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Not allowed\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+    }
+
+    @Test
     void malformedOrderIdGetsValidationError() throws Exception {
         mvc.perform(get("/api/v1/orders/not-a-number").header("Authorization", "Bearer customer"))
                 .andExpect(status().isBadRequest())

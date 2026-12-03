@@ -153,7 +153,7 @@ public class OrderService {
             orders.addInventoryTransaction(item.getKey(), order.id(), before, item.getValue(), after, actorId, reason);
         }
 
-        Long voucherId = orders.findVoucherId(order.id());
+        Long voucherId = order.voucherId();
         if (voucherId != null) {
             orders.restoreVoucherUsage(voucherId);
         }
