@@ -44,20 +44,22 @@ Nội dung cấu hình trong `.env`:
 VITE_CLERK_PUBLISHABLE_KEY=pk_test_xxxxxxxxxxxxxxxxxxxxxxxx
 
 # Địa chỉ Backend API
-VITE_API_BASE_URL=http://localhost:8000/api
+VITE_API_BASE_URL=http://localhost:8000/api/v1
 ```
 
 > **Lưu ý:** Các biến môi trường cho Vite bắt buộc phải có tiền tố `VITE_` để có thể truy cập được từ mã nguồn frontend qua `import.meta.env`.
 
 ---
 
+API base URL phải bao gồm `/api/v1` (ví dụ `http://localhost:8000/api/v1`); các lời gọi Axios dùng đường dẫn tương đối như `/users/me`, không thêm lại prefix.
+
 ## Phân quyền giao diện admin
 
-Các route `/admin/*` chờ Clerk tải xong và chỉ hiển thị cho người dùng đã đăng nhập có `publicMetadata.role` bằng `ADMIN`. Thiết lập public metadata này từ Clerk Dashboard hoặc backend đáng tin cậy; không dùng `unsafeMetadata` do client có thể sửa. Tài khoản không có quyền được chuyển về trang chủ.
+Các route `/admin/*` chờ Clerk và `GET /api/v1/users/me` tải xong, chỉ hiển thị cho tài khoản có `role = ADMIN` và `status = ACTIVE` từ DB. Role nằm trong `data` của `ApiResponse`. Frontend không dùng Clerk metadata để quyết định quyền. Cache profile được tách theo session; khi API lỗi hoặc chưa tải xong, giao diện admin không được hiển thị.
 
 Khi thiếu publishable key hoặc dùng giá trị mẫu, trang chủ chạy ở chế độ fallback, ẩn các thành phần Clerk và chặn toàn bộ route admin. Axios lấy token còn hiệu lực từ Clerk trước mỗi request, thay vì lưu một JWT cho cả phiên.
 
-Guard này chỉ kiểm soát giao diện. API quản trị phải xác thực JWT và kiểm tra quyền ở backend; `SecurityConfig` hiện tại chưa ánh xạ quyền `ADMIN`, nên cần hoàn thiện trước khi triển khai API quản trị.
+Backend trên `main` (sau PR #4) đã thực thi RBAC trong `SecurityConfig`: `/api/v1/admin/**` yêu cầu ADMIN; `/api/v1/staff/**` yêu cầu STAFF hoặc ADMIN. `ClerkJwtAuthenticationConverter` lấy role từ `users.role` trong DB, không lấy từ Clerk token/metadata. Guard frontend chỉ kiểm soát giao diện; backend vẫn quyết định quyền của mỗi request. Khi chạy nhánh này độc lập, cần backend đã có các thay đổi của PR #4 để endpoint profile hoạt động.
 
 ---
 
@@ -170,7 +172,7 @@ docker run -it --rm \
 ```bash
 # Build image production (truyền build-arg nếu cần)
 docker build -f Dockerfile \
-  --build-arg VITE_API_BASE_URL=http://localhost:8000/api \
+  --build-arg VITE_API_BASE_URL=http://localhost:8000/api/v1 \
   --build-arg VITE_CLERK_PUBLISHABLE_KEY=pk_test_xxx \
   -t soopi-frontend:prod .
 

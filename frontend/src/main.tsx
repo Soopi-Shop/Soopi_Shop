@@ -33,11 +33,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isClerkConfigured && PUBLISHABLE_KEY ? (
       <ClerkProvider publishableKey={PUBLISHABLE_KEY}>
-        <AuthProviderWrapper>
-          <QueryClientProvider client={queryClient}>
+        <QueryClientProvider client={queryClient}>
+          <AuthProviderWrapper>
             <App />
-          </QueryClientProvider>
-        </AuthProviderWrapper>
+          </AuthProviderWrapper>
+        </QueryClientProvider>
       </ClerkProvider>
     ) : (
       <QueryClientProvider client={queryClient}>

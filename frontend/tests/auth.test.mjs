@@ -5,6 +5,7 @@ import { createElement as h } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { createServer } from 'vite';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Mock the Clerk session and effect lifecycle, while exercising the real
 // provider, route guard, Axios interceptor chain, and layout rendering.
@@ -21,11 +22,14 @@ let AuthSync;
 let RequireAdmin;
 let MainLayout;
 let api;
+let loadCurrentUser;
+let client;
 
 before(async () => {
   server = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
     configFile: false,
+    envDir: false,
     server: { middlewareMode: true },
     plugins: [{
       name: 'auth-test-session',
@@ -66,6 +70,7 @@ before(async () => {
   ({ RequireAdmin } = await server.ssrLoadModule('/src/components/RequireAdmin.tsx'));
   ({ MainLayout } = await server.ssrLoadModule('/src/layouts/MainLayout.tsx'));
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
+  ({ loadCurrentUser } = await server.ssrLoadModule('/src/lib/currentUser.ts'));
 });
 
 const cleanupEffects = () => {
@@ -74,26 +79,30 @@ const cleanupEffects = () => {
 
 beforeEach(() => {
   cleanupEffects();
-  state.auth = { isLoaded: true, isSignedIn: true, getToken: async () => null };
+  client?.clear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['current-user', 'session-admin'], { role: 'ADMIN', status: 'ACTIVE' });
+  state.auth = { isLoaded: true, isSignedIn: true, sessionId: 'session-admin', getToken: async () => null };
   state.user = { isLoaded: true, user: { publicMetadata: { role: 'ADMIN' } } };
 });
 
 after(async () => {
   cleanupEffects();
+  client?.clear();
   await server?.close();
   delete globalThis.__soopiAuthTest;
 });
 
 const renderAdmin = () => renderToString(
   h(MemoryRouter, { initialEntries: ['/admin/products'] },
-    h(AuthProviderWrapper, null,
+    h(QueryClientProvider, { client }, h(AuthProviderWrapper, null,
       h(Routes, null,
         h(Route, {
           path: '/admin/*',
           element: h(RequireAdmin, null, h('div', null, 'Admin Products')),
         }),
       ),
-    ),
+    )),
   ),
 );
 
@@ -109,23 +118,51 @@ test('fallback mode blocks admin content', () => {
   assert.doesNotMatch(html, /Admin Products/);
 });
 
-for (const [name, auth, user, allowed, loading] of [
-  ['signed-out visitor', { isSignedIn: false }, { user: null }, false, false],
-  ['regular user', {}, { user: { publicMetadata: { role: 'CUSTOMER' } } }, false, false],
-  ['user without a role', {}, { user: { publicMetadata: {} } }, false, false],
-  ['client-editable role', {}, { user: { publicMetadata: {}, unsafeMetadata: { role: 'ADMIN' } } }, false, false],
-  ['auth still loading', { isLoaded: false }, {}, false, true],
-  ['user still loading', {}, { isLoaded: false }, false, true],
-  ['administrator', {}, {}, true, false],
+for (const [name, auth, profile, allowed, loading] of [
+  ['signed-out visitor with cached admin role', { isSignedIn: false }, { role: 'ADMIN', status: 'ACTIVE' }, false, false],
+  ['DB customer despite Clerk ADMIN metadata', {}, { role: 'CUSTOMER', status: 'ACTIVE' }, false, false],
+  ['DB staff', {}, { role: 'STAFF', status: 'ACTIVE' }, false, false],
+  ['user without a DB role', {}, { status: 'ACTIVE' }, false, false],
+  ['locked administrator', {}, { role: 'ADMIN', status: 'LOCKED' }, false, false],
+  ['auth still loading', { isLoaded: false }, { role: 'ADMIN', status: 'ACTIVE' }, false, true],
+  ['new session cannot reuse cached admin', { sessionId: 'session-other' }, null, false, true],
+  ['DB administrator without Clerk metadata', {}, { role: 'ADMIN', status: 'ACTIVE' }, true, false],
 ]) {
   test(`admin route handles ${name}`, () => {
     Object.assign(state.auth, auth);
-    Object.assign(state.user, user);
+    if (profile) client.setQueryData(['current-user', state.auth.sessionId], profile);
     const html = renderAdmin();
     assert.equal(html.includes('Admin Products'), allowed);
     assert.equal(html.includes('role="status"'), loading);
   });
 }
+
+test('profile API failure denies admin even with previously cached ADMIN data', () => {
+  const query = client.getQueryCache().find({ queryKey: ['current-user', 'session-admin'] });
+  query.setState({ status: 'error', error: new Error('API unavailable') });
+  assert.doesNotMatch(renderAdmin(), /Admin Products/);
+});
+
+test('current user request uses API v1, a fresh JWT, and the response envelope', async () => {
+  const previousAdapter = api.defaults.adapter;
+  let calls = 0;
+  api.defaults.adapter = async (config) => {
+    calls++;
+    assert.equal(config.url, '/users/me');
+    assert.equal(config.baseURL, 'http://localhost:8000/api/v1');
+    assert.equal(config.headers.get('Authorization'), 'Bearer fresh-token');
+    return { config, data: { success: true, data: { role: 'ADMIN', status: 'ACTIVE' } }, status: 200, statusText: 'OK', headers: {} };
+  };
+  try {
+    assert.equal((await loadCurrentUser(async () => 'fresh-token')).role, 'ADMIN');
+    await assert.rejects(loadCurrentUser(async () => null), /Authentication required/);
+    assert.equal(calls, 1);
+    api.defaults.adapter = async () => { throw new Error('API unavailable'); };
+    await assert.rejects(loadCurrentUser(async () => 'token'), /API unavailable/);
+  } finally {
+    api.defaults.adapter = previousAdapter;
+  }
+});
 
 const request = (headers) => api.get('/test', {
   headers,
