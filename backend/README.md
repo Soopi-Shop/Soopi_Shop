@@ -244,13 +244,44 @@ Sau khi ứng dụng khởi động, truy cập các URL sau:
 > Thay `8000` bằng giá trị `SERVER_PORT` trong file `.env` nếu bạn đã chỉnh lại cổng.
 
 > [!IMPORTANT]
-> Xác thực Clerk JWT + RBAC **luôn bật** (BR-AUTH-02). Không cần token: `GET /api/v1/categories|brands|products/**`, `POST /api/v1/webhooks/clerk` (kiểm tra chữ ký Svix), Swagger và `/actuator/health`.
+> Xác thực Clerk JWT + RBAC **luôn bật** (BR-AUTH-02). Không cần token: `GET /api/v1/categories|brands|products/**`, `POST /api/v1/webhooks/clerk` (kiểm tra chữ ký Svix), `GET /api/v1/payments/vnpay/return` và `/ipn` (kiểm tra chữ ký VNPay), Swagger và `/actuator/health`.
 > API được bảo vệ bằng Clerk JWT; quyền truy cập theo vai trò được khai báo tại từng controller method bằng `@PreAuthorize`, không dựa trên tiền tố URL `/admin` hoặc `/staff`. Tài khoản `LOCKED` bị trả `403 AUTH_ACCOUNT_LOCKED`.
 > Thiếu `CLERK_ISSUER_URI` thì app vẫn chạy (seed/verify, API public) nhưng mọi API cần đăng nhập trả `401`.
 >
 > **Đồng bộ user:** Webhook `user.created/updated/deleted` ghi vào bảng `users` (`user.deleted` → khóa `LOCKED`, không xóa cứng).
 > Nếu user gọi API trước khi webhook kịp tới, backend tự lấy thông tin từ Clerk Backend API bằng `CLERK_SECRET_KEY` (JIT); nếu không lấy được → `503 AUTH_USER_NOT_SYNCED` (`metadata.retryAfterMs = 1000`) để FE retry.
 > Gán quyền `STAFF`/`ADMIN` làm trong DB (sau này qua API Admin – N1-29), không lấy role từ Clerk.
+
+### Payment Sandbox (FR-ORD-05)
+
+| Method & endpoint | Quyền | Chức năng |
+|---|---|---|
+| `POST /api/v1/orders/{orderId}/payments` | Customer sở hữu đơn | Tạo payment attempt cho order `PENDING`; request chọn `VNPAY_SANDBOX`, `MOCK_GATEWAY` hoặc `COD`. Response có `paymentId`, `transactionRef`, `provider`, `status`, và `redirectUrl` cho VNPay. |
+| `GET /api/v1/payments/vnpay/return` | Public, có xác minh chữ ký | Nhận browser return và redirect về `PAYMENT_FRONTEND_RESULT_URL` kèm `orderId`, `paymentStatus`, `gatewayResponseCode`. Chỉ dùng để hiển thị; không tự chốt payment thành công. |
+| `GET /api/v1/payments/vnpay/ipn` | Public, xác minh HMAC-SHA512 | Nhận IPN, đối chiếu mã merchant, transaction ref, amount; cập nhật `payments` và `orders.payment_status` idempotent, trả `RspCode`/`Message` cho VNPay. |
+| `POST /api/v1/payments/{paymentId}/mock-result` | Customer sở hữu đơn; chỉ profile dev/test/UAT | Mô phỏng kết quả `SUCCESS` hoặc `FAILED`; route không được đăng ký ngoài các profile này. |
+
+Ví dụ tạo thanh toán VNPay:
+
+```json
+{"provider":"VNPAY_SANDBOX"}
+```
+
+Khi `VNPAY_ENABLED=false`, backend chọn Mock fallback nếu Mock được bật trong profile dev/test/UAT; khách cũng có thể tạo attempt mới bằng Mock hoặc COD sau attempt lỗi. Payment attempt đang `PENDING` không bị thay thế bởi attempt khác. COD giữ `UNPAID` đến khi Staff/Admin chuyển order từ `SHIPPING` sang `COMPLETED`; lúc đó payment COD được ghi `SUCCESS` và order thành `PAID`. Hủy order đánh dấu các payment attempt đang chờ là `FAILED`.
+
+Đặt các biến VNPay trong `backend/.env` và cấu hình các Return/IPN URL tương ứng trong merchant portal. IPN URL phải truy cập được từ VNPay; không commit TmnCode/HashSecret vào Git:
+
+| Biến | Mục đích |
+|---|---|
+| `VNPAY_ENABLED` | Bật VNPay; `false` dùng Mock fallback nếu profile cho phép |
+| `VNPAY_PAYMENT_URL` | Payment URL Sandbox (mặc định trỏ tới VNPay Sandbox) |
+| `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | Thông tin merchant và khóa ký/kiểm chữ ký |
+| `VNPAY_RETURN_URL`, `VNPAY_IPN_URL` | Browser return và server-to-server IPN đã đăng ký |
+| `VNPAY_EXPIRE_MINUTES` | Thời gian hiệu lực URL thanh toán, mặc định 15 phút |
+| `PAYMENT_FRONTEND_RESULT_URL` | Trang frontend nhận redirect sau browser return |
+| `MOCK_PAYMENT_ENABLED` | Bật/tắt Mock trong profile dev; profile prod không đăng ký Mock result route |
+
+Không thêm migration cho FR-ORD-05 hiện tại: schema `payments`/`orders` đã lưu provider, transaction ref, amount, status, callback payload và thời điểm thanh toán.
 
 ---
 

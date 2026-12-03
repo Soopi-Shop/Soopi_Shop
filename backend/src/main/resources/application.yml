@@ -61,6 +61,17 @@ spring:
 # 4. AUTH & SECURITY SERVICE (Clerk JWT/JWKS + Svix Webhook) — see SecurityConfig
 # ==============================================================================
 app:
+  payment:
+    mock-enabled: ${MOCK_PAYMENT_ENABLED:false}
+    frontend-result-url: ${PAYMENT_FRONTEND_RESULT_URL:}
+    vnpay:
+      enabled: ${VNPAY_ENABLED:false}
+      payment-url: ${VNPAY_PAYMENT_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      tmn-code: ${VNPAY_TMN_CODE:}
+      hash-secret: ${VNPAY_HASH_SECRET:}
+      return-url: ${VNPAY_RETURN_URL:}
+      ipn-url: ${VNPAY_IPN_URL:}
+      expire-minutes: ${VNPAY_EXPIRE_MINUTES:15}
   clerk:
     issuer-uri: ${CLERK_ISSUER_URI:}         # vd: https://<your-app>.clerk.accounts.dev
     secret-key: ${CLERK_SECRET_KEY:}         # sk_... — Clerk Backend API, dùng cho JIT provisioning
