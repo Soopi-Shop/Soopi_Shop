@@ -61,6 +61,8 @@ spring:
 # 4. AUTH & SECURITY SERVICE (Clerk JWT/JWKS + Svix Webhook) — see SecurityConfig
 # ==============================================================================
 app:
+  cors:
+    allowed-origins: "${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}"
   clerk:
     issuer-uri: ${CLERK_ISSUER_URI:}         # vd: https://<your-app>.clerk.accounts.dev
     secret-key: ${CLERK_SECRET_KEY:}         # sk_... — Clerk Backend API, dùng cho JIT provisioning

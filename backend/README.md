@@ -304,6 +304,7 @@ Debugger mode: Attach to remote JVM
 | `CLERK_ISSUER_URI` | Frontend API URL của Clerk (vd `https://xxx.clerk.accounts.dev`); JWKS lấy từ `{issuer}/.well-known/jwks.json` | _(bắt buộc để đăng nhập)_ |
 | `CLERK_SECRET_KEY` | Secret key `sk_...` — dùng cho JIT provisioning | _(tùy chọn)_ |
 | `CLERK_WEBHOOK_SECRET` | Signing secret `whsec_...` của endpoint `/api/v1/webhooks/clerk` | _(bắt buộc để nhận webhook)_ |
+| `CORS_ALLOWED_ORIGINS` | Danh sách origin frontend được phép gọi API, phân cách bằng dấu phẩy. Dùng đúng giao thức, tên miền và cổng, không thêm đường dẫn. | `http://localhost:5173,http://localhost:3000` |
 
 ---
 
