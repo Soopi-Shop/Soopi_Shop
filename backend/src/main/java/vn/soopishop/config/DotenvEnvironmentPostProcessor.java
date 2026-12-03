@@ -64,6 +64,7 @@ public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor 
         copyDotenvIfAbsent(environment, dotenv, props, "CLERK_ISSUER_URI");
         copyDotenvIfAbsent(environment, dotenv, props, "CLERK_SECRET_KEY");
         copyDotenvIfAbsent(environment, dotenv, props, "CLERK_WEBHOOK_SECRET");
+        copyDotenvIfAbsent(environment, dotenv, props, "CORS_ALLOWED_ORIGINS");
 
         if (!props.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("dotenvDatabaseUrl", props));

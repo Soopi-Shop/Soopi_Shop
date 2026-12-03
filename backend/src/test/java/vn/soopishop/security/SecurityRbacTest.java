@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jwt.BadJwtException;
@@ -34,6 +35,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -45,6 +47,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -110,6 +113,40 @@ class SecurityRbacTest {
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
         mvc.perform(get("/api/v1/probe/admin-capability")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/probe/staff-capability")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void profileAcceptsPreflightAndAuthenticatedRequestsFromDefaultFrontendOrigins() throws Exception {
+        for (String origin : List.of("http://localhost:5173", "http://localhost:3000")) {
+            mvc.perform(options("/api/v1/users/me")
+                            .header(HttpHeaders.ORIGIN, origin)
+                            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization, Content-Type"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin))
+                    .andExpect(header().exists(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS));
+
+            mvc.perform(get("/api/v1/users/me").header(HttpHeaders.ORIGIN, origin))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin));
+
+            mvc.perform(get("/api/v1/users/me")
+                            .header(HttpHeaders.ORIGIN, origin)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer admin"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin))
+                    .andExpect(jsonPath("$.data.role").value("ADMIN"));
+        }
+    }
+
+    @Test
+    void profileRejectsPreflightFromUnknownOrigins() throws Exception {
+        mvc.perform(options("/api/v1/users/me")
+                        .header(HttpHeaders.ORIGIN, "https://other.example")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
     @Test

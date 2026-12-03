@@ -35,7 +35,7 @@ jobs:
         run: ./mvnw -B verify
 
   frontend:
-    name: Frontend (lint + build)
+    name: Frontend (lint + test + build)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -52,5 +52,7 @@ jobs:
         run: npm ci
       - name: Lint
         run: npm run lint
+      - name: Test
+        run: npm test
       - name: Build (tsc + vite)
         run: npm run build

@@ -4,6 +4,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { AuthProviderWrapper } from './components/AuthProviderWrapper.tsx'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -31,9 +32,11 @@ if (!isClerkConfigured) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isClerkConfigured && PUBLISHABLE_KEY ? (
-      <ClerkProvider publishableKey={PUBLISHABLE_KEY}>
+      <ClerkProvider publishableKey={PUBLISHABLE_KEY} signInFallbackRedirectUrl="/" signUpFallbackRedirectUrl="/">
         <QueryClientProvider client={queryClient}>
-          <App />
+          <AuthProviderWrapper>
+            <App />
+          </AuthProviderWrapper>
         </QueryClientProvider>
       </ClerkProvider>
     ) : (

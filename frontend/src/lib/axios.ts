@@ -1,28 +1,28 @@
-import axios from 'axios'
+import axios from 'axios';
+import { getApiErrorMessage, showApiError } from './apiFeedback';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    notifyOnError?: boolean;
+  }
+}
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1',
   headers: {
     'Content-Type': 'application/json',
   },
-})
+});
 
-// Request interceptor — đính kèm Clerk token nếu có
-api.interceptors.request.use(async (config) => {
-  // Token sẽ được inject thông qua hook useAuth của Clerk
-  return config
-})
-
-// Response interceptor — xử lý lỗi chung
+// Response interceptor
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // Redirect to login hoặc refresh token
-      console.error('Unauthorized — redirect to login')
+    if (!axios.isCancel(error) && error.config?.notifyOnError !== false) {
+      showApiError(getApiErrorMessage(error));
     }
-    return Promise.reject(error)
+    return Promise.reject(error);
   }
-)
+);
 
-export default api
+export default api;
