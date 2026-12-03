@@ -104,7 +104,8 @@ REDIS_PASSWORD=
 
 # ==== Clerk OAuth2 ====
 CLERK_ISSUER_URI=
-CLERK_SECRET_KEY=your-clerk-secret-key
+CLERK_SECRET_KEY=
+CLERK_WEBHOOK_SECRET=
 ```
 
 </details>
@@ -242,9 +243,14 @@ Sau khi ứng dụng khởi động, truy cập các URL sau:
 > [!NOTE]
 > Thay `8000` bằng giá trị `SERVER_PORT` trong file `.env` nếu bạn đã chỉnh lại cổng.
 
-> [!TIP]
-> Khi `app.security.oauth2.enabled=false` (mặc định cho local dev), Swagger UI có thể gọi API trực tiếp **không cần Bearer token**.  
-> Để bật xác thực Clerk JWT, đặt `app.security.oauth2.enabled=true` và cấu hình `CLERK_ISSUER_URI`.
+> [!IMPORTANT]
+> Xác thực Clerk JWT + RBAC **luôn bật** (BR-AUTH-02). Không cần token: `GET /api/v1/categories|brands|products/**`, `POST /api/v1/webhooks/clerk` (kiểm tra chữ ký Svix), Swagger và `/actuator/health`.
+> API được bảo vệ bằng Clerk JWT; quyền truy cập theo vai trò được khai báo tại từng controller method bằng `@PreAuthorize`, không dựa trên tiền tố URL `/admin` hoặc `/staff`. Tài khoản `LOCKED` bị trả `403 AUTH_ACCOUNT_LOCKED`.
+> Thiếu `CLERK_ISSUER_URI` thì app vẫn chạy (seed/verify, API public) nhưng mọi API cần đăng nhập trả `401`.
+>
+> **Đồng bộ user:** Webhook `user.created/updated/deleted` ghi vào bảng `users` (`user.deleted` → khóa `LOCKED`, không xóa cứng).
+> Nếu user gọi API trước khi webhook kịp tới, backend tự lấy thông tin từ Clerk Backend API bằng `CLERK_SECRET_KEY` (JIT); nếu không lấy được → `503 AUTH_USER_NOT_SYNCED` (`metadata.retryAfterMs = 1000`) để FE retry.
+> Gán quyền `STAFF`/`ADMIN` làm trong DB (sau này qua API Admin – N1-29), không lấy role từ Clerk.
 
 ---
 
@@ -295,7 +301,9 @@ Debugger mode: Attach to remote JVM
 | `POSTGRES_PORT` | Cổng PostgreSQL (Docker local) | `5432` |
 | `REDIS_HOST` | Host Redis | `redis` |
 | `REDIS_PORT` | Cổng Redis | `6379` |
-| `CLERK_ISSUER_URI` | JWKS Issuer URI từ Clerk Dashboard | _(bắt buộc khi bật OAuth2)_ |
+| `CLERK_ISSUER_URI` | Frontend API URL của Clerk (vd `https://xxx.clerk.accounts.dev`); JWKS lấy từ `{issuer}/.well-known/jwks.json` | _(bắt buộc để đăng nhập)_ |
+| `CLERK_SECRET_KEY` | Secret key `sk_...` — dùng cho JIT provisioning | _(tùy chọn)_ |
+| `CLERK_WEBHOOK_SECRET` | Signing secret `whsec_...` của endpoint `/api/v1/webhooks/clerk` | _(bắt buộc để nhận webhook)_ |
 
 ---
 

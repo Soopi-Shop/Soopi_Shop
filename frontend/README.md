@@ -59,7 +59,7 @@ Các route `/admin/*` chờ Clerk và `GET /api/v1/users/me` tải xong, chỉ h
 
 Khi thiếu publishable key hoặc dùng giá trị mẫu, trang chủ chạy ở chế độ fallback, ẩn các thành phần Clerk và chặn toàn bộ route admin. Axios lấy token còn hiệu lực từ Clerk trước mỗi request, thay vì lưu một JWT cho cả phiên.
 
-Backend trên `main` (sau PR #4) đã thực thi RBAC trong `SecurityConfig`: `/api/v1/admin/**` yêu cầu ADMIN; `/api/v1/staff/**` yêu cầu STAFF hoặc ADMIN. `ClerkJwtAuthenticationConverter` lấy role từ `users.role` trong DB, không lấy từ Clerk token/metadata. Guard frontend chỉ kiểm soát giao diện; backend vẫn quyết định quyền của mỗi request. Khi chạy nhánh này độc lập, cần backend đã có các thay đổi của PR #4 để endpoint profile hoạt động.
+Backend trên `main` (sau PR #4) đã thực thi RBAC trong `SecurityConfig`: `/api/v1/admin/**` yêu cầu ADMIN; `/api/v1/staff/**` yêu cầu STAFF hoặc ADMIN. `ClerkJwtAuthenticationConverter` lấy role từ `users.role` trong DB, không lấy từ Clerk token/metadata. Guard frontend chỉ kiểm soát giao diện; backend vẫn quyết định quyền của mỗi request. Nhánh này đã đồng bộ main, bao gồm backend RBAC và endpoint profile của PR #4.
 
 ### Phạm vi N1-27 và luồng xác thực
 
@@ -72,7 +72,7 @@ Lỗi API 401, 403, lỗi máy chủ và lỗi kết nối có thông báo tiế
 - Đã kiểm tra trình duyệt ở các chiều rộng 320, 375, 768 và 1440 px: không tràn ngang; sidebar mobile mở/đóng và tự đóng khi chọn link.
 - Đã kiểm tra với Clerk/API giả lập: nút đăng ký/đăng nhập yêu cầu modal, đăng xuất thành công/thất bại, lỗi profile 401/503, thử lại sau lỗi và chặn tài khoản không có quyền từ DB.
 - `npm test` kiểm tra role từ DB, cache theo phiên, JWT và thông báo lỗi. `npm run build` và `npm run lint` kiểm tra mã nguồn.
-- **Chưa nghiệm thu xác thực thật:** môi trường local đang dùng khóa Clerk mẫu. Trước khi đóng task, cấu hình publishable key thật, bật phương thức đăng ký trong Clerk và chạy backend có PR #4. Kiểm tra đăng ký (kèm xác minh email nếu được bật), đăng nhập, đăng xuất trên desktop/mobile; xác nhận request `/api/v1/users/me` có Bearer token và tài khoản ADMIN trong DB vào được `/admin`. Không đưa token, mật khẩu hoặc mã xác minh vào log hay commit.
+- **Chưa nghiệm thu xác thực thật:** môi trường local đang dùng khóa Clerk mẫu. Trước khi đóng task, cấu hình publishable key thật, bật phương thức đăng ký trong Clerk và chạy backend trong nhánh này. Kiểm tra đăng ký (kèm xác minh email nếu được bật), đăng nhập, đăng xuất trên desktop/mobile; xác nhận request `/api/v1/users/me` có Bearer token và tài khoản ADMIN trong DB vào được `/admin`. Không đưa token, mật khẩu hoặc mã xác minh vào log hay commit.
 
 ---
 

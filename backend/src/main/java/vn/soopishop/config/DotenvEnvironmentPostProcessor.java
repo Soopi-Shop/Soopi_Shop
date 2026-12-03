@@ -61,6 +61,9 @@ public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor 
 
         copyDotenvIfAbsent(environment, dotenv, props, "DB_POOL_MIN_IDLE");
         copyDotenvIfAbsent(environment, dotenv, props, "DB_POOL_MAX_SIZE");
+        copyDotenvIfAbsent(environment, dotenv, props, "CLERK_ISSUER_URI");
+        copyDotenvIfAbsent(environment, dotenv, props, "CLERK_SECRET_KEY");
+        copyDotenvIfAbsent(environment, dotenv, props, "CLERK_WEBHOOK_SECRET");
 
         if (!props.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("dotenvDatabaseUrl", props));
