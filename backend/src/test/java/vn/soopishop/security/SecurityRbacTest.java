@@ -25,6 +25,16 @@ import vn.soopishop.common.TraceIdFilter;
 import vn.soopishop.config.SecurityConfig;
 import vn.soopishop.order.OrderController;
 import vn.soopishop.order.OrderService;
+import vn.soopishop.payment.MockPaymentController;
+import vn.soopishop.payment.PaymentConfiguration;
+import vn.soopishop.payment.PaymentController;
+import vn.soopishop.payment.PaymentDtos.CreatePaymentRequest;
+import vn.soopishop.payment.PaymentDtos.PaymentAttemptResponse;
+import vn.soopishop.payment.PaymentDtos.PaymentReturnInfo;
+import vn.soopishop.payment.PaymentDtos.Provider;
+import vn.soopishop.payment.PaymentDtos.Result;
+import vn.soopishop.payment.PaymentDtos.VnPayIpnResponse;
+import vn.soopishop.payment.PaymentService;
 import vn.soopishop.seed.DatabaseSeeder;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
@@ -40,6 +50,7 @@ import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -59,10 +70,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * locked accounts are refused, webhook is signature-checked. Real security chain, mocked JWT decoder + DB.
  */
 @WebMvcTest(controllers = {UserController.class, ClerkWebhookController.class, OrderController.class,
-        SecurityRbacTest.ProbeController.class})
+        PaymentController.class, MockPaymentController.class, SecurityRbacTest.ProbeController.class})
 @Import({SecurityConfig.class, ClerkJwtAuthenticationConverter.class, SecurityErrorHandler.class,
-        GlobalExceptionHandler.class, TraceIdFilter.class, SecurityRbacTest.ProbeController.class})
-@TestPropertySource(properties = "app.clerk.webhook-secret=" + SecurityRbacTest.WEBHOOK_SECRET)
+        GlobalExceptionHandler.class, TraceIdFilter.class, PaymentConfiguration.class,
+        SecurityRbacTest.ProbeController.class})
+@TestPropertySource(properties = {
+        "app.clerk.webhook-secret=" + SecurityRbacTest.WEBHOOK_SECRET,
+        "app.payment.frontend-result-url=https://shop.example.test/payment/result"
+})
 class SecurityRbacTest {
 
     static final String WEBHOOK_SECRET = "whsec_dGVzdC1zZWNyZXQtMDEyMzQ1Njc4OQ==";
@@ -82,6 +97,7 @@ class SecurityRbacTest {
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean UserAccountService accounts;
     @MockitoBean OrderService orderService;
+    @MockitoBean PaymentService paymentService;
     // SoopiShopApplication's CLI runner bean needs these; not part of this slice.
     @MockitoBean DatabaseSeeder seeder;
     @MockitoBean vn.soopishop.verify.DatabaseVerifier dbVerifier;
@@ -220,6 +236,65 @@ class SecurityRbacTest {
                         .content("{\"status\":\"CONFIRMED\"}"))
                 .andExpect(status().isOk());
         verify(orderService).transition(eq("user_admin"), eq(5L), any(), isNull());
+    }
+
+    @Test
+    void paymentInitiationIsCustomerOnly() throws Exception {
+        when(paymentService.createAttempt(eq("user_customer"), eq(5L),
+                any(CreatePaymentRequest.class), anyString()))
+                .thenReturn(new PaymentAttemptResponse(15L, "txn-15", Provider.COD, "PENDING", null));
+        mvc.perform(post("/api/v1/orders/5/payments")
+                        .header("Authorization", "Bearer customer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"provider\":\"COD\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.paymentId").value(15))
+                .andExpect(jsonPath("$.data.provider").value("COD"));
+        verify(paymentService).createAttempt(eq("user_customer"), eq(5L),
+                any(CreatePaymentRequest.class), anyString());
+
+        mvc.perform(post("/api/v1/orders/5/payments")
+                        .header("Authorization", "Bearer staff")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"provider\":\"COD\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+    }
+
+    @Test
+    void vnpayIpnIsPublicButDelegatesToSignatureVerification() throws Exception {
+        when(paymentService.processVnPayIpn(anyMap())).thenReturn(new VnPayIpnResponse("97", "Invalid signature"));
+        mvc.perform(get("/api/v1/payments/vnpay/ipn?vnp_SecureHash=invalid"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.RspCode").value("97"));
+        verify(paymentService).processVnPayIpn(anyMap());
+    }
+
+    @Test
+    void vnpayReturnRedirectsToConfiguredFrontendAfterVerification() throws Exception {
+        when(paymentService.inspectVnPayReturn(anyMap())).thenReturn(new PaymentReturnInfo(5L, "UNPAID"));
+        mvc.perform(get("/api/v1/payments/vnpay/return?vnp_TxnRef=txn-5&vnp_ResponseCode=00"))
+                .andExpect(status().isSeeOther())
+                .andExpect(header().string("Location",
+                        "https://shop.example.test/payment/result?orderId=5&paymentStatus=UNPAID&gatewayResponseCode=00"));
+        verify(paymentService).inspectVnPayReturn(anyMap());
+    }
+
+    @Test
+    void mockResultEndpointIsCustomerOnly() throws Exception {
+        mvc.perform(post("/api/v1/payments/15/mock-result")
+                        .header("Authorization", "Bearer customer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"result\":\"SUCCESS\"}"))
+                .andExpect(status().isOk());
+        verify(paymentService).completeMockAttempt("user_customer", 15L, Result.SUCCESS);
+
+        mvc.perform(post("/api/v1/payments/15/mock-result")
+                        .header("Authorization", "Bearer staff")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"result\":\"SUCCESS\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
     }
 
     @Test

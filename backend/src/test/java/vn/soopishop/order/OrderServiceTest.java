@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.order.OrderDtos.Status;
+import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
@@ -23,13 +24,15 @@ class OrderServiceTest {
 
     private OrderRepository orders;
     private UserAccountService accounts;
+    private PaymentService payments;
     private OrderService service;
 
     @BeforeEach
     void setUp() {
         orders = mock(OrderRepository.class);
         accounts = mock(UserAccountService.class);
-        service = new OrderService(orders, accounts);
+        payments = mock(PaymentService.class);
+        service = new OrderService(orders, accounts, payments);
     }
 
     @Test
@@ -66,6 +69,7 @@ class OrderServiceTest {
         verify(orders).restoreVoucherUsage(8L);
         verify(orders).markPaidPaymentsRefunded(90L);
         verify(orders).markOrderPaymentRefunded(90L);
+        verify(payments).failPendingAttempts(90L);
     }
 
     @Test
@@ -107,6 +111,23 @@ class OrderServiceTest {
         assertEquals(Status.CONFIRMED, result.status());
         verify(orders).updateStatus(90L, "PENDING", "CONFIRMED", null);
         verify(orders).addHistory(90L, "PENDING", "CONFIRMED", 20L, "Đã xác nhận");
+    }
+
+    @Test
+    void completingCodOrderRecordsCollectionInSameTransition() {
+        when(accounts.loadOrProvision("clerk-staff")).thenReturn(user(20L, User.Role.STAFF));
+        when(orders.findById(90L, null, true))
+                .thenReturn(Optional.of(orderWithMethod(90L, 11L, "COD", "SHIPPING", "UNPAID")));
+        when(orders.findById(90L, null, false))
+                .thenReturn(Optional.of(orderWithMethod(90L, 11L, "COD", "COMPLETED", "PAID")));
+        when(orders.findItems(90L)).thenReturn(List.of());
+        when(orders.findHistory(90L)).thenReturn(List.of());
+
+        OrderDtos.OrderDetail result = service.transition("clerk-staff", 90L, Status.COMPLETED, null);
+
+        assertEquals(Status.COMPLETED, result.status());
+        verify(payments).confirmCodCollection(90L);
+        verify(orders).updateStatus(90L, "SHIPPING", "COMPLETED", null);
     }
 
     @Test
@@ -153,8 +174,19 @@ class OrderServiceTest {
 
     private static OrderRepository.OrderRow order(long id, long userId, Long voucherId,
                                                   String status, String paymentStatus) {
+        return orderWithMethod(id, userId, voucherId, "MOCK", status, paymentStatus);
+    }
+
+    private static OrderRepository.OrderRow orderWithMethod(long id, long userId, String paymentMethod,
+                                                            String status, String paymentStatus) {
+        return orderWithMethod(id, userId, null, paymentMethod, status, paymentStatus);
+    }
+
+    private static OrderRepository.OrderRow orderWithMethod(long id, long userId, Long voucherId,
+                                                            String paymentMethod, String status,
+                                                            String paymentStatus) {
         OffsetDateTime now = OffsetDateTime.now();
-        return new OrderRepository.OrderRow(id, userId, voucherId, "ORD-TEST", status, "MOCK", paymentStatus,
+        return new OrderRepository.OrderRow(id, userId, voucherId, "ORD-TEST", status, paymentMethod, paymentStatus,
                 "Customer", "0900000000", "Address", null, BigDecimal.TEN, BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.TEN, null, now, now);
     }

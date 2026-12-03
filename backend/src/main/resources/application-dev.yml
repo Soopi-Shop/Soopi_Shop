@@ -1,0 +1,3 @@
+app:
+  payment:
+    mock-enabled: ${MOCK_PAYMENT_ENABLED:true}
