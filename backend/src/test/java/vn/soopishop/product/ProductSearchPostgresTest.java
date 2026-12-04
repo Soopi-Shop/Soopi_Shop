@@ -145,14 +145,15 @@ class ProductSearchPostgresTest {
     @Test void textSpecsAreCaseInsensitiveAndOrWithinOneCode() {
         String category = String.valueOf(cpu);
         assertEquals(List.of(ryzen), ids(search("categoryId", category, "specs[socket]", "am5")));
-        assertEquals(List.of(i5, ryzen), ids(search("categoryId", category, "specs[socket]", "AM5,LGA1700")));
+        assertEquals(List.of(i5, ryzen), ids(search("categoryId", category, "specs[socket]", "AM5", "specs[socket]", "LGA1700")));
         assertEquals(List.of(), ids(search("categoryId", category, "specs[socket]", "AM4")));
     }
 
     @Test void numberSpecsSupportExactAndRanges() {
         String category = String.valueOf(cpu);
-        assertEquals(List.of(i5), ids(search("categoryId", category, "specs[cores]", "10..")));
-        assertEquals(List.of(i5, ryzen), ids(search("categoryId", category, "specs[cores]", "8,14")));
+        assertEquals(List.of(i5), ids(search("categoryId", category, "specs[cores]", "10..", "brandIds", String.valueOf(intel),
+                "maxPrice", "10000000")));
+        assertEquals(List.of(i5, ryzen), ids(search("categoryId", category, "specs[cores]", "8", "specs[cores]", "14")));
         assertEquals(List.of(ryzen), ids(search("categoryId", category, "specs[cores]", "..8", "specs[socket]", "AM5")));
         assertEquals(List.of(), ids(search("categoryId", category, "specs[cores]", "..8", "specs[socket]", "LGA1700")));
     }
@@ -193,6 +194,60 @@ class ProductSearchPostgresTest {
         assertEquals(4, beyond.meta().totalElements());
     }
 
+    @Test void parentCategoryFiltersBySubCategoryAttributesWithTheSameCode() {
+        // i9 is in "CPU Tray" and its 24 cores are stored on that sub-category's own "cores" attribute.
+        assertEquals(List.of(i9), ids(search("categoryId", String.valueOf(cpu), "specs[cores]", "24")));
+        assertEquals(List.of(i9, i5), ids(search("categoryId", String.valueOf(cpu), "specs[cores]", "10..")));
+        assertEquals(List.of(i9), ids(search("categoryId", String.valueOf(cpuTray), "specs[cores]", "24")));
+        // A same-code attribute with another data type is not mixed in.
+        long trayLabel = attribute(cpuTray, "socket", "NUMBER", true);
+        spec(i9, null, trayLabel, "1700", "1700");
+        assertEquals(List.of(), ids(search("categoryId", String.valueOf(cpu), "specs[socket]", "1700")));
+    }
+
+    @Test void advertisedSalePriceAndListPriceComeFromTheSameSku() {
+        long cable = product(ram, kingston, "Cable", "ACTIVE", "2026-11-09");
+        variant(cable, "CABLE-A", "1200000", "1500000", 1, true);
+        variant(cable, "CABLE-B", "1300000", "1400000", 1, true);
+        ProductSummary summary = item(search("keyword", "cable"), cable);
+        assertEquals(0, new BigDecimal("1200000").compareTo(summary.minSalePrice()));
+        assertEquals(0, new BigDecimal("1500000").compareTo(summary.minListPrice()));
+        // With B as the only matching SKU both prices come from B.
+        summary = item(search("keyword", "cable", "minPrice", "1250000"), cable);
+        assertEquals(0, new BigDecimal("1300000").compareTo(summary.minSalePrice()));
+        assertEquals(0, new BigDecimal("1400000").compareTo(summary.minListPrice()));
+    }
+
+    @Test void specValuesContainingCommasStayIntactAndFacetsCountProductsOnce() {
+        long ports = attribute(ram, "ports", "TEXT", true);
+        long capacity = jdbc.queryForObject(
+                "SELECT id FROM category_spec_attributes WHERE category_id = ? AND code = 'capacity'", Long.class, ram);
+        long dock = product(ram, kingston, "Dock", "ACTIVE", "2026-11-09");
+        long dockA = variant(dock, "DOCK-A", "1000000", "1000000", 1, true);
+        long dockB = variant(dock, "DOCK-B", "1100000", "1100000", 1, true);
+        spec(dock, dockA, ports, "USB-C, HDMI", null);
+        spec(dock, dockB, ports, "usb-c, hdmi ", null);
+        spec(dock, dockA, capacity, "16 GB", "16");
+        spec(dock, dockB, capacity, "16GB", "16.0");
+
+        String category = String.valueOf(ram);
+        assertEquals(List.of(dock), ids(search("categoryId", category, "specs[ports]", "USB-C, HDMI")));
+        assertEquals(List.of(dock), ids(search("categoryId", category, "specs[ports]", "DisplayPort",
+                "specs[ports]", "USB-C, HDMI")));
+
+        List<SpecAttributeItem> facets = service.specAttributes(ram);
+        SpecAttributeItem portFacet = facets.stream().filter(a -> a.code().equals("ports")).findFirst().orElseThrow();
+        assertEquals(1, portFacet.options().size());
+        assertEquals(1, portFacet.options().get(0).productCount());
+        assertEquals(List.of(dock), ids(search("categoryId", category, "specs[ports]", portFacet.options().get(0).value())));
+
+        SpecAttributeItem capacityFacet = facets.stream().filter(a -> a.code().equals("capacity")).findFirst().orElseThrow();
+        SpecOption sixteen = capacityFacet.options().get(0);
+        assertEquals("16", sixteen.value());
+        assertEquals(2, sixteen.productCount()); // Fury + Dock; Dock's two SKUs count once
+        assertEquals(2, search("categoryId", category, "specs[capacity]", "16").meta().totalElements());
+    }
+
     // ---------------------------------------------------------------- lookups
 
     @Test void lookupsExposeOnlyActiveRecordsAndUsableFacets() {
@@ -208,10 +263,11 @@ class ProductSearchPostgresTest {
         assertEquals(List.of("socket", "cores"), attributes.stream().map(SpecAttributeItem::code).toList());
         assertEquals(List.of("AM5", "lga1700"), attributes.get(0).options().stream().map(SpecOption::value).toList());
         SpecAttributeItem cores = attributes.get(1);
-        assertEquals(List.of("8", "14"), cores.options().stream().map(SpecOption::value).toList());
+        // The parent lists its sub-category's products, so the tray CPU's own "cores" attribute is merged in.
+        assertEquals(List.of("8", "14", "24"), cores.options().stream().map(SpecOption::value).toList());
         assertEquals("8 nhân", cores.options().get(0).label());
         assertEquals(0, new BigDecimal("8").compareTo(cores.minValue()));
-        assertEquals(0, new BigDecimal("14").compareTo(cores.maxValue()));
+        assertEquals(0, new BigDecimal("24").compareTo(cores.maxValue()));
 
         // Facets skip the inactive 64GB SKU.
         assertEquals(List.of("16", "32"), service.specAttributes(ram).get(0).options().stream()

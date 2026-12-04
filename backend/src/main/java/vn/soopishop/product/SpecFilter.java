@@ -6,8 +6,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * A resolved {@code specs[code]=value} filter. Several comma-separated values are OR-ed together;
- * different spec codes are AND-ed by the repository.
+ * A resolved {@code specs[code]=value} filter. Each repeated {@code specs[code]} value is one option (commas are
+ * part of the value); several values are OR-ed together and different spec codes are AND-ed by the repository.
+ * {@code attributeIds} holds every attribute with this code in the selected category and its active sub-categories.
  *
  * <ul>
  *   <li>NUMBER attributes compare {@code product_specifications.value_number}: {@code 16}, {@code 8..16},
@@ -15,17 +16,17 @@ import java.util.Locale;
  *   <li>TEXT / BOOLEAN attributes compare the trimmed {@code value_text}, ignoring case.</li>
  * </ul>
  */
-public record SpecFilter(long attributeId, String code, boolean numeric, List<String> texts, List<Range> ranges) {
+public record SpecFilter(List<Long> attributeIds, String code, boolean numeric, List<String> texts, List<Range> ranges) {
 
     static final int MAX_VALUES = 10;
 
     public record Range(BigDecimal min, BigDecimal max) {}
 
-    public static SpecFilter parse(long attributeId, String code, String dataType, String raw) {
+    public static SpecFilter parse(List<Long> attributeIds, String code, String dataType, List<String> raw) {
         String field = "specs[" + code + "]";
         List<String> parts = new ArrayList<>();
-        for (String part : raw.split(",")) {
-            if (!part.isBlank()) parts.add(part.strip());
+        for (String part : raw) {
+            if (part != null && !part.isBlank()) parts.add(part.strip());
         }
         if (parts.isEmpty()) throw ProductSearchCriteria.invalid(field, raw, "Giá trị lọc không được để trống");
         if (parts.size() > MAX_VALUES) {
@@ -33,13 +34,13 @@ public record SpecFilter(long attributeId, String code, boolean numeric, List<St
         }
         if (!"NUMBER".equals(dataType)) {
             List<String> texts = parts.stream().map(p -> p.toLowerCase(Locale.ROOT)).distinct().toList();
-            return new SpecFilter(attributeId, code, false, texts, List.of());
+            return new SpecFilter(List.copyOf(attributeIds), code, false, texts, List.of());
         }
         List<Range> ranges = new ArrayList<>();
         for (String part : parts) {
             ranges.add(range(field, part));
         }
-        return new SpecFilter(attributeId, code, true, List.of(), List.copyOf(ranges));
+        return new SpecFilter(List.copyOf(attributeIds), code, true, List.of(), List.copyOf(ranges));
     }
 
     private static Range range(String field, String part) {

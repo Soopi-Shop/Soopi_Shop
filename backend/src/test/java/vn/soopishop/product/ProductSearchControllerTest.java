@@ -65,7 +65,7 @@ class ProductSearchControllerTest {
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
 
         verify(service).search(argThat(c -> c.keyword().equals("7800X3D") && c.categoryId() == 1L
-                && c.specs().get("socket").equals("AM5") && c.sort() == ProductSearchCriteria.Sort.PRICE_ASC));
+                && c.specs().get("socket").equals(List.of("AM5")) && c.sort() == ProductSearchCriteria.Sort.PRICE_ASC));
         verifyNoInteractions(decoder);
     }
 

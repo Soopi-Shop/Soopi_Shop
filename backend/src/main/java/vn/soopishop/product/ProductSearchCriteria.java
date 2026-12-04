@@ -5,7 +5,6 @@ import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,12 +17,13 @@ import java.util.regex.Pattern;
  * Validated query of API-PROD-01 (GET /api/v1/products), parsed from the raw query string.
  *
  * <p>Supported parameters: {@code keyword}, {@code categoryId}, {@code brandIds} (comma separated or repeated),
- * {@code minPrice}, {@code maxPrice}, {@code inStock}, {@code specs[code]=value}, {@code page}, {@code size},
- * {@code sort}. Unknown parameters are ignored; malformed values raise {@code VALIDATION_ERROR}.</p>
+ * {@code minPrice}, {@code maxPrice}, {@code inStock}, {@code specs[code]=value} (repeat the parameter to OR several
+ * values; a value may itself contain commas), {@code page}, {@code size}, {@code sort}. Unknown parameters are
+ * ignored; malformed values raise {@code VALIDATION_ERROR}.</p>
  */
 public record ProductSearchCriteria(String keyword, Long categoryId, List<Long> brandIds,
                                     BigDecimal minPrice, BigDecimal maxPrice, boolean inStock,
-                                    Map<String, String> specs, int page, int size, Sort sort) {
+                                    Map<String, List<String>> specs, int page, int size, Sort sort) {
 
     public static final int DEFAULT_SIZE = 20;
     public static final int MAX_SIZE = 100;
@@ -67,7 +67,7 @@ public record ProductSearchCriteria(String keyword, Long categoryId, List<Long> 
             throw invalid("minPrice", minPrice, "Giá tối thiểu không được lớn hơn giá tối đa");
         }
         boolean inStock = bool("inStock", single(params, "inStock"));
-        Map<String, String> specs = specs(params);
+        Map<String, List<String>> specs = specs(params);
         if (!specs.isEmpty() && categoryId == null) {
             throw invalid("categoryId", null, "Cần chọn danh mục trước khi lọc theo thông số kỹ thuật");
         }
@@ -155,22 +155,26 @@ public record ProductSearchCriteria(String keyword, Long categoryId, List<Long> 
         return List.copyOf(ids);
     }
 
-    private static Map<String, String> specs(MultiValueMap<String, String> params) {
-        Map<String, String> specs = new LinkedHashMap<>();
+    /** Each occurrence of {@code specs[code]} is exactly one value, so values containing commas stay intact. */
+    private static Map<String, List<String>> specs(MultiValueMap<String, String> params) {
+        Map<String, List<String>> specs = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> entry : params.entrySet()) {
             if (!entry.getKey().startsWith("specs")) continue;
             Matcher matcher = SPEC_KEY.matcher(entry.getKey());
             if (!matcher.matches()) throw invalid(entry.getKey(), null, "Tên thông số lọc không hợp lệ");
-            List<String> values = new ArrayList<>();
+            LinkedHashSet<String> values = new LinkedHashSet<>();
             for (String value : entry.getValue()) {
-                if (value != null && !value.isBlank()) values.add(value.strip());
+                if (value == null || value.isBlank()) continue;
+                if (value.strip().length() > MAX_SPEC_VALUE) {
+                    throw invalid(entry.getKey(), null, "Giá trị lọc tối đa " + MAX_SPEC_VALUE + " ký tự");
+                }
+                values.add(value.strip());
             }
             if (values.isEmpty()) continue;
-            String joined = String.join(",", values);
-            if (joined.length() > MAX_SPEC_VALUE) {
-                throw invalid(entry.getKey(), null, "Giá trị lọc tối đa " + MAX_SPEC_VALUE + " ký tự");
+            if (values.size() > SpecFilter.MAX_VALUES) {
+                throw invalid(entry.getKey(), values.size(), "Tối đa " + SpecFilter.MAX_VALUES + " giá trị cho mỗi thông số");
             }
-            specs.put(matcher.group(1), joined);
+            specs.put(matcher.group(1), List.copyOf(values));
         }
         if (specs.size() > MAX_SPECS) throw invalid("specs", specs.size(), "Tối đa " + MAX_SPECS + " thông số lọc");
         return Collections.unmodifiableMap(specs);

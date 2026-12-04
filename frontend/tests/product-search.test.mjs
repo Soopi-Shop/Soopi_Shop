@@ -58,11 +58,13 @@ function render(url, { items = [], totalElements = items.length, categories = []
 
 test('URL filters round-trip and defaults are omitted', () => {
   const query = 'keyword=RTX+4070&categoryId=2&brandIds=3%2C1&minPrice=1000000&maxPrice=25000000&inStock=true'
-    + '&specs%5Bmemory_type%5D=GDDR6X&specs%5Bvram%5D=8%2C16&sort=salePrice%2Casc&page=2';
+    + '&specs%5Bmemory_type%5D=GDDR6X&specs%5Bports%5D=USB-C%2C+HDMI&specs%5Bports%5D=DisplayPort'
+    + '&specs%5Bvram%5D=8&specs%5Bvram%5D=16&sort=salePrice%2Casc&page=2';
   const filters = lib.parseFilters(new URLSearchParams(query));
   assert.deepEqual(filters, {
     keyword: 'RTX 4070', categoryId: 2, brandIds: [3, 1], minPrice: 1000000, maxPrice: 25000000, inStock: true,
-    specs: { memory_type: ['GDDR6X'], vram: ['8', '16'] }, sort: 'salePrice,asc', page: 2,
+    specs: { memory_type: ['GDDR6X'], ports: ['USB-C, HDMI', 'DisplayPort'], vram: ['8', '16'] },
+    sort: 'salePrice,asc', page: 2,
   });
   assert.equal(lib.toQuery(filters).toString(), query);
   assert.equal(lib.toQuery(lib.EMPTY_FILTERS).toString(), '');
@@ -98,7 +100,7 @@ test('search calls the public API with contract parameter names and reads root-l
   assert.equal(requests[0].url, '/products');
   assert.equal(requests[0].headers.get('Authorization'), undefined);
   assert.equal(requests[0].params.toString(),
-    'keyword=7800X3D&categoryId=1&brandIds=2&specs%5Bsocket%5D=AM5%2CLGA1700&sort=salePrice%2Cdesc&page=1&size=20');
+    'keyword=7800X3D&categoryId=1&brandIds=2&specs%5Bsocket%5D=AM5&specs%5Bsocket%5D=LGA1700&sort=salePrice%2Cdesc&page=1&size=20');
   assert.equal(page.items[0].slug, 'san-pham-1');
   assert.equal(page.meta.totalPages, 2);
 

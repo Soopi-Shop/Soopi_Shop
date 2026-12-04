@@ -15,7 +15,7 @@ Tham chiếu: WBS 1.4.3.1 · BF-02 · FR-CAT-01, FR-CAT-02 · BR-CAT-01 · QM-PE
 | Mã | Method & Path | Ghi chú |
 | --- | --- | --- |
 | API-CAT-01 | `GET /api/v1/categories` | Danh mục đang hoạt động (`parentId` để dựng cây). |
-| API-CAT-02 | `GET /api/v1/categories/{id}/spec-attributes` | Thuộc tính `is_filterable` của danh mục, kèm `options[{value,label,productCount}]`; thuộc tính số có thêm `minValue`/`maxValue`. |
+| API-CAT-02 | `GET /api/v1/categories/{id}/spec-attributes` | Thuộc tính `is_filterable` của danh mục và danh mục con (gộp theo mã), kèm `options[{value,label,productCount}]`; giá trị được chuẩn hóa (số theo `value_number`, chữ không phân biệt hoa/thường) trước khi đếm số sản phẩm phân biệt; thuộc tính số có thêm `minValue`/`maxValue`. |
 | API-CAT-03 | `GET /api/v1/brands?categoryId=` | Thương hiệu đang hoạt động; khi có `categoryId` chỉ trả thương hiệu có sản phẩm trong danh mục (kèm `productCount`). |
 | API-PROD-01 | `GET /api/v1/products` | Xem bảng tham số bên dưới. |
 
@@ -28,7 +28,7 @@ Tham chiếu: WBS 1.4.3.1 · BF-02 · FR-CAT-01, FR-CAT-02 · BR-CAT-01 · QM-PE
 | `brandIds` | `1,2` | Tối đa 20. |
 | `minPrice` / `maxPrice` | `1000000` | Theo `sale_price` của biến thể, ≥ 0, `min ≤ max`. |
 | `inStock` | `true` | Chỉ biến thể có `stock_quantity > 0`. |
-| `specs[code]` | `specs[socket]=AM5,LGA1700`, `specs[vram]=8..16` | Bắt buộc có `categoryId`; tối đa 10 thông số, 10 giá trị/thông số. Nhiều giá trị trong một thông số là **HOẶC**, các thông số khác nhau là **VÀ**. Thông số `NUMBER`: `16`, `8..16`, `8..`, `..16` (so `value_number`); `TEXT`: so khớp chính xác, bỏ khoảng trắng hai đầu, không phân biệt hoa/thường. |
+| `specs[code]` | `specs[socket]=AM5&specs[socket]=LGA1700`, `specs[vram]=8..16` | Bắt buộc có `categoryId`; tối đa 10 thông số, 10 giá trị/thông số, mỗi giá trị ≤ 200 ký tự. **Mỗi lần lặp lại tham số là một giá trị** (dấu phẩy là một phần của giá trị, ví dụ `specs[ports]=USB-C, HDMI`). Nhiều giá trị trong một thông số là **HOẶC**, các thông số khác nhau là **VÀ**. Với danh mục cha, thông số cùng mã của danh mục con (cùng kiểu dữ liệu và đơn vị) cũng được xét. Thông số `NUMBER`: `16`, `8..16`, `8..`, `..16` (so `value_number`); `TEXT`: so khớp chính xác, bỏ khoảng trắng hai đầu, không phân biệt hoa/thường. |
 | `sort` | `createdAt,desc` (mặc định), `salePrice,asc`, `salePrice,desc` | |
 | `page` / `size` | `0` / `20` | `page ≥ 0`, `1 ≤ size ≤ 100`. |
 
@@ -38,7 +38,7 @@ Response theo API Contract Mục 3.2: `data.items[]` gồm `id, name, slug, cate
 
 - Ẩn sản phẩm `INACTIVE`, sản phẩm thuộc danh mục/thương hiệu bị ẩn, và sản phẩm không còn biến thể `is_active`.
 - Sản phẩm `OUT_OF_STOCK` vẫn hiển thị (gắn nhãn *Hết hàng*), trừ khi lọc `inStock=true`.
-- Giá, tồn kho, SKU và thông số được xét **trên cùng một biến thể**: ví dụ "RAM 32GB còn hàng" không khớp nếu chỉ bản 16GB còn hàng. `minSalePrice`/`inStock` chỉ tính trên các biến thể thỏa mãn bộ lọc, nên giá hiển thị luôn nằm trong khoảng giá đã chọn.
+- Giá, tồn kho, SKU và thông số được xét **trên cùng một biến thể**: ví dụ "RAM 32GB còn hàng" không khớp nếu chỉ bản 16GB còn hàng. `minSalePrice`/`inStock` chỉ tính trên các biến thể thỏa mãn bộ lọc, nên giá hiển thị luôn nằm trong khoảng giá đã chọn; `minListPrice` (giá gạch) lấy từ chính SKU có giá bán thấp nhất đó.
 - Thông số có thể khai báo ở cấp sản phẩm (`variant_id IS NULL`) hoặc cấp biến thể; cả hai đều được lọc.
 
 ## Kiểm thử tự động
@@ -46,7 +46,7 @@ Response theo API Contract Mục 3.2: `data.items[]` gồm `id, name, slug, cate
 - Backend (`./mvnw verify`, Java 21):
   - `ProductSearchCriteriaTest`: phân tích và validate mọi tham số, cú pháp `specs`, escape ký tự `LIKE`.
   - `ProductSearchControllerTest`: Guest truy cập được, `meta` ở root, lỗi `400` có `field`, token hỏng vẫn trả `401`, ghi vẫn được bảo vệ.
-  - `ProductSearchPostgresTest` (Testcontainers, PostgreSQL 16 + Flyway thật): hiển thị/ẩn, từ khóa tên/SKU, danh mục con, thương hiệu, giá + tồn kho + thông số trên cùng biến thể, sắp xếp, phân trang, facet; **QM-PERF-01**: 5.000 sản phẩm × 2 SKU với đủ bộ lọc, trung vị ~40 ms (ngưỡng 500 ms).
+  - `ProductSearchPostgresTest` (Testcontainers, PostgreSQL 16 + Flyway thật): hiển thị/ẩn, từ khóa tên/SKU, danh mục con, thương hiệu, giá + tồn kho + thông số trên cùng biến thể, sắp xếp, phân trang, facet; **QM-PERF-01**: 5.000 sản phẩm × 2 SKU với đủ bộ lọc, trung vị dưới 100 ms trên máy dev (ngưỡng 500 ms).
 - Frontend (`npm test`): chuyển đổi URL ↔ bộ lọc, bỏ qua giá trị URL sai, tham số gửi API, render kết quả/giá/tồn kho, trạng thái rỗng + *Xóa bộ lọc*, bộ lọc theo danh mục, phân trang và trang vượt quá giới hạn.
 
 ## Nghiệm thu thủ công

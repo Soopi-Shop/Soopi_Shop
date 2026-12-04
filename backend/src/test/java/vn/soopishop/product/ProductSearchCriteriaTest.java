@@ -50,7 +50,7 @@ class ProductSearchCriteriaTest {
         assertEquals(new BigDecimal("1000000"), criteria.minPrice());
         assertEquals(new BigDecimal("25000000.50"), criteria.maxPrice());
         assertTrue(criteria.inStock());
-        assertEquals(Map.of("vram", "8..16", "memory_type", "GDDR6X"), criteria.specs());
+        assertEquals(Map.of("vram", List.of("8..16"), "memory_type", List.of("GDDR6X")), criteria.specs());
         assertEquals(200, criteria.offset());
         assertEquals(ProductSearchCriteria.Sort.PRICE_DESC, criteria.sort());
     }
@@ -81,6 +81,21 @@ class ProductSearchCriteriaTest {
         rejects("page", "page", "1", "page", "2");
     }
 
+    @Test void repeatedSpecParametersAreSeparateValuesAndCommasAreKept() {
+        ProductSearchCriteria criteria = ProductSearchCriteria.from(query("categoryId", "1",
+                "specs[ports]", " USB-C, HDMI ", "specs[ports]", "DisplayPort", "specs[ports]", "USB-C, HDMI"));
+        assertEquals(Map.of("ports", List.of("USB-C, HDMI", "DisplayPort")), criteria.specs());
+        String[] eleven = new String[24];
+        eleven[0] = "categoryId";
+        eleven[1] = "1";
+        for (int i = 0; i < 11; i++) {
+            eleven[2 + i * 2] = "specs[vram]";
+            eleven[3 + i * 2] = String.valueOf(i);
+        }
+        rejects("specs[vram]", eleven);
+        rejects("specs[ports]", "categoryId", "1", "specs[ports]", "x".repeat(201));
+    }
+
     @Test void specsNeedCategoryAndValidKeys() {
         rejects("categoryId", "specs[socket]", "AM5");
         rejects("specs[Socket]", "categoryId", "1", "specs[Socket]", "AM5");
@@ -93,22 +108,29 @@ class ProductSearchCriteriaTest {
     }
 
     @Test void specValuesParseByDataType() {
-        SpecFilter text = SpecFilter.parse(7, "socket", "TEXT", " AM5 , lga1700,am5");
+        SpecFilter text = SpecFilter.parse(List.of(7L), "socket", "TEXT", List.of(" AM5 ", "lga1700", "am5", "USB-C, HDMI"));
         assertFalse(text.numeric());
-        assertEquals(List.of("am5", "lga1700"), text.texts());
+        assertEquals(List.of(7L), text.attributeIds());
+        assertEquals(List.of("am5", "lga1700", "usb-c, hdmi"), text.texts());
 
-        SpecFilter number = SpecFilter.parse(8, "vram", "NUMBER", "8..16, 24, ..4,32..");
+        SpecFilter number = SpecFilter.parse(List.of(8L, 9L), "vram", "NUMBER", List.of("8..16", " 24", "..4", "32.."));
         assertTrue(number.numeric());
+        assertEquals(List.of(8L, 9L), number.attributeIds());
         assertEquals(List.of(
                 new SpecFilter.Range(new BigDecimal("8"), new BigDecimal("16")),
                 new SpecFilter.Range(new BigDecimal("24"), new BigDecimal("24")),
                 new SpecFilter.Range(null, new BigDecimal("4")),
                 new SpecFilter.Range(new BigDecimal("32"), null)), number.ranges());
 
-        assertThrows(BusinessException.class, () -> SpecFilter.parse(8, "vram", "NUMBER", "16..8"));
-        assertThrows(BusinessException.class, () -> SpecFilter.parse(8, "vram", "NUMBER", ".."));
-        assertThrows(BusinessException.class, () -> SpecFilter.parse(8, "vram", "NUMBER", "many"));
-        assertThrows(BusinessException.class, () -> SpecFilter.parse(8, "vram", "NUMBER", "1,2,3,4,5,6,7,8,9,10,11"));
+        assertThrows(BusinessException.class, () -> number("16..8"));
+        assertThrows(BusinessException.class, () -> number(".."));
+        assertThrows(BusinessException.class, () -> number("many"));
+        // Commas are no longer a separator, so "8,16" is one malformed number.
+        assertThrows(BusinessException.class, () -> number("8,16"));
+    }
+
+    private static SpecFilter number(String raw) {
+        return SpecFilter.parse(List.of(8L), "vram", "NUMBER", List.of(raw));
     }
 
     @Test void likeWildcardsAreLiteral() {

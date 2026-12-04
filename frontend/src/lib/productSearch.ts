@@ -85,8 +85,9 @@ export function parseFilters(params: URLSearchParams): ProductFilters {
     params.forEach((value, key) => {
       const match = SPEC_PARAM.exec(key);
       if (!match) return;
-      const values = [...new Set([...(specs[match[1]] ?? []), ...splitValues(value)])];
-      if (values.length) specs[match[1]] = values;
+      // One value per repeated parameter: spec values may themselves contain commas (e.g. "USB-C, HDMI").
+      const trimmed = value.trim();
+      if (trimmed && !(specs[match[1]] ?? []).includes(trimmed)) specs[match[1]] = [...(specs[match[1]] ?? []), trimmed];
     });
   }
   let minPrice = price(params.get('minPrice'));
@@ -119,7 +120,7 @@ export function toQuery(filters: ProductFilters): URLSearchParams {
   if (filters.inStock) params.set('inStock', 'true');
   if (filters.categoryId !== null) {
     Object.keys(filters.specs).sort().forEach(code => {
-      if (filters.specs[code].length) params.set(`specs[${code}]`, filters.specs[code].join(','));
+      filters.specs[code].forEach(value => params.append(`specs[${code}]`, value));
     });
   }
   if (filters.sort !== 'createdAt,desc') params.set('sort', filters.sort);

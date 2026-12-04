@@ -133,11 +133,13 @@ public class ProductSearchRepository {
             variantConditions.add(specCondition(specs.get(i), "s" + i, params));
         }
 
+        // The crossed-out list price is taken from the same SKU as the lowest sale price among the variants that
+        // satisfy every filter (ties broken by variant id for a stable result).
         sql.append("""
                 matched AS (
                     SELECT p.id AS product_id,
                            MIN(v.sale_price) AS min_sale_price,
-                           MIN(v.list_price) AS min_list_price,
+                           (ARRAY_AGG(v.list_price ORDER BY v.sale_price, v.id))[1] AS min_list_price,
                            BOOL_OR(v.stock_quantity > 0) AS in_stock
                     FROM products p
                     JOIN categories c ON c.id = p.category_id
@@ -154,7 +156,7 @@ public class ProductSearchRepository {
 
     /** A spec value may be stored on the product (variant_id NULL) or on this specific variant. */
     private static String specCondition(SpecFilter filter, String prefix, Map<String, Object> params) {
-        params.put(prefix + "a", filter.attributeId());
+        params.put(prefix + "a", filter.attributeIds());
         String valueCondition;
         if (filter.numeric()) {
             List<String> ranges = new ArrayList<>();
@@ -178,7 +180,7 @@ public class ProductSearchRepository {
         }
         return """
                 EXISTS (SELECT 1 FROM product_specifications ps
-                         WHERE ps.product_id = p.id AND ps.spec_attribute_id = :%sa
+                         WHERE ps.product_id = p.id AND ps.spec_attribute_id IN (:%sa)
                            AND (ps.variant_id IS NULL OR ps.variant_id = v.id)
                            AND %s)""".formatted(prefix, valueCondition);
     }
@@ -224,34 +226,65 @@ public class ProductSearchRepository {
                 rs.getString("logo_url"), rs.getLong("product_count"))).list();
     }
 
-    /** All attributes of an active category (filterable or not), ordered for display. */
+    /**
+     * Attributes of an active category and of its active sub-categories (whose products the category lists),
+     * nearest category first, then display order.
+     */
     public List<AttributeRow> attributes(long categoryId) {
         return jdbc.sql("""
+                WITH RECURSIVE category_tree(id, depth) AS (
+                    SELECT id, 0 FROM categories WHERE id = :categoryId AND is_active
+                    UNION ALL
+                    SELECT child.id, parent.depth + 1 FROM categories child
+                    JOIN category_tree parent ON child.parent_id = parent.id
+                    WHERE child.is_active AND parent.depth < 20
+                )
                 SELECT a.id, a.code, a.name, a.unit, a.data_type, a.is_filterable, a.display_order
                 FROM category_spec_attributes a
-                JOIN categories c ON c.id = a.category_id AND c.is_active
-                WHERE a.category_id = :categoryId
-                ORDER BY a.display_order, a.id
+                JOIN (SELECT id, MIN(depth) AS depth FROM category_tree GROUP BY id) t ON t.id = a.category_id
+                ORDER BY t.depth, a.display_order, a.id
                 """).param("categoryId", categoryId).query(ATTRIBUTE).list();
     }
 
-    /** Facet values of the given attributes, counted over visible products with an active variant. */
-    public List<FacetRow> facetValues(List<Long> attributeIds) {
-        if (attributeIds.isEmpty()) return List.of();
-        return jdbc.sql("""
-                SELECT ps.spec_attribute_id, TRIM(ps.value_text) AS value_text, ps.value_number,
-                       COUNT(DISTINCT ps.product_id) AS product_count
+    /**
+     * Facet values per attribute group ({@code groups}: attribute id -> id of the group it is reported under).
+     * Values are normalised before counting (numbers by {@code value_number}, text by trimmed lower case), so a
+     * product whose SKUs store "16 GB" and "16GB" is counted once.
+     */
+    public List<FacetRow> facetValues(Map<Long, Long> numberGroups, Map<Long, Long> textGroups) {
+        List<FacetRow> rows = new ArrayList<>();
+        if (!numberGroups.isEmpty()) {
+            rows.addAll(facetQuery(numberGroups, "ps.value_number", "ps.value_number IS NOT NULL"));
+        }
+        if (!textGroups.isEmpty()) {
+            rows.addAll(facetQuery(textGroups, "LOWER(TRIM(ps.value_text))", "TRIM(ps.value_text) <> ''"));
+        }
+        return rows;
+    }
+
+    private List<FacetRow> facetQuery(Map<Long, Long> groups, String valueKey, String valueCondition) {
+        // Ids come from the database as longs, so inlining them in the CASE is injection-safe.
+        StringBuilder groupExpr = new StringBuilder("CASE ps.spec_attribute_id");
+        groups.forEach((id, group) -> groupExpr.append(" WHEN ").append(id).append(" THEN ").append(group));
+        groupExpr.append(" END");
+        String sql = """
+                SELECT %1$s AS group_id, %2$s AS value_key, MIN(TRIM(ps.value_text)) AS label,
+                       MIN(ps.value_number) AS value_number, COUNT(DISTINCT ps.product_id) AS product_count
                 FROM product_specifications ps
                 JOIN products p ON p.id = ps.product_id AND p.status <> 'INACTIVE'
+                JOIN categories c ON c.id = p.category_id AND c.is_active
                 JOIN brands b ON b.id = p.brand_id AND b.is_active
                 WHERE ps.spec_attribute_id IN (:ids)
+                  AND %3$s
                   AND EXISTS (SELECT 1 FROM product_variants v
                                WHERE v.product_id = p.id AND v.is_active
                                  AND (ps.variant_id IS NULL OR v.id = ps.variant_id))
-                GROUP BY ps.spec_attribute_id, TRIM(ps.value_text), ps.value_number
-                ORDER BY ps.spec_attribute_id, ps.value_number NULLS LAST, TRIM(ps.value_text)
-                """).param("ids", attributeIds).query((rs, i) -> new FacetRow(rs.getLong("spec_attribute_id"),
-                rs.getString("value_text"), rs.getBigDecimal("value_number"), rs.getLong("product_count"))).list();
+                GROUP BY 1, 2
+                ORDER BY 1, MIN(ps.value_number) NULLS LAST, 2
+                """.formatted(groupExpr, valueKey, valueCondition);
+        return jdbc.sql(sql).param("ids", List.copyOf(groups.keySet())).query((rs, i) -> new FacetRow(
+                rs.getLong("group_id"), rs.getString("label"), rs.getBigDecimal("value_number"),
+                rs.getLong("product_count"))).list();
     }
 
     public record FacetRow(long attributeId, String valueText, BigDecimal valueNumber, long productCount) {}
