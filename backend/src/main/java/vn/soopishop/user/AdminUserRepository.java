@@ -37,7 +37,7 @@ public class AdminUserRepository {
     // Every administrative role/status change uses this transaction-scoped PostgreSQL lock.
     // It serializes the actor recheck, last-admin check and update across application instances.
     public void lockAdministration() {
-        jdbc.sql("SELECT pg_advisory_xact_lock(291029)").query(rs -> { rs.next(); return null; });
+        jdbc.sql("SELECT pg_advisory_xact_lock(291029)").query(rs -> { rs.next(); return true; });
     }
 
     public Optional<Account> findById(long id) {
