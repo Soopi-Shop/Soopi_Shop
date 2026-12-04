@@ -20,7 +20,7 @@ class AdminUserServiceTest {
     @BeforeEach void setup() { service = new AdminUserService(repository); }
 
     private Account account(long id, User.Role role, User.Status status) {
-        return new Account(id, "user_" + id, "User " + id, id + "@example.com", null, role, status, null, null);
+        return new Account(id, "user_" + id, "User " + id, id + "@example.com", null, role, status, null, null, null);
     }
     private void actor() {
         when(repository.findActor("user_1")).thenReturn(Optional.of(account(1, User.Role.ADMIN, User.Status.ACTIVE)));
@@ -101,6 +101,15 @@ class AdminUserServiceTest {
 
     @Test void missingActorCannotMutate() {
         expect(ErrorCode.AUTH_FORBIDDEN, () -> service.changeRole("user_missing", 2, User.Role.ADMIN));
+    }
+
+    @Test void deletedAccountCannotBeUnlockedOrGrantedRoles() {
+        actor();
+        Account deleted = new Account(2, "user_2", "Deleted", "deleted@example.com", null,
+                User.Role.CUSTOMER, User.Status.LOCKED, null, null, java.time.OffsetDateTime.now());
+        when(repository.findById(2)).thenReturn(Optional.of(deleted));
+        expect(ErrorCode.USER_DELETED_ON_CLERK, () -> service.changeStatus("user_1", 2, User.Status.ACTIVE));
+        expect(ErrorCode.USER_DELETED_ON_CLERK, () -> service.changeRole("user_1", 2, User.Role.ADMIN));
     }
 
     @Test void repeatedChangeIsIdempotent() {

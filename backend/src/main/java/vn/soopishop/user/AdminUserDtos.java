@@ -10,7 +10,8 @@ public final class AdminUserDtos {
     private AdminUserDtos() {}
 
     public record Account(long id, String clerkUserId, String fullName, String email, String phone,
-                          User.Role role, User.Status status, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
+                          User.Role role, User.Status status, OffsetDateTime createdAt, OffsetDateTime updatedAt,
+                          OffsetDateTime clerkDeletedAt) {}
     public record AccountPage(List<Account> items, int page, int size, long totalElements, long totalPages) {}
     public record RoleRequest(
             @NotNull @Pattern(regexp = "CUSTOMER|STAFF|ADMIN")

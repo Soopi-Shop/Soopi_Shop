@@ -14,18 +14,26 @@ export function AdminUsers() {
   const [search, setSearch] = useState('');
   const [change, setChange] = useState<AccountChange | null>(null);
   const [success, setSuccess] = useState('');
+  const [accessRevoked, setAccessRevoked] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const accounts = useQuery({
     queryKey: ['admin-users', currentUserId, filters],
     queryFn: ({ signal }) => listAccounts(getToken, filters, signal),
-    enabled: isAdmin && currentUserId !== undefined,
+    enabled: isAdmin && !accessRevoked && currentUserId !== undefined,
     retry: false,
   });
   const mutation = useMutation({
     mutationFn: (value: AccountChange) => changeAccount(getToken, value),
-    onSuccess: async () => {
+    onSuccess: async (updated, submitted) => {
       setChange(null);
       setSuccess('Đã cập nhật tài khoản thành công.');
+      if (submitted.user.id === currentUserId && updated.role !== 'ADMIN') {
+        setAccessRevoked(true);
+        await client.cancelQueries({ queryKey: ['admin-users'] });
+        await client.invalidateQueries({ queryKey: ['admin-users'], refetchType: 'none' });
+        await client.invalidateQueries({ queryKey: ['current-user'] });
+        return;
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: ['admin-users'] }),
         client.invalidateQueries({ queryKey: ['current-user'] }),
@@ -45,6 +53,14 @@ export function AdminUsers() {
     setChange(value);
   };
   const data = accounts.data;
+  const lastPage = Math.max(0, (data?.totalPages ?? 1) - 1);
+  const needsPageCorrection = Boolean(data && filters.page > lastPage);
+  // Adjust before commit so a shrinking result never renders an impossible page number.
+  if (needsPageCorrection && !accounts.isError) {
+    setFilters({ ...filters, page: lastPage });
+  }
+
+  if (accessRevoked) return <p role="status">Đã đổi vai trò. Đang cập nhật quyền truy cập của bạn...</p>;
 
   return (
     <section className="mx-auto max-w-6xl space-y-5 rounded-lg bg-white p-4 text-left text-gray-900">
@@ -75,9 +91,9 @@ export function AdminUsers() {
         <button className={control} type="button" disabled={accounts.isFetching} onClick={() => { void accounts.refetch(); }}>Tải lại</button>
       </form>
       {success && <p role="status" className="rounded bg-green-50 p-3 text-green-800">{success}</p>}
-      {accounts.isPending && <p role="status">Đang tải danh sách tài khoản...</p>}
+      {(accounts.isPending || needsPageCorrection) && <p role="status">Đang tải danh sách tài khoản...</p>}
       {accounts.isError && <p role="alert" className="rounded bg-red-50 p-3 text-red-800">{accountError(accounts.error)}</p>}
-      {data && !accounts.isError && <>
+      {data && !accounts.isError && !needsPageCorrection && <>
         <p role="status">{data.totalElements} tài khoản{accounts.isFetching ? ' · Đang cập nhật...' : ''}</p>
         {data.items.length === 0 ? <p>Không tìm thấy tài khoản phù hợp.</p> :
           <div className="overflow-x-auto rounded border border-gray-200">
@@ -90,13 +106,13 @@ export function AdminUsers() {
                 <td className="p-3 font-medium">{user.fullName}{user.id === currentUserId && <span className="block text-xs text-gray-500">Tài khoản của bạn</span>}</td>
                 <td className="p-3"><span className="block break-all">{user.email}</span><span>{user.phone || 'Chưa có số điện thoại'}</span></td>
                 <td className="p-3"><select className={control} aria-label={`Vai trò của ${user.email}`} value={user.role}
-                  disabled={mutation.isPending} onChange={event => confirm({ user, role: event.target.value as Role })}>
+                  disabled={mutation.isPending || Boolean(user.clerkDeletedAt)} onChange={event => confirm({ user, role: event.target.value as Role })}>
                   {roles.map(role => <option key={role}>{role}</option>)}
                 </select></td>
-                <td className="whitespace-nowrap p-3">{user.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}</td>
+                <td className="whitespace-nowrap p-3">{user.clerkDeletedAt ? 'Đã xóa trên Clerk' : user.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}</td>
                 <td className="p-3"><button className={control} type="button"
-                  disabled={mutation.isPending || user.id === currentUserId}
-                  title={user.id === currentUserId ? 'Bạn không thể tự khóa tài khoản' : undefined}
+                  disabled={mutation.isPending || user.id === currentUserId || Boolean(user.clerkDeletedAt)}
+                  title={user.clerkDeletedAt ? 'Tài khoản đã bị xóa trên Clerk' : user.id === currentUserId ? 'Bạn không thể tự khóa tài khoản' : undefined}
                   onClick={() => confirm({ user, status: user.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE' })}>
                   {user.status === 'ACTIVE' ? 'Khóa' : 'Mở khóa'}
                 </button></td>

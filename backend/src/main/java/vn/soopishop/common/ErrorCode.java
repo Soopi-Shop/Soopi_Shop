@@ -14,6 +14,7 @@ public enum ErrorCode {
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy tài khoản"),
     USER_SELF_LOCK_NOT_ALLOWED(HttpStatus.CONFLICT, "Bạn không thể tự khóa tài khoản đang sử dụng"),
     USER_LAST_ADMIN_REQUIRED(HttpStatus.CONFLICT, "Hệ thống phải còn ít nhất một Admin hoạt động"),
+    USER_DELETED_ON_CLERK(HttpStatus.CONFLICT, "Tài khoản đã bị xóa trên Clerk, không thể thay đổi quyền hoặc mở khóa"),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng"),
     ORDER_INVALID_TRANSITION(HttpStatus.CONFLICT, "Chuyển đổi trạng thái đơn hàng không hợp lệ"),
     ORDER_CANCELLATION_NOT_ALLOWED(HttpStatus.CONFLICT, "Đơn hàng không thể hủy ở trạng thái hiện tại"),

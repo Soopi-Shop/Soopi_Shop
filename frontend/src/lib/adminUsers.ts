@@ -14,6 +14,7 @@ export interface Account {
   status: AccountStatus;
   createdAt: string;
   updatedAt: string;
+  clerkDeletedAt: string | null;
 }
 export interface AccountPage {
   items: Account[];
@@ -55,6 +56,7 @@ const messages: Record<string, string> = {
   USER_NOT_FOUND: 'Tài khoản không còn tồn tại. Vui lòng tải lại danh sách.',
   USER_SELF_LOCK_NOT_ALLOWED: 'Bạn không thể tự khóa tài khoản đang sử dụng.',
   USER_LAST_ADMIN_REQUIRED: 'Hệ thống phải còn ít nhất một Admin hoạt động.',
+  USER_DELETED_ON_CLERK: 'Tài khoản đã bị xóa trên Clerk, không thể thay đổi quyền hoặc mở khóa.',
   VALIDATION_ERROR: 'Thông tin không hợp lệ. Vui lòng kiểm tra lại.',
 };
 export function accountError(error: unknown) {
