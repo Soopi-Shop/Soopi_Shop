@@ -65,7 +65,7 @@ GET chi tiết gồm `product`, `variants`, `images`, `specifications`, bao gồ
 
 1. Backend: trong `backend`, chạy `./mvnw clean verify` (Windows `.\mvnw.cmd clean verify`, Java 21).
 2. Frontend: trong `frontend`, chạy `npm ci`, `npm test`, `npm run lint`, `npm run build`.
-3. `CatalogPostgresTest` tự tạo PostgreSQL 16 qua Testcontainers khi Docker sẵn sàng; chạy migration thật, kiểm tra CRUD/mapping, thông số số, xóa mềm có đơn hàng/tồn kho và tạo SKU trùng đồng thời. Nếu Docker không khả dụng, 4 test này được báo skipped; cần chạy lại trên môi trường có Docker trước khi nghiệm thu tích hợp.
+3. `CatalogPostgresTest` tự tạo PostgreSQL 16 qua Testcontainers khi Docker sẵn sàng; chạy migration thật, kiểm tra CRUD/mapping, thông số số, xóa mềm có đơn hàng/tồn kho và tạo SKU trùng đồng thời. Local không có Docker thì 4 test này được báo skipped; CI bắt buộc chạy, báo lỗi nếu test bị bỏ qua. Testcontainers 1.21.4 bảo đảm tương thích API Docker mới.
 4. Backend test còn lại dùng JWT/database mock hoặc kiểm thử validation độc lập; frontend dùng jsdom. Không thay thế kiểm tra Clerk và trình duyệt thật.
 5. Với Admin thực: tạo danh mục → khuôn thông số → thương hiệu → sản phẩm → SKU → ảnh/thông số; sửa và lưu lại từng phần.
 6. Nhập giá âm, trùng SKU, thông số NUMBER sai, thuộc tính từ danh mục khác, ảnh từ SKU khác: bị từ chối, dữ liệu cũ được giữ nguyên.
