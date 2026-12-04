@@ -5,6 +5,7 @@ interface AuthContextType {
   isLoaded: boolean;
   isSignedIn: boolean;
   isAdmin: boolean;
+  currentUserId?: number;
   profileError: string | null;
   retryProfile: () => void;
   isRetryingProfile: boolean;
