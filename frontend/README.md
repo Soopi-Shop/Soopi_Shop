@@ -1,5 +1,7 @@
 # 🛍️ Soopi Shop - Frontend
 
+Các màn hình quản trị catalog: `/admin/products`, `/admin/categories`, `/admin/brands`. Xem [hướng dẫn N1-30](../docs/N1-30-admin-catalog-management.md).
+
 Giao diện người dùng (Frontend) cho nền tảng thương mại điện tử **Soopi Shop**, được xây dựng với kiến trúc hiện đại, tối ưu hiệu năng và trải nghiệm người dùng bằng **React 19**, **TypeScript** và **Vite**.
 
 ---

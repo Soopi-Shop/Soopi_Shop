@@ -3,6 +3,9 @@ import { MainLayout } from './layouts/MainLayout';
 import { AdminLayout } from './layouts/AdminLayout';
 import { RequireAdmin } from './components/RequireAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
+import { AdminProducts } from './pages/AdminProducts';
+import { AdminProductEditor } from './pages/AdminProductEditor';
+import { AdminCatalogReference } from './pages/AdminCatalogReference';
 
 function App() {
   return (
@@ -14,7 +17,12 @@ function App() {
         </Route>
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<Navigate to="products" replace />} />
-          <Route path="products" element={<div>Admin Products</div>} />
+          <Route path="products" element={<AdminProducts />} />
+          <Route path="products/new" element={<AdminProductEditor />} />
+          <Route path="products/:id" element={<AdminProductEditor />} />
+          <Route path="categories" element={<AdminCatalogReference key="categories" kind="categories" />} />
+          <Route path="brands" element={<AdminCatalogReference key="brands" kind="brands" />} />
+          <Route path="categories/:categoryId/attributes" element={<AdminCatalogReference kind="attributes" />} />
           <Route path="orders" element={<div>Admin Orders</div>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
