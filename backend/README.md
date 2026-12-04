@@ -1,5 +1,7 @@
 # 🛒 Soopi Shop — Backend API
 
+Quản trị tài khoản: xem [API và hướng dẫn nghiệm thu N1-29](../docs/N1-29-admin-account-management.md).
+
 > **UIT – Học phần Quản lý Dự án | Nhóm 16**
 >
 > Nền tảng thương mại điện tử kinh doanh **linh kiện máy tính**, được xây dựng trên Spring Boot 3 với PostgreSQL, Redis và xác thực Clerk JWT.
