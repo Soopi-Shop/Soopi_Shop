@@ -288,4 +288,159 @@ public class ProductSearchRepository {
     }
 
     public record FacetRow(long attributeId, String valueText, BigDecimal valueNumber, long productCount) {}
+
+    public record ReviewPage(List<ReviewItem> items, long totalElements) {}
+
+    private record ProductHeader(long id, String name, String slug, String description, int warrantyMonths,
+                                 String conditionType, String status, BigDecimal avgRating, int reviewCount,
+                                 long categoryId, String categoryName, long brandId, String brandName) {}
+
+    private record LookupKey(String condition, Long idValue, String slugValue) {}
+
+    private static java.util.Optional<LookupKey> resolveLookupKey(String idOrSlug) {
+        if (idOrSlug == null || idOrSlug.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        String trimmed = idOrSlug.trim();
+        if (trimmed.matches("\\d+")) {
+            try {
+                long id = Long.parseLong(trimmed);
+                if (id > 0) {
+                    return java.util.Optional.of(new LookupKey(
+                            "(p.id = :idKey OR p.slug = :slugKey)", id, trimmed));
+                }
+            } catch (NumberFormatException ignored) {
+                // Fall through to slug lookup
+            }
+        }
+        return java.util.Optional.of(new LookupKey("p.slug = :slugKey", null, trimmed));
+    }
+
+    public java.util.Optional<ProductDetailItem> findProductDetail(String idOrSlug) {
+        var keyOpt = resolveLookupKey(idOrSlug);
+        if (keyOpt.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        LookupKey lookup = keyOpt.get();
+
+        String orderBy = lookup.idValue() != null ? "ORDER BY (p.id = :idKey) DESC LIMIT 1" : "LIMIT 1";
+        String productSql = """
+                SELECT p.id, p.name, p.slug, p.description, p.warranty_months, p.condition_type, p.status,
+                       p.avg_rating, p.review_count, c.id AS category_id, c.name AS category_name,
+                       b.id AS brand_id, b.name AS brand_name
+                FROM products p
+                JOIN categories c ON c.id = p.category_id AND c.is_active
+                JOIN brands b ON b.id = p.brand_id AND b.is_active
+                WHERE %s AND p.status <> 'INACTIVE'
+                %s
+                """.formatted(lookup.condition(), orderBy);
+
+        var querySpec = jdbc.sql(productSql).param("slugKey", lookup.slugValue());
+        if (lookup.idValue() != null) {
+            querySpec = querySpec.param("idKey", lookup.idValue());
+        }
+        var productOpt = querySpec.query((rs, i) -> new ProductHeader(
+                rs.getLong("id"), rs.getString("name"), rs.getString("slug"), rs.getString("description"),
+                rs.getInt("warranty_months"), rs.getString("condition_type"), rs.getString("status"),
+                rs.getBigDecimal("avg_rating"), rs.getInt("review_count"),
+                rs.getLong("category_id"), rs.getString("category_name"),
+                rs.getLong("brand_id"), rs.getString("brand_name")
+        )).optional();
+
+        if (productOpt.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        ProductHeader p = productOpt.get();
+        long productId = p.id();
+
+        List<VariantItem> variants = jdbc.sql("""
+                SELECT id, sku, variant_name, list_price, sale_price, stock_quantity, low_stock_threshold, is_active
+                FROM product_variants
+                WHERE product_id = :productId AND is_active = TRUE
+                ORDER BY (stock_quantity > 0) DESC, sale_price ASC, id ASC
+                """).param("productId", productId).query((rs, i) -> new VariantItem(
+                rs.getLong("id"), rs.getString("sku"), rs.getString("variant_name"),
+                rs.getBigDecimal("list_price"), rs.getBigDecimal("sale_price"),
+                rs.getInt("stock_quantity"), rs.getInt("low_stock_threshold"), rs.getBoolean("is_active")
+        )).list();
+
+        List<ImageItem> images = jdbc.sql("""
+                SELECT id, variant_id, image_url, is_primary AS primary_image, sort_order
+                FROM product_images
+                WHERE product_id = :productId
+                ORDER BY is_primary DESC, sort_order ASC, id ASC
+                """).param("productId", productId).query((rs, i) -> new ImageItem(
+                rs.getLong("id"), rs.getObject("variant_id", Long.class), rs.getString("image_url"),
+                rs.getBoolean("primary_image"), rs.getInt("sort_order")
+        )).list();
+
+        List<SpecificationItem> specs = jdbc.sql("""
+                SELECT ps.id, ps.variant_id, ps.spec_attribute_id, csa.name AS attribute_name,
+                       csa.code AS attribute_code, csa.unit, ps.value_text, ps.value_number
+                FROM product_specifications ps
+                JOIN category_spec_attributes csa ON csa.id = ps.spec_attribute_id
+                WHERE ps.product_id = :productId
+                ORDER BY csa.display_order ASC, ps.id ASC
+                """).param("productId", productId).query((rs, i) -> new SpecificationItem(
+                rs.getLong("id"), rs.getObject("variant_id", Long.class), rs.getLong("spec_attribute_id"),
+                rs.getString("attribute_name"), rs.getString("attribute_code"), rs.getString("unit"),
+                rs.getString("value_text"), rs.getBigDecimal("value_number")
+        )).list();
+
+        return java.util.Optional.of(new ProductDetailItem(
+                p.id(), p.name(), p.slug(), p.description(), p.warrantyMonths(), p.conditionType(), p.status(),
+                p.avgRating(), p.reviewCount(), p.categoryId(), p.categoryName(), p.brandId(), p.brandName(),
+                variants, images, specs
+        ));
+    }
+
+    public java.util.Optional<Long> findProductIdByIdOrSlug(String idOrSlug) {
+        var keyOpt = resolveLookupKey(idOrSlug);
+        if (keyOpt.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        LookupKey lookup = keyOpt.get();
+        String orderBy = lookup.idValue() != null ? "ORDER BY (p.id = :idKey) DESC LIMIT 1" : "LIMIT 1";
+        var querySpec = jdbc.sql("""
+                SELECT p.id FROM products p
+                JOIN categories c ON c.id = p.category_id AND c.is_active
+                JOIN brands b ON b.id = p.brand_id AND b.is_active
+                WHERE %s AND p.status <> 'INACTIVE'
+                %s
+                """.formatted(lookup.condition(), orderBy))
+                .param("slugKey", lookup.slugValue());
+        if (lookup.idValue() != null) {
+            querySpec = querySpec.param("idKey", lookup.idValue());
+        }
+        return querySpec.query(Long.class).optional();
+    }
+
+    public ReviewPage findProductReviews(long productId, int page, int size) {
+        long total = jdbc.sql("""
+                SELECT COUNT(*) FROM reviews WHERE product_id = :productId AND is_visible = TRUE
+                """).param("productId", productId).query(Long.class).single();
+        if (total == 0) {
+            return new ReviewPage(List.of(), 0);
+        }
+
+        List<ReviewItem> items = jdbc.sql("""
+                SELECT r.id, COALESCE(NULLIF(TRIM(u.full_name), ''), 'Khách hàng') AS reviewer_name,
+                       r.rating, r.comment, r.is_verified_purchase, r.created_at
+                FROM reviews r
+                JOIN users u ON u.id = r.user_id
+                WHERE r.product_id = :productId AND r.is_visible = TRUE
+                ORDER BY r.created_at DESC, r.id DESC
+                LIMIT :limit OFFSET :offset
+                """)
+                .param("productId", productId)
+                .param("limit", size)
+                .param("offset", (long) page * size)
+                .query((rs, i) -> new ReviewItem(
+                        rs.getLong("id"), rs.getString("reviewer_name"), rs.getInt("rating"),
+                        rs.getString("comment"), rs.getBoolean("is_verified_purchase"),
+                        rs.getObject("created_at", java.time.OffsetDateTime.class)
+                )).list();
+
+        return new ReviewPage(items, total);
+    }
 }

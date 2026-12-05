@@ -38,6 +38,20 @@ public class ProductSearchController {
         return ApiResponse.ok("Lấy danh sách sản phẩm thành công", result.data(), result.meta());
     }
 
+    @GetMapping("/products/{idOrSlug}")
+    public ApiResponse<ProductDetailItem> detail(@PathVariable String idOrSlug) {
+        return ApiResponse.ok("Lấy chi tiết sản phẩm thành công", service.getProductDetail(idOrSlug));
+    }
+
+    @GetMapping("/products/{idOrSlug}/reviews")
+    public ApiResponse<ReviewList> reviews(
+            @PathVariable String idOrSlug,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        ProductSearchService.ReviewResult result = service.getProductReviews(idOrSlug, page, size);
+        return ApiResponse.ok("Lấy đánh giá sản phẩm thành công", result.data(), result.meta());
+    }
+
     @GetMapping("/categories")
     public ApiResponse<List<CategoryItem>> categories() {
         return ApiResponse.ok("Lấy danh mục thành công", service.categories());
