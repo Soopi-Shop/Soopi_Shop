@@ -29,11 +29,12 @@ export const AuthProviderWrapper = ({ children }: { children: ReactNode }) => {
     isLoaded: authLoaded,
     isSignedIn: Boolean(isSignedIn),
     isAdmin,
+    currentUserId: enabled ? profile.data?.id : undefined,
     profileError,
     retryProfile,
     isRetryingProfile: enabled && profile.isFetching,
     getToken,
-  }), [authLoaded, isSignedIn, isAdmin, getToken, profileError, retryProfile, enabled, profile.isFetching]);
+  }), [authLoaded, isSignedIn, isAdmin, getToken, profileError, retryProfile, enabled, profile.isFetching, profile.data?.id]);
 
   return (
     <AuthContext.Provider value={value}>

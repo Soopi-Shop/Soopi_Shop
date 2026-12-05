@@ -26,15 +26,19 @@ public class UserAccountService {
     private final UserRepository users;
     private final JdbcClient jdbc;
     private final ClerkApiClient clerk;
+    private final AdminUserRepository administration;
 
-    public UserAccountService(UserRepository users, JdbcClient jdbc, ClerkApiClient clerk) {
+    public UserAccountService(UserRepository users, JdbcClient jdbc, ClerkApiClient clerk, AdminUserRepository administration) {
         this.users = users;
         this.jdbc = jdbc;
         this.clerk = clerk;
+        this.administration = administration;
     }
 
     /** Called on every authenticated request; provisions just-in-time when the webhook is late. */
+    @Transactional
     public User loadOrProvision(String clerkUserId) {
+        if (administration.deletedOnClerk(clerkUserId)) throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
         Optional<User> existing = users.findByClerkUserId(clerkUserId);
         if (existing.isPresent()) {
             return existing.get();
@@ -42,7 +46,8 @@ public class UserAccountService {
         ClerkUser fetched = clerk.fetchUser(clerkUserId)
                 .filter(u -> u.primaryEmail() != null)
                 .orElseThrow(UserAccountService::notSynced);
-        upsert(fetched);
+        SyncResult synced = upsert(fetched);
+        if (synced.status() == User.Status.LOCKED) throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
         log.info("JIT-provisioned user {}", clerkUserId);
         return users.findByClerkUserId(clerkUserId).orElseThrow(UserAccountService::notSynced);
     }
@@ -51,9 +56,16 @@ public class UserAccountService {
      * Idempotent: ON CONFLICT on clerk_user_id makes webhook retries and a racing JIT insert safe.
      * Never touches role/status, so a resync cannot unlock or demote an account.
      */
+    @Transactional
     public SyncResult upsert(ClerkUser u) {
         if (u.id() == null || u.primaryEmail() == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Thiếu data.id hoặc email chính từ Clerk", null);
+        }
+        administration.lockAdministration();
+        if (administration.deletedOnClerk(u.id())) {
+            var deleted = administration.findActor(u.id());
+            return new SyncResult(u.id(), deleted.map(AdminUserDtos.Account::id).orElse(null), SyncAction.ALREADY_PROCESSED,
+                    deleted.map(AdminUserDtos.Account::role).orElse(null), User.Status.LOCKED);
         }
         Optional<Map<String, Object>> row = jdbc.sql("""
                         INSERT INTO users (clerk_user_id, full_name, email, phone)
@@ -73,8 +85,8 @@ public class UserAccountService {
                 .listOfRows().stream().findFirst();
 
         if (row.isEmpty()) { // conflict row existed and nothing changed
-            User user = users.findByClerkUserId(u.id()).orElseThrow();
-            return new SyncResult(u.id(), user.getId(), SyncAction.ALREADY_PROCESSED, user.getRole(), user.getStatus());
+            var user = administration.findActor(u.id()).orElseThrow();
+            return new SyncResult(u.id(), user.id(), SyncAction.ALREADY_PROCESSED, user.role(), user.status());
         }
         Map<String, Object> r = row.get();
         return new SyncResult(u.id(), ((Number) r.get("id")).longValue(),
@@ -85,13 +97,23 @@ public class UserAccountService {
     /** user.deleted: FKs are ON DELETE RESTRICT (orders, reviews), so lock instead of deleting. */
     @Transactional
     public SyncResult lockDeleted(String clerkUserId) {
-        Optional<User> found = users.findByClerkUserId(clerkUserId);
+        administration.lockAdministration();
+        var found = administration.findActor(clerkUserId);
+        boolean lastAdmin = found.filter(user -> user.role() == User.Role.ADMIN && user.status() == User.Status.ACTIVE
+                && user.clerkDeletedAt() == null).isPresent() && administration.countActiveAdmins() <= 1;
+        administration.markDeleted(clerkUserId);
         if (found.isEmpty()) {
             return new SyncResult(clerkUserId, null, SyncAction.ALREADY_PROCESSED, null, null);
         }
-        User user = found.get();
-        user.setStatus(User.Status.LOCKED);
-        return new SyncResult(clerkUserId, user.getId(), SyncAction.LOCKED, user.getRole(), user.getStatus());
+        var user = found.get();
+        jdbc.sql("UPDATE users SET status = 'LOCKED', updated_at = NOW() WHERE id = :id AND status <> 'LOCKED'")
+                .param("id", user.id()).update();
+        if (lastAdmin) {
+            log.warn("SECURITY_LAST_ADMIN_DELETED clerkUserId={} internalUserId={}; no active Admin remains. "
+                    + "Recovery: docs/N1-29-admin-account-management.md", clerkUserId, user.id());
+        }
+        return new SyncResult(clerkUserId, user.id(), user.clerkDeletedAt() == null ? SyncAction.LOCKED : SyncAction.ALREADY_PROCESSED,
+                user.role(), User.Status.LOCKED);
     }
 
     private static BusinessException notSynced() {

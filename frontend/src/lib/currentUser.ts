@@ -1,6 +1,7 @@
 import api from './axios';
 
 interface CurrentUser {
+  id: number;
   clerkUserId: string;
   role: 'CUSTOMER' | 'STAFF' | 'ADMIN';
   status: 'ACTIVE' | 'LOCKED';

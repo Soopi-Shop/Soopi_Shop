@@ -2,6 +2,8 @@
 
 Quản trị catalog: [API và hướng dẫn nghiệm thu N1-30](../docs/N1-30-admin-catalog-management.md).
 
+Quản trị tài khoản: xem [API và hướng dẫn nghiệm thu N1-29](../docs/N1-29-admin-account-management.md).
+
 > **UIT – Học phần Quản lý Dự án | Nhóm 16**
 >
 > Nền tảng thương mại điện tử kinh doanh **linh kiện máy tính**, được xây dựng trên Spring Boot 3 với PostgreSQL, Redis và xác thực Clerk JWT.
@@ -20,7 +22,7 @@ Soopi Shop Backend là REST API server cung cấp toàn bộ nghiệp vụ cho c
 | **Framework** | Spring Boot `3.4.3` |
 | **Database** | PostgreSQL `16` (Local Docker / **Neon Serverless Free-tier**) |
 | **Cache** | Redis `7` |
-| **Migration** | Flyway (V1 + V2) |
+| **Migration** | Flyway (V1–V3) |
 | **Authentication** | Clerk OAuth2 / JWT (JWKS) |
 | **Authorization** | RBAC nội bộ: `CUSTOMER`, `STAFF`, `ADMIN` |
 | **API Docs** | SpringDoc OpenAPI 3 / Swagger UI |
@@ -56,6 +58,7 @@ vn.soopishop
 | :--- | :--- |
 | [`V1__initial_schema.sql`](src/main/resources/db/migration/V1__initial_schema.sql) | Khởi tạo 18 bảng lõi |
 | [`V2__integrity_hardening.sql`](src/main/resources/db/migration/V2__integrity_hardening.sql) | Gia cố toàn vẹn, bổ sung partial index & GIN index `pg_trgm` cho tìm kiếm `≤ 500ms` |
+| [`V3__clerk_user_deletions.sql`](src/main/resources/db/migration/V3__clerk_user_deletions.sql) | Bổ sung bảng dấu xóa Clerk để chặn mở khóa/tái tạo danh tính đã xóa; ngoài 18 bảng nghiệp vụ hiện có |
 
 ---
 

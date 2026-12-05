@@ -1,11 +1,13 @@
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
+import { ProductSearch } from './pages/ProductSearch';
 import { AdminLayout } from './layouts/AdminLayout';
 import { RequireAdmin } from './components/RequireAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
 import { AdminProducts } from './pages/AdminProducts';
 import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
+import { AdminUsers } from './pages/AdminUsers';
 
 function App() {
   return (
@@ -14,6 +16,7 @@ function App() {
       <Routes>
         <Route path="/" element={<MainLayout />}>
           <Route index element={<div>Home</div>} />
+          <Route path="products" element={<ProductSearch />} />
         </Route>
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<Navigate to="products" replace />} />
@@ -24,6 +27,7 @@ function App() {
           <Route path="brands" element={<AdminCatalogReference key="brands" kind="brands" />} />
           <Route path="categories/:categoryId/attributes" element={<AdminCatalogReference kind="attributes" />} />
           <Route path="orders" element={<div>Admin Orders</div>} />
+          <Route path="users" element={<AdminUsers />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

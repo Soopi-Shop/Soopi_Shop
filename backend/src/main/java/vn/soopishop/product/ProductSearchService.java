@@ -1,0 +1,138 @@
+package vn.soopishop.product;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import vn.soopishop.common.PageMeta;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static vn.soopishop.product.ProductSearchDtos.*;
+import static vn.soopishop.product.ProductSearchRepository.*;
+
+@Service
+public class ProductSearchService {
+
+    /** Facet lists are for checkboxes; beyond this the UI should use a range instead. */
+    static final int MAX_OPTIONS = 50;
+
+    public record SearchResult(ProductList data, PageMeta meta) {}
+
+    private final ProductSearchRepository repository;
+
+    public ProductSearchService(ProductSearchRepository repository) {
+        this.repository = repository;
+    }
+
+    @Transactional(readOnly = true)
+    public SearchResult search(ProductSearchCriteria criteria) {
+        List<SpecFilter> specs = resolveSpecs(criteria);
+        SearchPage page = repository.search(criteria, specs);
+        return new SearchResult(new ProductList(page.items()),
+                PageMeta.of(criteria.page(), criteria.size(), page.totalElements(), criteria.sort().value()));
+    }
+
+    @Transactional(readOnly = true)
+    public List<CategoryItem> categories() {
+        return repository.activeCategories();
+    }
+
+    @Transactional(readOnly = true)
+    public List<BrandItem> brands(Long categoryId) {
+        return repository.activeBrands(categoryId);
+    }
+
+    /**
+     * API-CAT-02: filterable attributes of a category with the values present in the catalog. A parent category lists
+     * its sub-categories' products, so attributes of active sub-categories are included and merged by code.
+     */
+    @Transactional(readOnly = true)
+    public List<SpecAttributeItem> specAttributes(long categoryId) {
+        List<AttributeGroup> groups = attributeGroups(categoryId);
+        Map<Long, Long> numberGroups = new LinkedHashMap<>();
+        Map<Long, Long> textGroups = new LinkedHashMap<>();
+        for (AttributeGroup group : groups) {
+            Map<Long, Long> target = group.numeric() ? numberGroups : textGroups;
+            group.attributeIds().forEach(id -> target.put(id, group.attribute().id()));
+        }
+        Map<Long, List<FacetRow>> facets = repository.facetValues(numberGroups, textGroups).stream()
+                .collect(Collectors.groupingBy(FacetRow::attributeId, LinkedHashMap::new, Collectors.toList()));
+        List<SpecAttributeItem> items = new ArrayList<>();
+        for (AttributeGroup group : groups) {
+            AttributeRow attribute = group.attribute();
+            List<FacetRow> rows = facets.getOrDefault(attribute.id(), List.of());
+            List<SpecOption> options = group.numeric() ? numberOptions(rows) : textOptions(rows);
+            BigDecimal min = group.numeric() && !rows.isEmpty() ? rows.get(0).valueNumber() : null;
+            BigDecimal max = group.numeric() && !rows.isEmpty() ? rows.get(rows.size() - 1).valueNumber() : null;
+            items.add(new SpecAttributeItem(attribute.id(), attribute.code(), attribute.name(), attribute.unit(),
+                    attribute.dataType(), attribute.displayOrder(), min, max,
+                    options.size() > MAX_OPTIONS ? options.subList(0, MAX_OPTIONS) : options));
+        }
+        return items;
+    }
+
+    private List<SpecFilter> resolveSpecs(ProductSearchCriteria criteria) {
+        if (criteria.specs().isEmpty()) return List.of();
+        Map<String, AttributeGroup> byCode = attributeGroups(criteria.categoryId()).stream()
+                .collect(Collectors.toMap(g -> g.attribute().code(), Function.identity()));
+        List<SpecFilter> filters = new ArrayList<>();
+        criteria.specs().forEach((code, raw) -> {
+            AttributeGroup group = byCode.get(code);
+            if (group == null) {
+                throw ProductSearchCriteria.invalid("specs[" + code + "]", raw,
+                        "Thông số không tồn tại hoặc không hỗ trợ lọc trong danh mục này");
+            }
+            filters.add(SpecFilter.parse(group.attributeIds(), code, group.attribute().dataType(), raw));
+        });
+        return filters;
+    }
+
+    /**
+     * Filterable attributes of the category tree grouped by code. The nearest declaration (the category itself, then
+     * the closest sub-category) defines the group; same-code attributes elsewhere in the tree join it only when their
+     * data type and unit match, so values are always compared like for like.
+     */
+    record AttributeGroup(AttributeRow attribute, List<Long> attributeIds) {
+        boolean numeric() {
+            return "NUMBER".equals(attribute.dataType());
+        }
+    }
+
+    private List<AttributeGroup> attributeGroups(long categoryId) {
+        Map<String, AttributeRow> canonical = new LinkedHashMap<>();
+        Map<String, List<Long>> ids = new LinkedHashMap<>();
+        for (AttributeRow row : repository.attributes(categoryId)) {
+            if (!row.filterable()) continue;
+            AttributeRow first = canonical.putIfAbsent(row.code(), row);
+            if (first == null) {
+                ids.put(row.code(), new ArrayList<>(List.of(row.id())));
+            } else if (first.dataType().equals(row.dataType()) && Objects.equals(first.unit(), row.unit())) {
+                ids.get(row.code()).add(row.id());
+            }
+        }
+        List<AttributeGroup> groups = new ArrayList<>();
+        canonical.forEach((code, row) -> groups.add(new AttributeGroup(row, List.copyOf(ids.get(code)))));
+        groups.sort(Comparator.comparingInt((AttributeGroup g) -> g.attribute().displayOrder())
+                .thenComparingLong(g -> g.attribute().id()));
+        return groups;
+    }
+
+    /** Rows arrive already merged and counted per distinct number; the label keeps a stored text (e.g. "16 GB"). */
+    private static List<SpecOption> numberOptions(List<FacetRow> rows) {
+        return rows.stream().map(row -> new SpecOption(row.valueNumber().stripTrailingZeros().toPlainString(),
+                row.valueText(), row.productCount())).toList();
+    }
+
+    /** Rows arrive already merged case-insensitively, matching the case-insensitive filter. */
+    private static List<SpecOption> textOptions(List<FacetRow> rows) {
+        return rows.stream().map(row -> new SpecOption(row.valueText(), row.valueText(), row.productCount()))
+                .sorted((a, b) -> a.label().compareToIgnoreCase(b.label())).toList();
+    }
+}

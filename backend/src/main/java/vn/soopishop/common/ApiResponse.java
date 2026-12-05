@@ -12,6 +12,11 @@ public record ApiResponse<T>(
         String traceId
 ) {
     public static <T> ApiResponse<T> ok(String message, T data) {
-        return new ApiResponse<>(true, message, data, null, Instant.now(), TraceIdFilter.currentTraceId());
+        return ok(message, data, null);
+    }
+
+    /** Paginated success response: {@code meta} carries {@link PageMeta} at the root (Mục 3.2). */
+    public static <T> ApiResponse<T> ok(String message, T data, Object meta) {
+        return new ApiResponse<>(true, message, data, meta, Instant.now(), TraceIdFilter.currentTraceId());
     }
 }
