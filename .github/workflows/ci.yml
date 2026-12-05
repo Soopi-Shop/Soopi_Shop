@@ -33,6 +33,15 @@ jobs:
           cache: maven
       - name: Build and run tests
         run: ./mvnw -B verify
+      - name: Require PostgreSQL integration tests
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          report = ET.parse('target/surefire-reports/TEST-vn.soopishop.catalog.CatalogPostgresTest.xml').getroot()
+          assert int(report.attrib['tests']) > 0, 'PostgreSQL integration tests did not run'
+          assert int(report.attrib['skipped']) == 0, 'PostgreSQL integration tests must not be skipped in CI'
+          print('PostgreSQL integration tests ran without skips')
+          PY
 
   frontend:
     name: Frontend (lint + test + build)

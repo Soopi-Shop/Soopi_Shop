@@ -1,5 +1,7 @@
 # 🛒 Soopi Shop — Backend API
 
+Quản trị catalog: [API và hướng dẫn nghiệm thu N1-30](../docs/N1-30-admin-catalog-management.md).
+
 Quản trị tài khoản: xem [API và hướng dẫn nghiệm thu N1-29](../docs/N1-29-admin-account-management.md).
 
 > **UIT – Học phần Quản lý Dự án | Nhóm 16**

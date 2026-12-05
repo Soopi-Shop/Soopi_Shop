@@ -16,6 +16,10 @@ public enum ErrorCode {
     USER_LAST_ADMIN_REQUIRED(HttpStatus.CONFLICT, "Hệ thống phải còn ít nhất một Admin hoạt động"),
     USER_DELETED_ON_CLERK(HttpStatus.CONFLICT, "Tài khoản đã bị xóa trên Clerk, không thể thay đổi quyền hoặc mở khóa"),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng"),
+    CATALOG_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy dữ liệu danh mục hoặc sản phẩm"),
+    CATALOG_DUPLICATE_SKU(HttpStatus.CONFLICT, "Mã SKU đã tồn tại"),
+    CATALOG_DUPLICATE_VALUE(HttpStatus.CONFLICT, "Tên hoặc mã định danh đã tồn tại"),
+    CATALOG_IN_USE(HttpStatus.CONFLICT, "Dữ liệu đang được sử dụng, không thể thực hiện thay đổi này"),
     ORDER_INVALID_TRANSITION(HttpStatus.CONFLICT, "Chuyển đổi trạng thái đơn hàng không hợp lệ"),
     ORDER_CANCELLATION_NOT_ALLOWED(HttpStatus.CONFLICT, "Đơn hàng không thể hủy ở trạng thái hiện tại"),
     // Not in catalog v1.2 yet (proposed for v1.3): unknown route, so it does not fall into SYS_INTERNAL_ERROR.
