@@ -2,6 +2,8 @@ package vn.soopishop.product;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.soopishop.common.BusinessException;
+import vn.soopishop.common.ErrorCode;
 import vn.soopishop.common.PageMeta;
 
 import java.math.BigDecimal;
@@ -24,6 +26,7 @@ public class ProductSearchService {
     static final int MAX_OPTIONS = 50;
 
     public record SearchResult(ProductList data, PageMeta meta) {}
+    public record ReviewResult(ReviewList data, PageMeta meta) {}
 
     private final ProductSearchRepository repository;
 
@@ -134,5 +137,22 @@ public class ProductSearchService {
     private static List<SpecOption> textOptions(List<FacetRow> rows) {
         return rows.stream().map(row -> new SpecOption(row.valueText(), row.valueText(), row.productCount()))
                 .sorted((a, b) -> a.label().compareToIgnoreCase(b.label())).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ProductDetailItem getProductDetail(String idOrSlug) {
+        return repository.findProductDetail(idOrSlug)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
+    public ReviewResult getProductReviews(String idOrSlug, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(50, Math.max(1, size));
+        long productId = repository.findProductIdByIdOrSlug(idOrSlug)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
+        ReviewPage reviews = repository.findProductReviews(productId, safePage, safeSize);
+        return new ReviewResult(new ReviewList(reviews.items()),
+                PageMeta.of(safePage, safeSize, reviews.totalElements(), "createdAt,desc"));
     }
 }
