@@ -68,9 +68,17 @@ function SpecificationsTable({
   specifications: SpecificationItem[];
   selectedVariantId: number | null;
 }) {
-  const visibleSpecs = specifications.filter(
-    spec => spec.variantId === null || spec.variantId === selectedVariantId,
-  );
+  const deduped = new Map<number, SpecificationItem>();
+  for (const spec of specifications) {
+    if (spec.variantId === null) {
+      if (!deduped.has(spec.specAttributeId)) {
+        deduped.set(spec.specAttributeId, spec);
+      }
+    } else if (spec.variantId === selectedVariantId) {
+      deduped.set(spec.specAttributeId, spec);
+    }
+  }
+  const visibleSpecs = Array.from(deduped.values());
 
   if (visibleSpecs.length === 0) {
     return <p className="text-sm text-gray-500">Chưa có thông số kỹ thuật.</p>;
@@ -98,18 +106,13 @@ function SpecificationsTable({
   );
 }
 
-function ReviewsSection({ productIdOrSlug, reviewCount }: { productIdOrSlug: string; reviewCount: number }) {
+function ReviewsSection({ productIdOrSlug }: { productIdOrSlug: string }) {
   const [page, setPage] = useState(0);
   const reviewsQuery = useQuery({
     queryKey: ['catalog', 'product-reviews', productIdOrSlug, page],
     queryFn: ({ signal }) => fetchProductReviews(productIdOrSlug, page, 5, signal),
-    enabled: reviewCount > 0,
     retry: false,
   });
-
-  if (reviewCount === 0) {
-    return <p className="text-sm text-gray-500">Chưa có đánh giá nào cho sản phẩm này.</p>;
-  }
 
   if (reviewsQuery.isPending) {
     return <p className="text-sm text-gray-500">Đang tải đánh giá...</p>;
@@ -179,18 +182,20 @@ function ReviewsSection({ productIdOrSlug, reviewCount }: { productIdOrSlug: str
 
 function ProductDetailContent({ product }: { product: ProductDetailItem }) {
   const [selectedVariantId, setSelectedVariantId] = useState<number | null>(
-    product.variants[0]?.id ?? null,
+    () => product.variants.find(v => v.stockQuantity > 0)?.id ?? product.variants[0]?.id ?? null,
   );
   const selectedVariant =
-    product.variants.find(v => v.id === selectedVariantId) ?? product.variants[0] ?? null;
+    product.variants.find(v => v.id === selectedVariantId)
+    ?? product.variants.find(v => v.stockQuantity > 0)
+    ?? product.variants[0]
+    ?? null;
 
-  const variantImages = selectedVariant
+  const displayImages = selectedVariant
     ? [
         ...product.images.filter(img => img.variantId === selectedVariant.id),
         ...product.images.filter(img => img.variantId === null),
       ]
-    : product.images;
-  const displayImages = variantImages.length > 0 ? variantImages : product.images;
+    : product.images.filter(img => img.variantId === null);
 
   const discounted = selectedVariant ? selectedVariant.listPrice > selectedVariant.salePrice : false;
   const discountPercent =
@@ -320,7 +325,7 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
         <h2 id="reviews-heading" className="m-0! text-xl! font-bold! text-gray-900!">
           Đánh giá từ khách hàng ({product.reviewCount})
         </h2>
-        <ReviewsSection productIdOrSlug={product.slug} reviewCount={product.reviewCount} />
+        <ReviewsSection productIdOrSlug={product.slug} />
       </section>
     </article>
   );
@@ -355,5 +360,5 @@ export function ProductDetail() {
     );
   }
 
-  return <ProductDetailContent product={detailQuery.data} />;
+  return <ProductDetailContent key={detailQuery.data.id} product={detailQuery.data} />;
 }
