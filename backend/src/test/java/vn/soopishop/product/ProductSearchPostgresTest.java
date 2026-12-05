@@ -377,9 +377,7 @@ class ProductSearchPostgresTest {
     }
 
     @Test void detailLoadsImagesVariantsSpecsAndSupportsNumericSlug() {
-        long cpu = category("CPU", "cpu", null, true);
-        long amd = brand("AMD", true);
-        long socket = attribute(cpu, "socket", "TEXT", true);
+        long socket = attribute(cpu, "socket_detail", "TEXT", true);
         long p = product(cpu, amd, "4090", "ACTIVE", "2026-11-20");
         variant(p, "4090-TRAY", "9000000", "9500000", 0, true);
         variant(p, "4090-BOX", "9800000", "10500000", 5, true);
