@@ -8,6 +8,7 @@ import { AdminProducts } from './pages/AdminProducts';
 import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
 import { AdminUsers } from './pages/AdminUsers';
+import { Checkout } from './pages/Checkout';
 
 function App() {
   return (
@@ -17,6 +18,7 @@ function App() {
         <Route path="/" element={<MainLayout />}>
           <Route index element={<div>Home</div>} />
           <Route path="products" element={<ProductSearch />} />
+          <Route path="checkout" element={<Checkout />} />
         </Route>
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<Navigate to="products" replace />} />

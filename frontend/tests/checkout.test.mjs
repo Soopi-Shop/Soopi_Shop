@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createElement as h } from 'react';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { createServer } from 'vite';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+let server, checkout, api, Checkout, AuthContext, requests;
+
+before(async () => {
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: false,
+    envDir: false,
+    server: { middlewareMode: true },
+  });
+  checkout = await server.ssrLoadModule('/src/lib/checkout.ts');
+  ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
+  ({ Checkout } = await server.ssrLoadModule('/src/pages/Checkout.tsx'));
+  ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
+});
+
+after(async () => { await server?.close(); });
+
+beforeEach(() => {
+  requests = [];
+  api.defaults.adapter = async config => {
+    requests.push(config);
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+  };
+});
+
+test('checkout API uses authenticated customer endpoints and server totals', async () => {
+  const getToken = async () => 'fresh-checkout-token';
+  const context = {
+    addresses: [], items: [], subtotal: 0,
+  };
+  const preview = { subtotal: 100, voucherDiscount: 10, shippingFee: 0, finalTotal: 90 };
+  const result = {
+    order: { id: 8, orderCode: 'ORD-8', status: 'PENDING', paymentStatus: 'UNPAID', finalTotal: 90 },
+    paymentAttempt: {
+      paymentId: 9, transactionRef: 'txn', provider: 'MOCK_GATEWAY', status: 'PENDING', redirectUrl: null,
+    },
+  };
+  api.defaults.adapter = async config => {
+    requests.push(config);
+    const data = config.url === '/checkout/context' ? context
+      : config.url === '/checkout/preview' ? preview
+        : config.url === '/checkout/orders' ? result : {};
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data } };
+  };
+
+  assert.deepEqual(await checkout.fetchCheckoutContext(getToken), context);
+  assert.deepEqual(await checkout.previewCheckout(getToken, ' SAVE10 '), preview);
+  assert.deepEqual(await checkout.createCheckoutOrder(getToken, {
+    addressId: 4, paymentMethod: 'SANDBOX', voucherCode: 'SAVE10',
+  }), result);
+  await checkout.completeMockPayment(getToken, 9, 'SUCCESS');
+  await checkout.createCodPaymentAttempt(getToken, 8);
+
+  assert.deepEqual(requests.map(request => request.url), [
+    '/checkout/context', '/checkout/preview', '/checkout/orders', '/payments/9/mock-result',
+    '/orders/8/payments',
+  ]);
+  assert.deepEqual(requests.map(request => request.headers.get('Authorization')), Array(5).fill('Bearer fresh-checkout-token'));
+  assert.deepEqual(JSON.parse(requests[1].data), { voucherCode: 'SAVE10' });
+  assert.deepEqual(JSON.parse(requests[2].data), { addressId: 4, paymentMethod: 'SANDBOX', voucherCode: 'SAVE10' });
+  assert.deepEqual(JSON.parse(requests[3].data), { result: 'SUCCESS' });
+  assert.deepEqual(JSON.parse(requests[4].data), { provider: 'COD' });
+});
+
+test('checkout renders saved addresses, inline address option, totals and payment choices', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['checkout-context', 12], {
+    addresses: [{
+      id: 4, recipientName: 'Nguyễn An', recipientPhone: '0900000000',
+      province: 'Hồ Chí Minh', district: 'Quận 1', ward: 'Phường 1',
+      streetAddress: '1 Đường A', isDefault: true,
+    }],
+    items: [{
+      productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
+      listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
+    }],
+    subtotal: 2000000,
+  });
+  const auth = {
+    isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, currentUserId: 12,
+    profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+  };
+  const html = renderToString(h(AuthContext.Provider, { value: auth },
+    h(QueryClientProvider, { client },
+      h(MemoryRouter, null, h(Checkout)))));
+
+  assert.match(html, /Thanh toán/);
+  assert.match(html, /Nguyễn An/);
+  assert.match(html, /Nhập địa chỉ giao hàng khác/);
+  assert.match(html, /CPU<!-- --> · <!-- -->Tray/);
+  assert.match(html, /Thanh toán khi nhận hàng \(COD\)/);
+  assert.match(html, /Payment Sandbox/);
+  assert.match(html, /2\.000\.000<!-- --> ₫/);
+  assert.match(html, /Đặt mua/);
+});
