@@ -2,11 +2,13 @@ package vn.soopishop.order;
 
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
+import io.swagger.v3.oas.annotations.Parameter;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.soopishop.common.ApiResponse;
@@ -25,11 +27,14 @@ import vn.soopishop.payment.PaymentService;
 public class CheckoutController {
 
     private final CheckoutService checkout;
+    private final CheckoutIdempotencyService idempotency;
     private final OrderService orders;
     private final PaymentService payments;
 
-    public CheckoutController(CheckoutService checkout, OrderService orders, PaymentService payments) {
+    public CheckoutController(CheckoutService checkout, CheckoutIdempotencyService idempotency,
+                              OrderService orders, PaymentService payments) {
         this.checkout = checkout;
+        this.idempotency = idempotency;
         this.orders = orders;
         this.payments = payments;
     }
@@ -52,13 +57,31 @@ public class CheckoutController {
     @PostMapping("/orders")
     public ApiResponse<CheckoutResponse> createOrder(Authentication auth,
                                                      @Valid @RequestBody CheckoutRequest request,
+                                                     @Parameter(description = "Unique key per checkout attempt; reuse it with the same payload for retries",
+                                                             required = true, example = "7f585d92-33c9-4c97-a980-6ecfd13a44ac")
+                                                     @RequestHeader(value = "Idempotency-Key", required = false)
+                                                     String idempotencyKey,
                                                      HttpServletRequest servletRequest) {
-        long orderId = checkout.createOrder(auth.getName(), request);
+        CheckoutResponse result = idempotency.execute(auth.getName(), idempotencyKey, request,
+                requestHash -> checkout.findExistingOrderId(auth.getName(), idempotencyKey, requestHash)
+                        .map(orderId -> checkoutResponse(auth, orderId, request, servletRequest))
+                        .orElse(null),
+                requestHash -> {
+                    long orderId = checkout.createOrder(auth.getName(), request, idempotencyKey, requestHash);
+                    return checkoutResponse(auth, orderId, request, servletRequest);
+                });
+        return ApiResponse.ok("Đặt hàng thành công", result);
+    }
+
+    private CheckoutResponse checkoutResponse(Authentication auth, long orderId, CheckoutRequest request,
+                                              HttpServletRequest servletRequest) {
+        OrderDetail order = orders.customerOrder(auth.getName(), orderId);
         PaymentAttemptResponse paymentAttempt = request.paymentMethod() == CheckoutDtos.PaymentMethod.SANDBOX
+                && order.status() == OrderDtos.Status.PENDING
+                && ("UNPAID".equals(order.paymentStatus()) || "FAILED".equals(order.paymentStatus()))
                 ? payments.createAttempt(auth.getName(), orderId,
                 new CreatePaymentRequest(Provider.VNPAY_SANDBOX), servletRequest.getRemoteAddr())
                 : null;
-        OrderDetail order = orders.customerOrder(auth.getName(), orderId);
-        return ApiResponse.ok("Đặt hàng thành công", new CheckoutResponse(order, paymentAttempt));
+        return new CheckoutResponse(order, paymentAttempt);
     }
 }

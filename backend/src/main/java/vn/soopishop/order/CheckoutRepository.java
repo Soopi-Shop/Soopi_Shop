@@ -35,6 +35,8 @@ public class CheckoutRepository {
             OffsetDateTime startAt, OffsetDateTime endAt, boolean active
     ) {}
 
+    public record IdempotentOrder(long orderId, String requestHash) {}
+
     private final JdbcTemplate jdbc;
 
     public CheckoutRepository(JdbcTemplate jdbc) {
@@ -102,19 +104,31 @@ public class CheckoutRepository {
         return count == null ? 0 : count;
     }
 
-    public long createOrder(long userId, Long voucherId, String paymentMethod,
+    public Optional<IdempotentOrder> findOrderByIdempotencyKey(long userId, String idempotencyKey) {
+        return jdbc.query("""
+                SELECT id, idempotency_request_hash
+                FROM orders
+                WHERE user_id = ? AND idempotency_key = ?
+                """, (rs, rowNum) -> new IdempotentOrder(
+                rs.getLong("id"), rs.getString("idempotency_request_hash")),
+                userId, idempotencyKey).stream().findFirst();
+    }
+
+    public long createOrder(long userId, String idempotencyKey, String requestHash,
+                            Long voucherId, String paymentMethod,
                             String recipientName, String recipientPhone, String shippingAddress,
                             String note, BigDecimal subtotal, BigDecimal voucherDiscount,
                             BigDecimal shippingFee, BigDecimal finalTotal) {
         String orderCode = "ORD-" + UUID.randomUUID().toString().replace("-", "").toUpperCase();
         return jdbc.queryForObject("""
                 INSERT INTO orders
-                  (order_code, user_id, voucher_id, status, payment_method, payment_status,
+                  (order_code, user_id, idempotency_key, idempotency_request_hash, voucher_id,
+                   status, payment_method, payment_status,
                    recipient_name, recipient_phone, shipping_address, note, subtotal_amount,
                    voucher_discount, shipping_fee, final_total)
-                VALUES (?, ?, ?, 'PENDING', ?, 'UNPAID', ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'PENDING', ?, 'UNPAID', ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
-                """, Long.class, orderCode, userId, voucherId, paymentMethod,
+                """, Long.class, orderCode, userId, idempotencyKey, requestHash, voucherId, paymentMethod,
                 recipientName, recipientPhone, shippingAddress, note, subtotal,
                 voucherDiscount, shippingFee, finalTotal);
     }

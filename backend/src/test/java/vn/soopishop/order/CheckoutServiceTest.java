@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -63,11 +64,11 @@ class CheckoutServiceTest {
         when(checkout.lockCartLines(4L)).thenReturn(List.of(line(1L, 2L, 5L, 1L, 2, 1, 80, 100)));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.createOrder("clerk-customer", request(null)));
+                () -> service.createOrder("clerk-customer", request(null), "checkout-key", "a".repeat(64)));
 
         assertEquals("CHECKOUT_OUT_OF_STOCK", error.code().name());
-        verify(checkout, never()).createOrder(anyLong(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any());
+        verify(checkout, never()).createOrder(anyLong(), anyString(), anyString(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
         verify(checkout, never()).decrementStock(anyLong(), any(Integer.class));
     }
 
@@ -77,11 +78,12 @@ class CheckoutServiceTest {
         when(checkout.lockCustomerCart(10L)).thenReturn(Optional.of(4L));
         when(checkout.lockCartLines(4L)).thenReturn(List.of(line));
         when(checkout.decrementStock(2L, 2)).thenReturn(true);
-        when(checkout.createOrder(eq(10L), eq((Long) null), eq("COD"), eq("Customer"), eq("0900000000"),
-                eq("1 Main, Ward 1, District 1, HCMC"), eq("Note"), any(BigDecimal.class),
+        when(checkout.createOrder(eq(10L), eq("checkout-key"), eq("a".repeat(64)), eq((Long) null),
+                eq("COD"), eq("Customer"), eq("0900000000"), eq("1 Main, Ward 1, District 1, HCMC"),
+                eq("Note"), any(BigDecimal.class),
                 any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(31L);
 
-        long id = service.createOrder("clerk-customer", request(null));
+        long id = service.createOrder("clerk-customer", request(null), "checkout-key", "a".repeat(64));
 
         assertEquals(31L, id);
         verify(checkout).addOrderItem(31L, line, new BigDecimal("160.00"));
@@ -89,6 +91,29 @@ class CheckoutServiceTest {
         verify(checkout).addInventoryDeduction(2L, 31L, 3, 2, 10L);
         verify(checkout).createCodPayment(31L, new BigDecimal("160.00"));
         verify(checkout).clearCart(4L);
+    }
+
+    @Test
+    void existingIdempotencyKeyReturnsTheOriginalOrderWithoutTouchingTheCart() {
+        when(checkout.findOrderByIdempotencyKey(10L, "checkout-key"))
+                .thenReturn(Optional.of(new CheckoutRepository.IdempotentOrder(31L, "a".repeat(64))));
+
+        long id = service.createOrder("clerk-customer", request(null), "checkout-key", "a".repeat(64));
+
+        assertEquals(31L, id);
+        verify(checkout, never()).lockCustomerCart(anyLong());
+    }
+
+    @Test
+    void reusingIdempotencyKeyWithDifferentRequestIsRejected() {
+        when(checkout.findOrderByIdempotencyKey(10L, "checkout-key"))
+                .thenReturn(Optional.of(new CheckoutRepository.IdempotentOrder(31L, "a".repeat(64))));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createOrder("clerk-customer", request(null), "checkout-key", "b".repeat(64)));
+
+        assertEquals("CHECKOUT_IDEMPOTENCY_KEY_REUSED", error.code().name());
+        verify(checkout, never()).lockCustomerCart(anyLong());
     }
 
     private static CheckoutRequest request(String voucherCode) {

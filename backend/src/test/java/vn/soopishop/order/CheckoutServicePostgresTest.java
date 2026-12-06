@@ -89,7 +89,7 @@ class CheckoutServicePostgresTest {
                 """, Long.class, categoryId);
 
         long orderId = transactions.execute(status -> service.createOrder("clerk-customer-1",
-                request("SAVE10", PaymentMethod.COD)));
+                request("SAVE10", PaymentMethod.COD), "checkout-voucher-key", "a".repeat(64)));
 
         var item = new OrderRepository(jdbc).findItems(orderId).getFirst();
         assertEquals("Test Product", item.productName());
@@ -133,7 +133,8 @@ class CheckoutServicePostgresTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> transactions.execute(status ->
-                        service.createOrder("clerk-customer-1", request(null, PaymentMethod.COD))));
+                        service.createOrder("clerk-customer-1", request(null, PaymentMethod.COD),
+                                "out-of-stock-key", "b".repeat(64))));
 
         assertEquals("CHECKOUT_OUT_OF_STOCK", error.code().name());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
@@ -176,12 +177,46 @@ class CheckoutServicePostgresTest {
         ready.countDown();
         assertTrue(start.await(5, TimeUnit.SECONDS));
         try {
-            transactions.execute(status -> service.createOrder(clerkUserId, request(null, PaymentMethod.COD)));
+            transactions.execute(status -> service.createOrder(clerkUserId, request(null, PaymentMethod.COD),
+                    "parallel-key", "c".repeat(64)));
             return 1;
         } catch (BusinessException ex) {
             assertEquals("CHECKOUT_OUT_OF_STOCK", ex.code().name());
             return 0;
         }
+    }
+
+    @Test
+    void repeatedCheckoutKeyReturnsTheOriginalOrderWithoutRepeatingInventoryEffects() {
+        String key = "repeat-checkout-key";
+        String hash = "d".repeat(64);
+
+        long first = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(null, PaymentMethod.COD), key, hash));
+        long retry = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(null, PaymentMethod.COD), key, hash));
+
+        assertEquals(first, retry);
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM inventory_transactions WHERE transaction_type = 'ORDER_DEDUCT'",
+                Integer.class));
+    }
+
+    @Test
+    void sameCheckoutKeyWithDifferentRequestFingerprintIsRejected() {
+        String key = "reused-checkout-key";
+
+        transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(null, PaymentMethod.COD), key, "e".repeat(64)));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> transactions.execute(status -> service.createOrder("clerk-customer-1",
+                        request(null, PaymentMethod.COD), key, "f".repeat(64))));
+
+        assertEquals("CHECKOUT_IDEMPOTENCY_KEY_REUSED", error.code().name());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
     }
 
     private CheckoutRequest request(String voucherCode, PaymentMethod method) {

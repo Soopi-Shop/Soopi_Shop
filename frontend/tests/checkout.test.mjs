@@ -56,7 +56,7 @@ test('checkout API uses authenticated customer endpoints and server totals', asy
   assert.deepEqual(await checkout.previewCheckout(getToken, ' SAVE10 '), preview);
   assert.deepEqual(await checkout.createCheckoutOrder(getToken, {
     addressId: 4, paymentMethod: 'SANDBOX', voucherCode: 'SAVE10',
-  }), result);
+  }, 'checkout-key-1'), result);
   await checkout.completeMockPayment(getToken, 9, 'SUCCESS');
   await checkout.createCodPaymentAttempt(getToken, 8);
 
@@ -65,6 +65,7 @@ test('checkout API uses authenticated customer endpoints and server totals', asy
     '/orders/8/payments',
   ]);
   assert.deepEqual(requests.map(request => request.headers.get('Authorization')), Array(5).fill('Bearer fresh-checkout-token'));
+  assert.equal(requests[2].headers.get('Idempotency-Key'), 'checkout-key-1');
   assert.deepEqual(JSON.parse(requests[1].data), { voucherCode: 'SAVE10' });
   assert.deepEqual(JSON.parse(requests[2].data), { addressId: 4, paymentMethod: 'SANDBOX', voucherCode: 'SAVE10' });
   assert.deepEqual(JSON.parse(requests[3].data), { result: 'SUCCESS' });

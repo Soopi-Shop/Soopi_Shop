@@ -98,9 +98,10 @@ export async function previewCheckout(
 export async function createCheckoutOrder(
   getToken: () => Promise<string | null>,
   request: CheckoutRequest,
+  idempotencyKey: string,
 ) {
   const response = await api.post<{ data: CheckoutResponse }>('/checkout/orders', request,
-    { headers: await authorization(getToken), notifyOnError: false });
+    { headers: { ...await authorization(getToken), 'Idempotency-Key': idempotencyKey }, notifyOnError: false });
   return response.data.data;
 }
 

@@ -35,6 +35,8 @@ export function Checkout() {
   const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);
   const [mockResult, setMockResult] = useState<'SUCCESS' | 'FAILED' | null>(null);
   const [codFallback, setCodFallback] = useState<PaymentAttempt | null>(null);
+  const [idempotencyKey] = useState(() => globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
   const context = useQuery({
     queryKey: ['checkout-context', currentUserId],
@@ -49,7 +51,7 @@ export function Checkout() {
   });
 
   const order = useMutation({
-    mutationFn: (request: CheckoutRequest) => createCheckoutOrder(getToken, request),
+    mutationFn: (request: CheckoutRequest) => createCheckoutOrder(getToken, request, idempotencyKey),
     onSuccess: result => {
       if (result.paymentAttempt?.redirectUrl) {
         window.location.assign(result.paymentAttempt.redirectUrl);

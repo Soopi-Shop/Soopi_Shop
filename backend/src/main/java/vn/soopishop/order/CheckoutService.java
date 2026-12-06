@@ -19,6 +19,7 @@ import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Service
 public class CheckoutService {
@@ -54,9 +55,22 @@ public class CheckoutService {
         return calculate(lines, voucher, customer.getId());
     }
 
-    @Transactional
-    public long createOrder(String clerkUserId, CheckoutRequest request) {
+    @Transactional(readOnly = true)
+    public Optional<Long> findExistingOrderId(String clerkUserId, String idempotencyKey, String requestHash) {
         User customer = customer(clerkUserId);
+        return checkout.findOrderByIdempotencyKey(customer.getId(), idempotencyKey)
+                .map(existing -> existingOrderId(existing, requestHash));
+    }
+
+    @Transactional
+    public long createOrder(String clerkUserId, CheckoutRequest request,
+                            String idempotencyKey, String requestHash) {
+        User customer = customer(clerkUserId);
+        Optional<CheckoutRepository.IdempotentOrder> existing =
+                checkout.findOrderByIdempotencyKey(customer.getId(), idempotencyKey);
+        if (existing.isPresent()) {
+            return existingOrderId(existing.get(), requestHash);
+        }
         Shipping shipping = shipping(customer.getId(), request.addressId(), request.newAddress());
 
         Long cartId = checkout.lockCustomerCart(customer.getId()).orElse(null);
@@ -81,8 +95,9 @@ public class CheckoutService {
         PricePreview amounts = calculate(lines, voucher, customer.getId());
         String note = clean(request.note());
         String method = request.paymentMethod().name();
-        long orderId = checkout.createOrder(customer.getId(), voucher == null ? null : voucher.id(),
-                method, shipping.recipientName(), shipping.recipientPhone(), shipping.address(), note,
+        long orderId = checkout.createOrder(customer.getId(), idempotencyKey, requestHash,
+                voucher == null ? null : voucher.id(), method,
+                shipping.recipientName(), shipping.recipientPhone(), shipping.address(), note,
                 amounts.subtotal(), amounts.voucherDiscount(), amounts.shippingFee(), amounts.finalTotal());
 
         for (CheckoutRepository.CartLineRow line : lines) {
@@ -108,6 +123,13 @@ public class CheckoutService {
         }
         checkout.clearCart(cartId);
         return orderId;
+    }
+
+    private long existingOrderId(CheckoutRepository.IdempotentOrder existing, String requestHash) {
+        if (!existing.requestHash().equals(requestHash)) {
+            throw new BusinessException(ErrorCode.CHECKOUT_IDEMPOTENCY_KEY_REUSED);
+        }
+        return existing.orderId();
     }
 
     private PricePreview calculate(List<CheckoutRepository.CartLineRow> lines,
