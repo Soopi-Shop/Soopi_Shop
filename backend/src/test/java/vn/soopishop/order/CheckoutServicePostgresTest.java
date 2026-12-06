@@ -1,0 +1,226 @@
+package vn.soopishop.order;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import vn.soopishop.common.BusinessException;
+import vn.soopishop.order.CheckoutDtos.CheckoutRequest;
+import vn.soopishop.order.CheckoutDtos.NewAddress;
+import vn.soopishop.order.CheckoutDtos.PaymentMethod;
+import vn.soopishop.user.User;
+import vn.soopishop.user.UserAccountService;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** Exercises checkout SQL and transaction behavior against PostgreSQL 16. */
+@Testcontainers(disabledWithoutDocker = true)
+class CheckoutServicePostgresTest {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static DriverManagerDataSource source;
+
+    private JdbcTemplate jdbc;
+    private UserAccountService accounts;
+    private CheckoutService service;
+    private TransactionTemplate transactions;
+    private long userId;
+    private long categoryId;
+    private long variantId;
+    private long cartId;
+
+    @BeforeAll
+    static void migrate() {
+        source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        Flyway.configure().dataSource(source).load().migrate();
+    }
+
+    @BeforeEach
+    void seed() {
+        jdbc = new JdbcTemplate(source);
+        jdbc.execute("TRUNCATE users, categories, brands RESTART IDENTITY CASCADE");
+        accounts = mock(UserAccountService.class);
+        service = new CheckoutService(new CheckoutRepository(jdbc), accounts);
+        transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+
+        userId = user("clerk-customer-1", "customer1@example.com");
+        when(accounts.loadOrProvision("clerk-customer-1")).thenReturn(customer(userId));
+        long brandId = jdbc.queryForObject("""
+                INSERT INTO brands (name, slug) VALUES ('Test Brand', 'test-brand') RETURNING id
+                """, Long.class);
+        categoryId = jdbc.queryForObject("""
+                INSERT INTO categories (name, slug) VALUES ('Test Category', 'test-category') RETURNING id
+                """, Long.class);
+        long productId = jdbc.queryForObject("""
+                INSERT INTO products (category_id, brand_id, name, slug)
+                VALUES (?, ?, 'Test Product', 'test-product') RETURNING id
+                """, Long.class, categoryId, brandId);
+        variantId = variant(productId, "SKU-1", 4, "80.00", "100.00");
+        cartId = cart(userId, variantId, 2);
+    }
+
+    @Test
+    void checkoutSnapshotsCurrentPricesAndConsumesStockAndVoucherAtomically() {
+        long voucherId = jdbc.queryForObject("""
+                INSERT INTO vouchers
+                  (code, name, discount_type, discount_value, min_order_value, usage_limit,
+                   start_at, end_at, applicable_category_id)
+                VALUES ('SAVE10', 'Ten percent', 'PERCENT', 10, 100, 5,
+                        NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', ?)
+                RETURNING id
+                """, Long.class, categoryId);
+
+        long orderId = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request("SAVE10", PaymentMethod.COD)));
+
+        var item = new OrderRepository(jdbc).findItems(orderId).getFirst();
+        assertEquals("Test Product", item.productName());
+        assertEquals("Test Variant", item.variantName());
+        assertEquals("SKU-1", item.sku());
+        assertMoney("100.00", item.listPrice());
+        assertMoney("80.00", item.unitPrice());
+        assertMoney("160.00", item.lineSubtotal());
+        assertMoney("144.00", jdbc.queryForObject(
+                "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT used_count FROM vouchers WHERE id = ?", Integer.class, voucherId));
+        assertEquals(-2, jdbc.queryForObject("""
+                SELECT quantity_change FROM inventory_transactions
+                WHERE order_id = ? AND transaction_type = 'ORDER_DEDUCT'
+                """, Integer.class, orderId));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM cart_items WHERE cart_id = ?", Integer.class, cartId));
+
+        jdbc.update("""
+                UPDATE products SET name = 'Renamed Product' WHERE id = (
+                  SELECT product_id FROM product_variants WHERE id = ?)
+                """, variantId);
+        jdbc.update("""
+                UPDATE product_variants SET variant_name = 'Renamed Variant', sale_price = 90
+                WHERE id = ?
+                """, variantId);
+        item = new OrderRepository(jdbc).findItems(orderId).getFirst();
+        assertEquals("Test Product", item.productName());
+        assertEquals("Test Variant", item.variantName());
+        assertMoney("80.00", item.unitPrice());
+        assertMoney("144.00", jdbc.queryForObject(
+                "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+    }
+
+    @Test
+    void insufficientStockCreatesNoPartialOrderOrInventoryChanges() {
+        jdbc.update("UPDATE product_variants SET stock_quantity = 1 WHERE id = ?", variantId);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> transactions.execute(status ->
+                        service.createOrder("clerk-customer-1", request(null, PaymentMethod.COD))));
+
+        assertEquals("CHECKOUT_OUT_OF_STOCK", error.code().name());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transactions", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM cart_items WHERE cart_id = ?", Integer.class, cartId));
+    }
+
+    @Test
+    void simultaneousCheckoutsCannotSellTheLastUnitTwice() throws Exception {
+        jdbc.update("UPDATE product_variants SET stock_quantity = 1 WHERE id = ?", variantId);
+        long secondUserId = user("clerk-customer-2", "customer2@example.com");
+        when(accounts.loadOrProvision("clerk-customer-2")).thenReturn(customer(secondUserId));
+        cart(secondUserId, variantId, 1);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> tryCheckout("clerk-customer-1", ready, start));
+            var second = pool.submit(() -> tryCheckout("clerk-customer-2", ready, start));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(1, (int) first.get(Duration.ofSeconds(10).toMillis(), TimeUnit.MILLISECONDS)
+                    + (int) second.get(Duration.ofSeconds(10).toMillis(), TimeUnit.MILLISECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM inventory_transactions WHERE transaction_type = 'ORDER_DEDUCT'
+                """, Integer.class));
+    }
+
+    private int tryCheckout(String clerkUserId, CountDownLatch ready, CountDownLatch start) throws Exception {
+        ready.countDown();
+        assertTrue(start.await(5, TimeUnit.SECONDS));
+        try {
+            transactions.execute(status -> service.createOrder(clerkUserId, request(null, PaymentMethod.COD)));
+            return 1;
+        } catch (BusinessException ex) {
+            assertEquals("CHECKOUT_OUT_OF_STOCK", ex.code().name());
+            return 0;
+        }
+    }
+
+    private CheckoutRequest request(String voucherCode, PaymentMethod method) {
+        return new CheckoutRequest(null,
+                new NewAddress("Customer", "0900000000", "HCMC", "District 1", "Ward 1", "1 Main Street"),
+                method, voucherCode, "Deliver carefully");
+    }
+
+    private long user(String clerkId, String email) {
+        return jdbc.queryForObject("""
+                INSERT INTO users (clerk_user_id, full_name, email)
+                VALUES (?, 'Customer', ?) RETURNING id
+                """, Long.class, clerkId, email);
+    }
+
+    private long cart(long ownerId, long selectedVariantId, int quantity) {
+        long id = jdbc.queryForObject("INSERT INTO carts (user_id) VALUES (?) RETURNING id",
+                Long.class, ownerId);
+        jdbc.update("INSERT INTO cart_items (cart_id, variant_id, quantity) VALUES (?, ?, ?)",
+                id, selectedVariantId, quantity);
+        return id;
+    }
+
+    private long variant(long productId, String sku, int stock, String salePrice, String listPrice) {
+        return jdbc.queryForObject("""
+                INSERT INTO product_variants (product_id, sku, variant_name, list_price, sale_price, stock_quantity)
+                VALUES (?, ?, 'Test Variant', ?, ?, ?) RETURNING id
+                """, Long.class, productId, sku, new BigDecimal(listPrice), new BigDecimal(salePrice), stock);
+    }
+
+    private static User customer(long id) {
+        User user = new User();
+        user.setId(id);
+        user.setRole(User.Role.CUSTOMER);
+        user.setStatus(User.Status.ACTIVE);
+        return user;
+    }
+
+    private static void assertMoney(String expected, BigDecimal actual) {
+        assertEquals(0, new BigDecimal(expected).compareTo(actual));
+    }
+}
