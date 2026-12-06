@@ -4,6 +4,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import vn.soopishop.order.OrderDtos.OrderDetail;
+import vn.soopishop.payment.PaymentDtos.PaymentAttemptResponse;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -70,4 +72,6 @@ public final class CheckoutDtos {
             BigDecimal shippingFee,
             BigDecimal finalTotal
     ) {}
+
+    public record CheckoutResponse(OrderDetail order, PaymentAttemptResponse paymentAttempt) {}
 }

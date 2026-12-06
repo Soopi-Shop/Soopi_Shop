@@ -1,6 +1,7 @@
 package vn.soopishop.order;
 
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,9 +11,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.soopishop.common.ApiResponse;
 import vn.soopishop.order.CheckoutDtos.CheckoutContext;
+import vn.soopishop.order.CheckoutDtos.CheckoutResponse;
 import vn.soopishop.order.CheckoutDtos.CheckoutRequest;
 import vn.soopishop.order.CheckoutDtos.PricePreview;
 import vn.soopishop.order.OrderDtos.OrderDetail;
+import vn.soopishop.payment.PaymentDtos.CreatePaymentRequest;
+import vn.soopishop.payment.PaymentDtos.PaymentAttemptResponse;
+import vn.soopishop.payment.PaymentDtos.Provider;
+import vn.soopishop.payment.PaymentService;
 
 @RestController
 @RequestMapping("/api/v1/checkout")
@@ -20,10 +26,12 @@ public class CheckoutController {
 
     private final CheckoutService checkout;
     private final OrderService orders;
+    private final PaymentService payments;
 
-    public CheckoutController(CheckoutService checkout, OrderService orders) {
+    public CheckoutController(CheckoutService checkout, OrderService orders, PaymentService payments) {
         this.checkout = checkout;
         this.orders = orders;
+        this.payments = payments;
     }
 
     @PreAuthorize("hasRole('CUSTOMER')")
@@ -42,10 +50,15 @@ public class CheckoutController {
 
     @PreAuthorize("hasRole('CUSTOMER')")
     @PostMapping("/orders")
-    public ApiResponse<OrderDetail> createOrder(Authentication auth,
-                                                @Valid @RequestBody CheckoutRequest request) {
+    public ApiResponse<CheckoutResponse> createOrder(Authentication auth,
+                                                     @Valid @RequestBody CheckoutRequest request,
+                                                     HttpServletRequest servletRequest) {
         long orderId = checkout.createOrder(auth.getName(), request);
-        return ApiResponse.ok("Đặt hàng thành công",
-                orders.customerOrder(auth.getName(), orderId));
+        PaymentAttemptResponse paymentAttempt = request.paymentMethod() == CheckoutDtos.PaymentMethod.SANDBOX
+                ? payments.createAttempt(auth.getName(), orderId,
+                new CreatePaymentRequest(Provider.VNPAY_SANDBOX), servletRequest.getRemoteAddr())
+                : null;
+        OrderDetail order = orders.customerOrder(auth.getName(), orderId);
+        return ApiResponse.ok("Đặt hàng thành công", new CheckoutResponse(order, paymentAttempt));
     }
 }
