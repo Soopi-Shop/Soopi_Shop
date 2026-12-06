@@ -8,6 +8,7 @@ import { AdminProducts } from './pages/AdminProducts';
 import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
 import { AdminUsers } from './pages/AdminUsers';
+import { AdminVouchers } from './pages/AdminVouchers';
 
 function App() {
   return (
@@ -27,6 +28,7 @@ function App() {
           <Route path="brands" element={<AdminCatalogReference key="brands" kind="brands" />} />
           <Route path="categories/:categoryId/attributes" element={<AdminCatalogReference kind="attributes" />} />
           <Route path="orders" element={<div>Admin Orders</div>} />
+          <Route path="vouchers" element={<AdminVouchers />} />
           <Route path="users" element={<AdminUsers />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
