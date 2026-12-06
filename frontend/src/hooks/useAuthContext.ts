@@ -1,10 +1,13 @@
 import { createContext, useContext } from 'react';
 
+export type UserRole = 'CUSTOMER' | 'STAFF' | 'ADMIN';
+
 interface AuthContextType {
   isConfigured: boolean;
   isLoaded: boolean;
   isSignedIn: boolean;
   isAdmin: boolean;
+  role?: UserRole;
   currentUserId?: number;
   profileError: string | null;
   retryProfile: () => void;

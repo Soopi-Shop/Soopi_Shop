@@ -20,6 +20,11 @@ public enum ErrorCode {
     CATALOG_DUPLICATE_SKU(HttpStatus.CONFLICT, "Mã SKU đã tồn tại"),
     CATALOG_DUPLICATE_VALUE(HttpStatus.CONFLICT, "Tên hoặc mã định danh đã tồn tại"),
     CATALOG_IN_USE(HttpStatus.CONFLICT, "Dữ liệu đang được sử dụng, không thể thực hiện thay đổi này"),
+    CART_ITEM_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy sản phẩm trong giỏ hàng"),
+    CART_EXCEEDS_STOCK(HttpStatus.CONFLICT, "Số lượng đặt vượt quá tồn kho hiện có"),
+    CART_EMPTY(HttpStatus.UNPROCESSABLE_ENTITY, "Giỏ hàng của bạn đang trống"),
+    CART_ITEM_INACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "Sản phẩm trong giỏ đã ngừng kinh doanh"),
+    CART_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "Giỏ hàng đã đạt giới hạn tối đa 50 loại sản phẩm"),
     ORDER_INVALID_TRANSITION(HttpStatus.CONFLICT, "Chuyển đổi trạng thái đơn hàng không hợp lệ"),
     ORDER_CANCELLATION_NOT_ALLOWED(HttpStatus.CONFLICT, "Đơn hàng không thể hủy ở trạng thái hiện tại"),
     // Not in catalog v1.2 yet (proposed for v1.3): unknown route, so it does not fall into SYS_INTERNAL_ERROR.

@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { act, createElement as h } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { createServer } from 'vite';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AxiosError } from 'axios';
+
+let dom, server, createRoot, root, client, cartLib, guestStoreMod, AuthContext, Cart, MainLayout, AddToCartButton, api, requests;
+
+const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); }); };
+
+before(async () => {
+  dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173/cart' });
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.HTMLElement = dom.window.HTMLElement;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  ({ createRoot } = await import('react-dom/client'));
+
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: false,
+    envDir: false,
+    server: { middlewareMode: true },
+  });
+  cartLib = await server.ssrLoadModule('/src/lib/cart.ts');
+  guestStoreMod = await server.ssrLoadModule('/src/stores/guestCartStore.ts');
+  ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
+  ({ Cart } = await server.ssrLoadModule('/src/pages/Cart.tsx'));
+  ({ MainLayout } = await server.ssrLoadModule('/src/layouts/MainLayout.tsx'));
+  ({ AddToCartButton } = await server.ssrLoadModule('/src/components/AddToCartButton.tsx'));
+  ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
+});
+
+after(async () => {
+  await server?.close();
+  dom?.window.close();
+});
+
+beforeEach(() => {
+  requests = [];
+  window.localStorage.clear();
+  guestStoreMod.useGuestCartStore.getState().clear();
+  guestStoreMod.useGuestCartStore.getState().clearPersistentWarnings();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+  root = createRoot(document.getElementById('root'));
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    return {
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: { success: true, data: cartLib.EMPTY_CART },
+    };
+  };
+});
+
+afterEach(async () => {
+  await act(async () => { root?.unmount(); });
+  client?.clear();
+});
+
+const token = async () => 'cust-jwt';
+
+const sampleItem = (overrides = {}) => ({
+  cartItemId: 11,
+  variantId: 100,
+  productId: 10,
+  productName: 'AMD Ryzen 7 7800X3D',
+  productSlug: 'amd-ryzen-7-7800x3d',
+  variantName: 'Box Chính hãng',
+  sku: 'AMD-7800X3D-BOX',
+  listPrice: 10990000,
+  salePrice: 9890000,
+  quantity: 2,
+  availableStock: 5,
+  lineListTotal: 21980000,
+  lineDiscount: 2200000,
+  lineSubtotal: 19780000,
+  imageUrl: 'https://img/cpu.png',
+  available: true,
+  statusMessage: null,
+  ...overrides,
+});
+
+const sampleCart = (overrides = {}) => ({
+  cartId: 1,
+  items: [sampleItem()],
+  originalSubtotal: 21980000,
+  productDiscount: 2200000,
+  subtotalAmount: 19780000,
+  totalItems: 2,
+  hasUnavailableItems: false,
+  warnings: [],
+  ...overrides,
+});
+
+async function mount(element, auth = {}, initialEntries = ['/cart']) {
+  const authValue = {
+    isConfigured: true,
+    isLoaded: true,
+    isSignedIn: false,
+    isAdmin: false,
+    role: undefined,
+    currentUserId: undefined,
+    profileError: null,
+    retryProfile: () => {},
+    isRetryingProfile: false,
+    getToken: token,
+    ...auth,
+  };
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, { value: authValue },
+          h(MemoryRouter, { key: initialEntries.join(','), initialEntries }, element))),
+    );
+  });
+  await settle();
+}
+
+test('cart API client sends contract methods, paths, bodies and auth headers', async () => {
+  await cartLib.fetchCart(token);
+  await cartLib.addCartItem(token, 100, 2);
+  await cartLib.updateCartItem(token, 11, 3);
+  await cartLib.removeCartItem(token, 11);
+  await cartLib.syncGuestCart(token, [{ variantId: 100, quantity: 2 }]);
+  await cartLib.quoteGuestCart([{ variantId: 100, quantity: 2 }]);
+  await cartLib.fetchProductVariants(10);
+
+  assert.deepEqual(
+    requests.map((r) => [r.method?.toUpperCase(), r.url, r.headers.get('Authorization') ?? null]),
+    [
+      ['GET', '/cart', 'Bearer cust-jwt'],
+      ['POST', '/cart/items', 'Bearer cust-jwt'],
+      ['PATCH', '/cart/items/11', 'Bearer cust-jwt'],
+      ['DELETE', '/cart/items/11', 'Bearer cust-jwt'],
+      ['POST', '/cart/sync', 'Bearer cust-jwt'],
+      ['POST', '/cart/quote', null],
+      ['GET', '/products/10/variants', null],
+    ],
+  );
+  assert.deepEqual(JSON.parse(requests[1].data), { variantId: 100, quantity: 2 });
+  assert.deepEqual(JSON.parse(requests[2].data), { quantity: 3 });
+  assert.deepEqual(JSON.parse(requests[4].data), { items: [{ variantId: 100, quantity: 2 }] });
+});
+
+test('parsePositiveInt and isSafeImageUrl reject malformed quantities and unsafe URLs', () => {
+  assert.deepEqual(cartLib.parsePositiveInt('5'), { ok: true, value: 5 });
+  assert.deepEqual(cartLib.parsePositiveInt(' 12 '), { ok: true, value: 12 });
+  assert.deepEqual(cartLib.parsePositiveInt('0'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(cartLib.parsePositiveInt('-3'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(cartLib.parsePositiveInt('2.5'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(cartLib.parsePositiveInt('2abc'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(cartLib.parsePositiveInt(''), { ok: false, reason: 'invalid' });
+  assert.deepEqual(cartLib.parsePositiveInt('999999999999'), { ok: false, reason: 'overflow' });
+
+  assert.equal(cartLib.isSafeImageUrl('https://cdn.soopi.vn/a.png'), true);
+  assert.equal(cartLib.isSafeImageUrl('/images/a.png'), true);
+  assert.equal(cartLib.isSafeImageUrl('javascript:alert(1)'), false);
+  assert.equal(cartLib.isSafeImageUrl(null), false);
+});
+
+test('parseCartError branches by backend error.code and reports currentInCart & limit errors', () => {
+  const mkError = (status, code, metadata) => new AxiosError(
+    'err',
+    'ERR_BAD_REQUEST',
+    undefined,
+    undefined,
+    { status, statusText: 'Err', headers: {}, config: {}, data: { success: false, error: { code, message: 'raw', metadata } } },
+  );
+
+  const overStock = cartLib.parseCartError(mkError(409, 'CART_EXCEEDS_STOCK', { availableStock: 3 }));
+  assert.equal(overStock.code, 'CART_EXCEEDS_STOCK');
+  assert.equal(overStock.availableStock, 3);
+  assert.match(overStock.message, /Chỉ còn 3 sản phẩm trong kho/);
+
+  const alreadyAtMax = cartLib.parseCartError(mkError(409, 'CART_EXCEEDS_STOCK', { availableStock: 5, currentInCart: 5 }));
+  assert.match(alreadyAtMax.message, /đã có tối đa 5 sản phẩm này trong giỏ/);
+
+  const zeroStock = cartLib.parseCartError(mkError(409, 'CART_EXCEEDS_STOCK', { availableStock: 0 }));
+  assert.equal(zeroStock.availableStock, 0);
+  assert.match(zeroStock.message, /hết hàng/);
+
+  const inactive = cartLib.parseCartError(mkError(422, 'CART_ITEM_INACTIVE'));
+  assert.equal(inactive.code, 'CART_ITEM_INACTIVE');
+  assert.match(inactive.message, /ngừng kinh doanh/);
+
+  const limit = cartLib.parseCartError(mkError(422, 'CART_LIMIT_EXCEEDED'));
+  assert.match(limit.message, /tối đa 50 loại sản phẩm/);
+
+  const forbidden = cartLib.parseCartError(mkError(403, 'AUTH_FORBIDDEN'));
+  assert.match(forbidden.message, /Customer/);
+});
+
+test('guest cart store accumulates quantities, blocks exceeding stock, enforces max items and syncs from storage', () => {
+  const store = guestStoreMod.useGuestCartStore;
+  assert.deepEqual(store.getState().addEntry(100, 2, 3), { ok: true });
+  assert.equal(guestStoreMod.guestCartTotalItems(store.getState().entries), 2);
+
+  const blocked = store.getState().addEntry(100, 2, 3);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.availableStock, 3);
+  assert.match(blocked.message, /đang có 2 sản phẩm trong giỏ/);
+  assert.equal(store.getState().entries[0].quantity, 2);
+
+  assert.equal(store.getState().setEntryQuantity(100, 3, 3).ok, true);
+  assert.equal(store.getState().entries[0].quantity, 3);
+
+  // Cross-tab storage sync updates in-memory state when another tab writes localStorage.
+  window.localStorage.setItem(guestStoreMod.GUEST_CART_STORAGE_KEY, JSON.stringify([{ variantId: 202, quantity: 4 }]));
+  store.getState().syncFromStorage();
+  assert.deepEqual(store.getState().entries, [{ variantId: 202, quantity: 4 }]);
+
+  store.getState().removeEntry(202);
+  assert.equal(store.getState().entries.length, 0);
+});
+
+test('renders empty customer cart with link to products', async () => {
+  await mount(
+    h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+    { isSignedIn: true, role: 'CUSTOMER', currentUserId: 1 },
+  );
+  const text = document.body.textContent ?? '';
+  assert.match(text, /Giỏ hàng của bạn đang trống/);
+  assert.match(text, /Khám phá sản phẩm/);
+});
+
+test('renders customer cart items, discounts, stock status, updates quantity and rejects invalid input', async () => {
+  let current = sampleCart();
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.method === 'patch' && config.url === '/cart/items/11') {
+      const { quantity } = JSON.parse(config.data);
+      current = sampleCart({
+        items: [sampleItem({ quantity, lineSubtotal: 9890000 * quantity, lineListTotal: 10990000 * quantity })],
+        subtotalAmount: 9890000 * quantity,
+        originalSubtotal: 10990000 * quantity,
+        productDiscount: 1100000 * quantity,
+        totalItems: quantity,
+      });
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: current } };
+  };
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+    { isSignedIn: true, role: 'CUSTOMER', currentUserId: 1 },
+  );
+
+  const html = document.getElementById('root').innerHTML;
+  assert.match(html, /AMD Ryzen 7 7800X3D/);
+  assert.match(html, /AMD-7800X3D-BOX/);
+  assert.match(html, /9\.890\.000/);
+  assert.match(html, /19\.780\.000/);
+  assert.match(html, /2\.200\.000/);
+  assert.match(html, /Còn 5 sản phẩm trong kho/);
+  assert.ok(document.querySelector('a[href="/checkout"]'));
+
+  const plusBtn = document.querySelector('button[aria-label="Tăng số lượng AMD Ryzen 7 7800X3D"]');
+  assert.ok(plusBtn);
+  await act(async () => { plusBtn.click(); });
+  await settle();
+
+  assert.ok(requests.some((r) => r.method === 'patch' && r.url === '/cart/items/11'));
+  assert.match(document.body.textContent ?? '', /29\.670\.000/);
+
+  // Typing invalid quantity "0" shows an explicit inline error instead of silently reverting.
+  const input = document.querySelector('input[aria-label="Số lượng AMD Ryzen 7 7800X3D"]');
+  assert.ok(input);
+  const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  await act(async () => {
+    valueSetter.call(input, '0');
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }));
+  });
+  await settle();
+  assert.match(document.body.textContent ?? '', /Số lượng phải là số nguyên lớn hơn hoặc bằng 1/);
+});
+
+test('disables checkout button natively and offers quick stock cap adjustment when item exceeds live stock', async () => {
+  api.defaults.adapter = async (config) => ({
+    config,
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    data: {
+      success: true,
+      data: sampleCart({
+        hasUnavailableItems: true,
+        items: [sampleItem({ quantity: 5, availableStock: 2, available: false, statusMessage: 'Chỉ còn 2 sản phẩm trong kho' })],
+        warnings: [{ variantId: 100, code: 'CART_EXCEEDS_STOCK', message: 'AMD Ryzen 7 7800X3D chỉ còn 2 sản phẩm trong kho', availableStock: 2 }],
+      }),
+    },
+  });
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+    { isSignedIn: true, role: 'CUSTOMER', currentUserId: 1 },
+  );
+
+  const text = document.body.textContent ?? '';
+  assert.match(text, /Chỉ còn 2 sản phẩm trong kho/);
+  assert.match(text, /Đặt về tối đa \(2\)/);
+  const disabledCheckout = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Tiến hành đặt hàng');
+  assert.ok(disabledCheckout?.disabled);
+  assert.equal(document.querySelector('a[href="/checkout"]'), null);
+});
+
+test('locked account or failed profile blocks AddToCartButton, shows error on /cart and never writes guest cart', async () => {
+  const lockedAuth = {
+    isSignedIn: true,
+    role: undefined,
+    profileError: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ hỗ trợ.',
+  };
+
+  await mount(h(AddToCartButton, { productId: 10, variantId: 100, availableStock: 5, inStock: true }), lockedAuth, ['/products']);
+  const btn = document.querySelector('button');
+  assert.equal(btn?.disabled, true);
+  assert.equal(guestStoreMod.useGuestCartStore.getState().entries.length, 0);
+
+  await mount(h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })), lockedAuth, ['/cart']);
+  assert.match(document.body.textContent ?? '', /Tài khoản của bạn đã bị khóa/);
+  assert.doesNotMatch(document.body.textContent ?? '', /Giỏ hàng của bạn đang trống/);
+});
+
+test('isolates customer cart cache per currentUserId when switching accounts', async () => {
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    const data = requests.length === 1 ? sampleCart() : cartLib.EMPTY_CART;
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data } };
+  };
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+    { isSignedIn: true, role: 'CUSTOMER', currentUserId: 1 },
+  );
+  assert.match(document.body.textContent ?? '', /AMD Ryzen 7 7800X3D/);
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+    { isSignedIn: true, role: 'CUSTOMER', currentUserId: 2 },
+  );
+  assert.match(document.body.textContent ?? '', /Giỏ hàng của bạn đang trống/);
+  assert.doesNotMatch(document.body.textContent ?? '', /AMD Ryzen 7 7800X3D/);
+});
+
+test('prunes hidden/deleted items from guest localStorage while keeping user-facing warning', async () => {
+  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 999, quantity: 1 }]);
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    return {
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: {
+        success: true,
+        data: {
+          ...cartLib.EMPTY_CART,
+          warnings: [{ variantId: 999, code: 'CART_ITEM_INACTIVE', message: 'Một sản phẩm trong giỏ tạm đã ngừng kinh doanh hoặc không còn tồn tại', availableStock: 0 }],
+        },
+      },
+    };
+  };
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+    { isConfigured: false, isSignedIn: false, role: undefined },
+  );
+
+  assert.equal(guestStoreMod.useGuestCartStore.getState().entries.length, 0);
+  assert.match(document.body.textContent ?? '', /đã ngừng kinh doanh hoặc không còn tồn tại/);
+});
+
+test('MainLayout syncs guest cart before GET /cart and preserves sync warnings', async () => {
+  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 5 }]);
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/', element: h(MainLayout) })),
+    { isConfigured: false, isSignedIn: false, role: undefined },
+    ['/'],
+  );
+  assert.equal(document.querySelector('span[aria-label="5 sản phẩm trong giỏ"]')?.textContent, '5');
+
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.url === '/cart/sync') {
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: sampleCart({
+            totalItems: 3,
+            items: [sampleItem({ quantity: 3, availableStock: 3 })],
+            warnings: [{ variantId: 100, code: 'CART_EXCEEDS_STOCK', message: 'AMD Ryzen 7 7800X3D chỉ còn 3 sản phẩm trong kho, đã điều chỉnh số lượng', availableStock: 3 }],
+          }),
+        },
+      };
+    }
+    // Subsequent GET /cart returns no warnings, simulating a fresh read after sync.
+    return {
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: { success: true, data: sampleCart({ totalItems: 3, items: [sampleItem({ quantity: 3, availableStock: 3 })], warnings: [] }) },
+    };
+  };
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/', element: h(MainLayout) }, h(Route, { path: 'cart', element: h(Cart) }))),
+    { isConfigured: false, isSignedIn: true, role: 'CUSTOMER', currentUserId: 7 },
+    ['/cart'],
+  );
+
+  assert.equal(requests[0].url, '/cart/sync');
+  assert.equal(guestStoreMod.useGuestCartStore.getState().entries.length, 0);
+  assert.match(document.body.textContent ?? '', /đã điều chỉnh số lượng/);
+});
