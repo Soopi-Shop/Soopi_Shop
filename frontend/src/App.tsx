@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
 import { ProductSearch } from './pages/ProductSearch';
@@ -9,6 +10,8 @@ import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
 import { AdminUsers } from './pages/AdminUsers';
 
+const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
+
 function App() {
   return (
     <BrowserRouter>
@@ -17,6 +20,14 @@ function App() {
         <Route path="/" element={<MainLayout />}>
           <Route index element={<div>Home</div>} />
           <Route path="products" element={<ProductSearch />} />
+          <Route
+            path="products/:idOrSlug"
+            element={
+              <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
+                <ProductDetail />
+              </Suspense>
+            }
+          />
         </Route>
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<Navigate to="products" replace />} />

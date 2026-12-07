@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { getApiErrorMessage } from '../lib/apiFeedback';
 import {
@@ -58,6 +58,43 @@ export function ProductSearch() {
         {/* index.css styles h1/h2 globally (unlayered), so utilities need `!` to win. */}
         <h1 className="m-0! text-2xl! font-bold! tracking-normal! text-gray-900!">{categoryName ?? 'Tất cả sản phẩm'}</h1>
         <KeywordForm key={filters.keyword} keyword={filters.keyword} onSearch={keyword => apply({ keyword })} />
+        {(categories.data?.length ?? 0) > 0 && (
+          <nav aria-label="Danh mục linh kiện" className="flex gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => apply({ categoryId: null, brandIds: [], specs: {} })}
+              aria-pressed={filters.categoryId === null}
+              className={`shrink-0 rounded-full border px-3 py-1 text-sm transition ${
+                filters.categoryId === null
+                  ? 'border-blue-600 bg-blue-50 font-medium text-blue-700'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              Tất cả
+            </button>
+            {(categories.data ?? [])
+              .filter(c => c.parentId === null || !categories.data?.some(p => p.id === c.parentId))
+              .map(cat => {
+                const selectedCat = categories.data?.find(c => c.id === filters.categoryId);
+                const active = filters.categoryId === cat.id || selectedCat?.parentId === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => apply({ categoryId: cat.id, brandIds: [], specs: {} })}
+                    aria-pressed={active}
+                    className={`shrink-0 rounded-full border px-3 py-1 text-sm transition ${
+                      active
+                        ? 'border-blue-600 bg-blue-50 font-medium text-blue-700'
+                        : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+          </nav>
+        )}
       </header>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
@@ -261,16 +298,21 @@ function SpecFilterGroup({ attribute, selected, onChange }:
 
 function ProductCard({ product }: { product: ProductSummary }) {
   const discounted = product.minListPrice > product.minSalePrice;
+  const detailPath = `/products/${product.slug}`;
   return (
-    <li className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white">
-      <div className="flex aspect-[4/3] items-center justify-center bg-gray-50">
+    <li className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white transition hover:shadow-md">
+      <Link to={detailPath} className="flex aspect-[4/3] items-center justify-center bg-gray-50">
         {product.primaryImageUrl
           ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" className="h-full w-full object-contain" />
           : <span className="text-sm text-gray-400">Chưa có ảnh</span>}
-      </div>
+      </Link>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <p className="text-xs uppercase text-gray-500">{product.brandName} · {product.categoryName}</p>
-        <h2 className="m-0! text-base! font-semibold! leading-snug! tracking-normal! text-gray-900!">{product.name}</h2>
+        <h2 className="m-0! text-base! font-semibold! leading-snug! tracking-normal! text-gray-900!">
+          <Link to={detailPath} className="hover:text-blue-700 hover:underline">
+            {product.name}
+          </Link>
+        </h2>
         {product.reviewCount > 0 && (
           <p className="text-sm text-gray-600" aria-label={`${product.avgRating} trên 5 sao, ${product.reviewCount} đánh giá`}>
             {`★ ${Number(product.avgRating).toFixed(1)} (${product.reviewCount})`}
