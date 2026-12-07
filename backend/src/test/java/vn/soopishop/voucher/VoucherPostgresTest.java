@@ -17,7 +17,6 @@ import vn.soopishop.order.OrderRepository;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static vn.soopishop.voucher.VoucherDtos.*;
@@ -45,7 +44,7 @@ class VoucherPostgresTest {
     @BeforeEach
     void setup() {
         jdbc = new JdbcTemplate(source);
-        jdbc.execute("TRUNCATE order_items, orders, vouchers, categories, users RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE order_items, orders, vouchers, categories, brands, users RESTART IDENTITY CASCADE");
         client = JdbcClient.create(source);
         repository = new VoucherRepository(client);
         service = new VoucherService(repository);
@@ -55,6 +54,17 @@ class VoucherPostgresTest {
                 .query(Long.class).single();
         categoryId = client.sql("INSERT INTO categories (name, slug) VALUES ('RAM', 'ram') RETURNING id")
                 .query(Long.class).single();
+        long brandId = jdbc.queryForObject("INSERT INTO brands (name, slug) VALUES ('Brand', 'brand') RETURNING id", Long.class);
+        long productId = jdbc.queryForObject("""
+                INSERT INTO products (category_id, brand_id, name, slug)
+                VALUES (?, ?, 'RAM', 'ram-item') RETURNING id
+                """, Long.class, categoryId, brandId);
+        long variantId = jdbc.queryForObject("""
+                INSERT INTO product_variants (product_id, sku, variant_name, sale_price, list_price)
+                VALUES (?, 'RAM-01', '16 GB', 500000, 600000) RETURNING id
+                """, Long.class, productId);
+        long cartId = jdbc.queryForObject("INSERT INTO carts (user_id) VALUES (?) RETURNING id", Long.class, userId);
+        jdbc.update("INSERT INTO cart_items (cart_id, variant_id, quantity) VALUES (?, ?, 2)", cartId, variantId);
     }
 
     @Test
@@ -72,7 +82,7 @@ class VoucherPostgresTest {
                 "SOOPI10", "Trùng mã", DiscountType.FIXED, new BigDecimal("50000"),
                 null, BigDecimal.ZERO, 10, 1, null, now.minusHours(1), now.plusDays(1), true
         )));
-        assertEquals(ErrorCode.VOUCHER_DUPLICATE_CODE, dup.code());
+        assertEquals(ErrorCode.VOUCHER_CODE_ALREADY_EXISTS, dup.code());
 
         VoucherPage page = service.list("SOOPI", true, 0, 20);
         assertEquals(1, page.totalElements());
@@ -86,7 +96,7 @@ class VoucherPostgresTest {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         VoucherAdminView voucher = service.create(new VoucherInput(
                 "ONCEONLY", "Dùng 1 lần", DiscountType.FIXED, new BigDecimal("200000"),
-                null, new BigDecimal("500000"), 10, 1, null,
+                null, new BigDecimal("500000"), 10, 1, categoryId,
                 now.minusDays(1), now.plusDays(7), true
         ));
 
@@ -100,8 +110,10 @@ class VoucherPostgresTest {
                 """, userId, voucher.id());
 
         ApplyVoucherResponse ok = service.apply("user_cust",
-                new ApplyVoucherRequest("ONCEONLY", new BigDecimal("1000000"), List.of(categoryId)));
-        assertEquals(0, new BigDecimal("800000").compareTo(ok.finalTotal()));
+                new ApplyVoucherRequest("ONCEONLY"));
+        assertEquals(0, new BigDecimal("1000000").compareTo(ok.subtotalAmount()));
+        assertEquals(0, new BigDecimal("830000").compareTo(ok.finalTotal()));
+        assertEquals(0, service.get(voucher.id()).usedCount());
 
         // 2. Non-cancelled order MUST block per_user_limit
         jdbc.update("""
@@ -113,8 +125,8 @@ class VoucherPostgresTest {
                 """, userId, voucher.id());
 
         BusinessException limitErr = assertThrows(BusinessException.class, () ->
-                service.apply("user_cust", new ApplyVoucherRequest("ONCEONLY", new BigDecimal("1000000"), List.of(categoryId))));
-        assertEquals(ErrorCode.VOUCHER_USER_LIMIT_REACHED, limitErr.code());
+                service.apply("user_cust", new ApplyVoucherRequest("ONCEONLY")));
+        assertEquals(ErrorCode.VOUCHER_USAGE_LIMIT_EXCEEDED, limitErr.code());
 
         // 3. Verify OrderRepository.restoreVoucherUsage compatibility
         jdbc.update("UPDATE vouchers SET used_count = 3 WHERE id = ?", voucher.id());

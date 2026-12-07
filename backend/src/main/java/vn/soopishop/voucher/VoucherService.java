@@ -11,8 +11,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import static vn.soopishop.voucher.VoucherDtos.*;
 
@@ -77,24 +77,31 @@ public class VoucherService {
 
     @Transactional(readOnly = true)
     public ApplyVoucherResponse apply(String clerkUserId, ApplyVoucherRequest request) {
-        String normalizedCode = request.code().strip().toUpperCase(Locale.ROOT);
+        String normalizedCode = request.voucherCode().strip().toUpperCase(Locale.ROOT);
         if (normalizedCode.isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         long userId = vouchers.findUserIdByClerkId(clerkUserId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_USER_NOT_SYNCED));
+        var cartSubtotals = vouchers.findCartSubtotals(userId);
+        if (cartSubtotals.isEmpty()) {
+            throw new BusinessException(ErrorCode.CART_EMPTY);
+        }
+        BigDecimal subtotal = cartSubtotals.stream()
+                .map(VoucherRepository.CartCategorySubtotal::subtotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         // 1. Ton tai & dang hoat dong
         VoucherAdminView voucher = vouchers.findByCodeIgnoreCase(normalizedCode)
                 .orElseThrow(() -> new BusinessException(ErrorCode.VOUCHER_NOT_FOUND));
         if (!voucher.active()) {
-            throw new BusinessException(ErrorCode.VOUCHER_INACTIVE);
+            throw new BusinessException(ErrorCode.VOUCHER_NOT_FOUND);
         }
 
         // 2. Trong khoang thoi gian hieu luc
         OffsetDateTime now = OffsetDateTime.now(clock);
         if (now.isBefore(voucher.startAt())) {
-            throw new BusinessException(ErrorCode.VOUCHER_NOT_STARTED);
+            throw new BusinessException(ErrorCode.VOUCHER_EXPIRED, "Mã giảm giá chưa đến thời gian áp dụng", null);
         }
         if (now.isAfter(voucher.endAt())) {
             throw new BusinessException(ErrorCode.VOUCHER_EXPIRED);
@@ -102,25 +109,24 @@ public class VoucherService {
 
         // 3. Con luot su dung toan he thong & theo tung khach hang
         if (voucher.usedCount() >= voucher.usageLimit()) {
-            throw new BusinessException(ErrorCode.VOUCHER_USAGE_LIMIT_REACHED);
+            throw new BusinessException(ErrorCode.VOUCHER_USAGE_LIMIT_EXCEEDED);
         }
         int userUsedCount = vouchers.countActiveUserOrdersWithVoucher(userId, voucher.id());
         if (userUsedCount >= voucher.perUserLimit()) {
-            throw new BusinessException(ErrorCode.VOUCHER_USER_LIMIT_REACHED);
+            throw new BusinessException(ErrorCode.VOUCHER_USAGE_LIMIT_EXCEEDED,
+                    "Bạn đã sử dụng hết lượt cho phép của mã giảm giá này", null);
         }
 
         // 4. Dat gia tri don toi thieu
-        BigDecimal subtotal = request.subtotal();
         if (subtotal.compareTo(voucher.minOrderValue()) < 0) {
-            throw new BusinessException(ErrorCode.VOUCHER_MIN_ORDER_NOT_MET);
+            throw new BusinessException(ErrorCode.VOUCHER_MIN_ORDER_NOT_MET, null,
+                    Map.of("minOrderValue", voucher.minOrderValue()));
         }
 
         // 5. Dung pham vi danh muc san pham (neu voucher gioi han danh muc)
-        if (voucher.applicableCategoryId() != null) {
-            List<Long> categoryIds = request.categoryIds();
-            if (categoryIds == null || !categoryIds.contains(voucher.applicableCategoryId())) {
-                throw new BusinessException(ErrorCode.VOUCHER_CATEGORY_NOT_APPLICABLE);
-            }
+        if (voucher.applicableCategoryId() != null && cartSubtotals.stream()
+                .noneMatch(category -> category.categoryId() == voucher.applicableCategoryId())) {
+            throw new BusinessException(ErrorCode.VOUCHER_CATEGORY_MISMATCH);
         }
 
         // Tinh so tien giam & dam bao Final Total >= 0 (BR-CART-02)
@@ -138,14 +144,17 @@ public class VoucherService {
         if (discount.compareTo(subtotal) > 0) {
             discount = subtotal;
         }
-        BigDecimal finalTotal = subtotal.subtract(discount).max(BigDecimal.ZERO);
+        // This is the provisional G-01 estimate. Checkout must recalculate the quote.
+        BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(2_000_000)) >= 0
+                ? BigDecimal.ZERO : BigDecimal.valueOf(30_000);
+        BigDecimal finalTotal = subtotal.subtract(discount).add(shippingFee);
 
         return new ApplyVoucherResponse(
-                voucher.id(),
-                voucher.code(),
-                voucher.name(),
-                voucher.discountType(),
+                new AppliedVoucher(voucher.id(), voucher.code(), voucher.name(), voucher.discountType(),
+                        voucher.discountValue(), voucher.maxDiscountAmount()),
+                subtotal,
                 discount,
+                shippingFee,
                 finalTotal
         );
     }
@@ -174,7 +183,7 @@ public class VoucherService {
             throw new BusinessException(ErrorCode.CATALOG_NOT_FOUND);
         }
         if (vouchers.existsByCodeIgnoreCase(code, excludeId)) {
-            throw new BusinessException(ErrorCode.VOUCHER_DUPLICATE_CODE);
+            throw new BusinessException(ErrorCode.VOUCHER_CODE_ALREADY_EXISTS);
         }
         return new VoucherInput(
                 code,

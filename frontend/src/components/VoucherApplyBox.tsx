@@ -5,28 +5,24 @@ import { applyVoucher, formatVnd, voucherError } from '../lib/vouchers';
 import type { ApplyVoucherResponse } from '../lib/vouchers';
 
 interface VoucherApplyBoxProps {
-  subtotal: number;
-  categoryIds?: number[];
   applied?: ApplyVoucherResponse | null;
   onApplied?: (result: ApplyVoucherResponse) => void;
   onCleared?: () => void;
 }
 
 export function VoucherApplyBox({
-  subtotal,
-  categoryIds = [],
   applied = null,
   onApplied,
   onCleared,
 }: VoucherApplyBoxProps) {
   const { getToken } = useAuthContext();
-  const [code, setCode] = useState(applied?.code ?? '');
+  const [code, setCode] = useState(applied?.voucher.code ?? '');
 
   const mutation = useMutation({
     mutationFn: (normalizedCode: string) =>
-      applyVoucher(getToken, { code: normalizedCode, subtotal, categoryIds }),
+      applyVoucher(getToken, { voucherCode: normalizedCode }),
     onSuccess: result => {
-      setCode(result.code);
+      setCode(result.voucher.code);
       onApplied?.(result);
     },
   });
@@ -84,11 +80,12 @@ export function VoucherApplyBox({
       {applied && !mutation.isError && (
         <div role="status" className="rounded bg-green-50 p-3 text-sm text-green-800">
           <p className="font-medium">
-            Đã áp dụng mã {applied.code} ({applied.name})
+            Đã áp dụng mã {applied.voucher.code} ({applied.voucher.name})
           </p>
           <p>
-            Giảm: {formatVnd(applied.discountAmount)} · Tạm tính sau giảm: {formatVnd(applied.finalTotal)}
+            Giảm: {formatVnd(applied.voucherDiscount)} · Phí giao hàng tạm tính: {formatVnd(applied.shippingFee)}
           </p>
+          <p>Tạm tính sau giảm và phí giao hàng: {formatVnd(applied.finalTotal)}</p>
         </div>
       )}
     </div>

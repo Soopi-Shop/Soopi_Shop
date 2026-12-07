@@ -1,6 +1,7 @@
 package vn.soopishop.voucher;
 
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import vn.soopishop.common.ApiResponse;
@@ -39,6 +40,7 @@ public class AdminVoucherController {
     }
 
     @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<VoucherAdminView> create(@Valid @RequestBody VoucherInput input) {
         return ApiResponse.ok("Tạo voucher thành công", vouchers.create(input));
     }

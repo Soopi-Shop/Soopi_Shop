@@ -3,6 +3,7 @@ package vn.soopishop.voucher;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -11,6 +12,8 @@ import static vn.soopishop.voucher.VoucherDtos.*;
 @Repository
 public class VoucherRepository {
     private final JdbcClient jdbc;
+
+    public record CartCategorySubtotal(long categoryId, BigDecimal subtotal) {}
 
     private static final RowMapper<VoucherAdminView> MAPPER = (rs, rowNum) -> new VoucherAdminView(
             rs.getLong("id"),
@@ -109,6 +112,21 @@ public class VoucherRepository {
                 .param("clerkUserId", clerkUserId)
                 .query(Long.class)
                 .optional();
+    }
+
+    public List<CartCategorySubtotal> findCartSubtotals(long userId) {
+        return jdbc.sql("""
+                SELECT p.category_id, SUM(i.quantity * v.sale_price) AS subtotal
+                FROM carts c
+                JOIN cart_items i ON i.cart_id = c.id
+                JOIN product_variants v ON v.id = i.variant_id
+                JOIN products p ON p.id = v.product_id
+                WHERE c.user_id = :userId
+                GROUP BY p.category_id
+                """)
+                .param("userId", userId)
+                .query((rs, row) -> new CartCategorySubtotal(rs.getLong("category_id"), rs.getBigDecimal("subtotal")))
+                .list();
     }
 
     public int countActiveUserOrdersWithVoucher(long userId, long voucherId) {

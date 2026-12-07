@@ -84,12 +84,12 @@ beforeEach(() => {
   api.defaults.adapter = async config => {
     requests.push(config);
     assert.equal(config.headers.get('Authorization'), 'Bearer current-token');
-    if (config.url === '/vouchers/apply') {
+    if (config.url === '/cart/apply-voucher') {
       if (failApply) {
         throw {
           isAxiosError: true,
           config,
-          response: { status: 409, data: { error: { code: 'VOUCHER_EXPIRED' } } },
+          response: { status: 422, data: { error: { code: 'VOUCHER_EXPIRED' } } },
         };
       }
       return {
@@ -97,11 +97,10 @@ beforeEach(() => {
         data: {
           success: true,
           data: {
-            voucherId: 1,
-            code: 'SOOPI10',
-            name: 'Giảm 10%',
-            discountType: 'PERCENT',
-            discountAmount: 300000,
+            voucher: { id: 1, code: 'SOOPI10', name: 'Giảm 10%', discountType: 'PERCENT', discountValue: 10, maxDiscountAmount: null },
+            subtotalAmount: 3000000,
+            voucherDiscount: 300000,
+            shippingFee: 0,
             finalTotal: 2700000,
           },
         },
@@ -114,7 +113,7 @@ beforeEach(() => {
       const body = JSON.parse(config.data);
       const created = { ...sampleVoucher(3, body.code, body.active), ...body, id: 3 };
       vouchers = [created, ...vouchers];
-      return { config, data: { success: true, data: created }, status: 200, statusText: 'OK', headers: {} };
+      return { config, data: { success: true, data: created }, status: 201, statusText: 'Created', headers: {} };
     }
     if (config.method === 'patch') {
       const id = Number(config.url.split('/')[3]);
@@ -201,8 +200,6 @@ test('VoucherApplyBox applies voucher and shows backend error when expired', asy
           AuthContext.Provider,
           { value: { currentUserId: 2, isAdmin: false, getToken: async () => 'current-token' } },
           h(VoucherApplyBox, {
-            subtotal: 3000000,
-            categoryIds: [1],
             applied: appliedResult,
             onApplied: res => {
               appliedResult = res;
@@ -217,7 +214,9 @@ test('VoucherApplyBox applies voucher and shows backend error when expired', asy
   const input = document.querySelector('input');
   await setInputValue(input, 'SOOPI10');
   await click(button('Áp dụng'));
-  assert.equal(appliedResult?.discountAmount, 300000);
+  const request = requests.find(entry => entry.url === '/cart/apply-voucher');
+  assert.deepEqual(JSON.parse(request.data), { voucherCode: 'SOOPI10' });
+  assert.equal(appliedResult?.voucherDiscount, 300000);
   assert.equal(appliedResult?.finalTotal, 2700000);
 
   failApply = true;
@@ -227,6 +226,6 @@ test('VoucherApplyBox applies voucher and shows backend error when expired', asy
 
 test('missing token prevents voucher requests', async () => {
   await assert.rejects(functions.listVouchers(async () => null, { query: '', active: '', page: 0 }));
-  await assert.rejects(functions.applyVoucher(async () => null, { code: 'SOOPI10', subtotal: 1000000 }));
+  await assert.rejects(functions.applyVoucher(async () => null, { voucherCode: 'SOOPI10' }));
   assert.equal(requests.length, 0);
 });

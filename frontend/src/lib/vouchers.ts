@@ -53,17 +53,14 @@ export interface VoucherInput {
 }
 
 export interface ApplyVoucherRequest {
-  code: string;
-  subtotal: number;
-  categoryIds?: number[];
+  voucherCode: string;
 }
 
 export interface ApplyVoucherResponse {
-  voucherId: number;
-  code: string;
-  name: string;
-  discountType: DiscountType;
-  discountAmount: number;
+  voucher: Pick<VoucherAdminView, 'id' | 'code' | 'name' | 'discountType' | 'discountValue' | 'maxDiscountAmount'>;
+  subtotalAmount: number;
+  voucherDiscount: number;
+  shippingFee: number;
   finalTotal: number;
 }
 
@@ -125,7 +122,7 @@ export async function applyVoucher(
   getToken: () => Promise<string | null>,
   request: ApplyVoucherRequest,
 ) {
-  const response = await api.post<{ data: ApplyVoucherResponse }>('/vouchers/apply', request, {
+  const response = await api.post<{ data: ApplyVoucherResponse }>('/cart/apply-voucher', request, {
     headers: await authorization(getToken),
     notifyOnError: false,
   });
@@ -133,15 +130,13 @@ export async function applyVoucher(
 }
 
 const messages: Record<string, string> = {
-  VOUCHER_NOT_FOUND: 'Mã giảm giá không tồn tại.',
-  VOUCHER_DUPLICATE_CODE: 'Mã voucher đã tồn tại, vui lòng chọn mã khác.',
-  VOUCHER_INACTIVE: 'Mã giảm giá hiện đang tạm ngưng hoạt động.',
-  VOUCHER_NOT_STARTED: 'Mã giảm giá chưa đến thời gian áp dụng.',
+  CART_EMPTY: 'Giỏ hàng của bạn đang trống.',
+  VOUCHER_NOT_FOUND: 'Mã giảm giá không tồn tại hoặc đã ngừng áp dụng.',
+  VOUCHER_CODE_ALREADY_EXISTS: 'Mã voucher đã tồn tại, vui lòng chọn mã khác.',
   VOUCHER_EXPIRED: 'Mã giảm giá đã hết hạn sử dụng.',
-  VOUCHER_USAGE_LIMIT_REACHED: 'Mã giảm giá đã hết lượt sử dụng.',
-  VOUCHER_USER_LIMIT_REACHED: 'Bạn đã dùng hết số lượt cho phép của mã này.',
+  VOUCHER_USAGE_LIMIT_EXCEEDED: 'Mã giảm giá đã hết lượt sử dụng.',
   VOUCHER_MIN_ORDER_NOT_MET: 'Đơn hàng chưa đạt giá trị tối thiểu để áp dụng mã.',
-  VOUCHER_CATEGORY_NOT_APPLICABLE: 'Mã giảm giá không áp dụng cho danh mục sản phẩm trong giỏ hàng.',
+  VOUCHER_CATEGORY_MISMATCH: 'Mã giảm giá không áp dụng cho danh mục sản phẩm trong giỏ hàng.',
   CATALOG_NOT_FOUND: 'Danh mục áp dụng không tồn tại.',
   VALIDATION_ERROR: 'Thông tin voucher không hợp lệ. Vui lòng kiểm tra lại.',
 };
@@ -150,8 +145,13 @@ export function voucherError(error: unknown) {
   if (axios.isAxiosError(error)) {
     const code = error.response?.data?.error?.code;
     const serverMessage = error.response?.data?.error?.message;
-    if (typeof code === 'string' && messages[code]) {
-      return code === 'VALIDATION_ERROR' && typeof serverMessage === 'string' && serverMessage.trim()
+    const minimum = error.response?.data?.error?.metadata?.minOrderValue;
+    if (code === 'VOUCHER_MIN_ORDER_NOT_MET' && typeof minimum === 'number' && Number.isFinite(minimum)) {
+      return `Đơn hàng cần đạt ít nhất ${formatVnd(minimum)} để áp dụng mã.`;
+    }
+    if (typeof code === 'string' && Object.hasOwn(messages, code)) {
+      const useServerMessage = code === 'VALIDATION_ERROR' || code === 'VOUCHER_EXPIRED' || code === 'VOUCHER_USAGE_LIMIT_EXCEEDED';
+      return useServerMessage && typeof serverMessage === 'string' && serverMessage.trim()
         ? serverMessage
         : messages[code];
     }

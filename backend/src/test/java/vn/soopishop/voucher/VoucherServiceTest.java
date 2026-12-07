@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static vn.soopishop.voucher.VoucherDtos.*;
+import vn.soopishop.voucher.VoucherRepository.CartCategorySubtotal;
 
 class VoucherServiceTest {
     private static final Instant NOW_INSTANT = Instant.parse("2026-12-06T12:00:00Z");
@@ -30,6 +31,12 @@ class VoucherServiceTest {
         repository = mock(VoucherRepository.class);
         service = new VoucherService(repository, Clock.fixed(NOW_INSTANT, ZoneOffset.UTC));
         when(repository.findUserIdByClerkId("user_customer")).thenReturn(Optional.of(10L));
+        cart("1000000", 2L);
+    }
+
+    private void cart(String subtotal, long categoryId) {
+        when(repository.findCartSubtotals(10L))
+                .thenReturn(List.of(new CartCategorySubtotal(categoryId, new BigDecimal(subtotal))));
     }
 
     private VoucherAdminView voucher(
@@ -63,6 +70,7 @@ class VoucherServiceTest {
 
     @Test
     void applyPercentVoucherRespectsMaxDiscountCap() {
+        cart("8000000", 2L);
         when(repository.findByCodeIgnoreCase("SOOPI10")).thenReturn(Optional.of(
                 voucher(DiscountType.PERCENT, "10", "500000", "2000000", 100, 10, 1, null,
                         NOW.minusDays(1), NOW.plusDays(1), true)
@@ -70,15 +78,17 @@ class VoucherServiceTest {
         when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(0);
 
         ApplyVoucherResponse res = service.apply("user_customer",
-                new ApplyVoucherRequest(" soopi10 ", new BigDecimal("8000000"), List.of(2L)));
+                new ApplyVoucherRequest(" soopi10 "));
 
-        assertEquals("SOOPI10", res.code());
-        assertEquals(0, new BigDecimal("500000").compareTo(res.discountAmount()));
+        assertEquals("SOOPI10", res.voucher().code());
+        assertEquals(0, new BigDecimal("500000").compareTo(res.voucherDiscount()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(res.shippingFee()));
         assertEquals(0, new BigDecimal("7500000").compareTo(res.finalTotal()));
     }
 
     @Test
-    void applyFixedVoucherClampsDiscountAndFinalTotalAtZero() {
+    void applyFixedVoucherClampsDiscountAndAddsEstimatedShipping() {
+        cart("400000", 3L);
         when(repository.findByCodeIgnoreCase("GIAM500K")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "500000", null, "0", 10, 1, 1, 3L,
                         NOW.minusDays(1), NOW.plusDays(1), true)
@@ -86,10 +96,18 @@ class VoucherServiceTest {
         when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(0);
 
         ApplyVoucherResponse res = service.apply("user_customer",
-                new ApplyVoucherRequest("GIAM500K", new BigDecimal("400000"), List.of(3L)));
+                new ApplyVoucherRequest("GIAM500K"));
 
-        assertEquals(0, new BigDecimal("400000").compareTo(res.discountAmount()));
-        assertEquals(0, BigDecimal.ZERO.compareTo(res.finalTotal()));
+        assertEquals(0, new BigDecimal("400000").compareTo(res.voucherDiscount()));
+        assertEquals(0, new BigDecimal("30000").compareTo(res.shippingFee()));
+        assertEquals(0, new BigDecimal("30000").compareTo(res.finalTotal()));
+    }
+
+    @Test
+    void applyRejectsEmptyCart() {
+        when(repository.findCartSubtotals(10L)).thenReturn(List.of());
+        expect(ErrorCode.CART_EMPTY, () -> service.apply("user_customer", new ApplyVoucherRequest("SOOPI10")));
+        verify(repository, never()).findByCodeIgnoreCase(anyString());
     }
 
     @Test
@@ -97,45 +115,45 @@ class VoucherServiceTest {
         // 1. Not found & inactive
         when(repository.findByCodeIgnoreCase("MISSING")).thenReturn(Optional.empty());
         expect(ErrorCode.VOUCHER_NOT_FOUND, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("MISSING", new BigDecimal("1000000"), List.of())));
+                service.apply("user_customer", new ApplyVoucherRequest("MISSING")));
 
         when(repository.findByCodeIgnoreCase("OFF")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 0, 1, null,
                         NOW.minusDays(1), NOW.plusDays(1), false)
         ));
-        expect(ErrorCode.VOUCHER_INACTIVE, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("OFF", new BigDecimal("1000000"), List.of())));
+        expect(ErrorCode.VOUCHER_NOT_FOUND, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("OFF")));
 
         // 2. Not started & expired
         when(repository.findByCodeIgnoreCase("FUTURE")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 0, 1, null,
                         NOW.plusHours(1), NOW.plusDays(2), true)
         ));
-        expect(ErrorCode.VOUCHER_NOT_STARTED, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("FUTURE", new BigDecimal("1000000"), List.of())));
+        expect(ErrorCode.VOUCHER_EXPIRED, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("FUTURE")));
 
         when(repository.findByCodeIgnoreCase("EXPIRED")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 0, 1, null,
                         NOW.minusDays(2), NOW.minusMinutes(1), true)
         ));
         expect(ErrorCode.VOUCHER_EXPIRED, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("EXPIRED", new BigDecimal("1000000"), List.of())));
+                service.apply("user_customer", new ApplyVoucherRequest("EXPIRED")));
 
         // 3. Global usage limit & per-user limit
         when(repository.findByCodeIgnoreCase("SOLDOUT")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 10, 1, null,
                         NOW.minusDays(1), NOW.plusDays(1), true)
         ));
-        expect(ErrorCode.VOUCHER_USAGE_LIMIT_REACHED, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("SOLDOUT", new BigDecimal("1000000"), List.of())));
+        expect(ErrorCode.VOUCHER_USAGE_LIMIT_EXCEEDED, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("SOLDOUT")));
 
         when(repository.findByCodeIgnoreCase("ONCE")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 2, 1, null,
                         NOW.minusDays(1), NOW.plusDays(1), true)
         ));
         when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(1);
-        expect(ErrorCode.VOUCHER_USER_LIMIT_REACHED, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("ONCE", new BigDecimal("1000000"), List.of())));
+        expect(ErrorCode.VOUCHER_USAGE_LIMIT_EXCEEDED, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("ONCE")));
 
         // 4. Min order value
         when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(0);
@@ -144,15 +162,15 @@ class VoucherServiceTest {
                         NOW.minusDays(1), NOW.plusDays(1), true)
         ));
         expect(ErrorCode.VOUCHER_MIN_ORDER_NOT_MET, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("MIN8M", new BigDecimal("7999999"), List.of())));
+                service.apply("user_customer", new ApplyVoucherRequest("MIN8M")));
 
         // 5. Category mismatch
         when(repository.findByCodeIgnoreCase("GPU")).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "500000", null, "0", 10, 2, 1, 5L,
                         NOW.minusDays(1), NOW.plusDays(1), true)
         ));
-        expect(ErrorCode.VOUCHER_CATEGORY_NOT_APPLICABLE, () ->
-                service.apply("user_customer", new ApplyVoucherRequest("GPU", new BigDecimal("10000000"), List.of(1L, 2L))));
+        expect(ErrorCode.VOUCHER_CATEGORY_MISMATCH, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("GPU")));
     }
 
     @Test
@@ -174,7 +192,7 @@ class VoucherServiceTest {
                 "test10", "Test", DiscountType.PERCENT, new BigDecimal("10"), null,
                 BigDecimal.ZERO, 10, 1, null, NOW, NOW.plusDays(1), true
         );
-        expect(ErrorCode.VOUCHER_DUPLICATE_CODE, () -> service.create(duplicate));
+        expect(ErrorCode.VOUCHER_CODE_ALREADY_EXISTS, () -> service.create(duplicate));
 
         when(repository.findById(1L)).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 5, 1, null,

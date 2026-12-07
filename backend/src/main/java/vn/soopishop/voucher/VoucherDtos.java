@@ -57,17 +57,23 @@ public final class VoucherDtos {
     public record VoucherStatusRequest(@NotNull Boolean active) {}
 
     public record ApplyVoucherRequest(
-            @NotBlank @Size(max = 50) String code,
-            @NotNull @DecimalMin("0") @Digits(integer = 12, fraction = 2) BigDecimal subtotal,
-            List<@NotNull @Positive Long> categoryIds
+            @NotBlank @Size(max = 50) String voucherCode
     ) {}
 
-    public record ApplyVoucherResponse(
-            long voucherId,
+    public record AppliedVoucher(
+            long id,
             String code,
             String name,
             DiscountType discountType,
-            BigDecimal discountAmount,
+            BigDecimal discountValue,
+            BigDecimal maxDiscountAmount
+    ) {}
+
+    public record ApplyVoucherResponse(
+            AppliedVoucher voucher,
+            BigDecimal subtotalAmount,
+            BigDecimal voucherDiscount,
+            BigDecimal shippingFee,
             BigDecimal finalTotal
     ) {}
 }

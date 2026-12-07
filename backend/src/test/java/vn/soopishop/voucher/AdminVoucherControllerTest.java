@@ -113,7 +113,7 @@ class AdminVoucherControllerTest {
 
         mvc.perform(post("/api/v1/admin/vouchers").header("Authorization", "Bearer admin")
                         .contentType("application/json").content(VALID_BODY))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.code").value("SOOPI10"));
 
         mvc.perform(put("/api/v1/admin/vouchers/1").header("Authorization", "Bearer admin")
@@ -132,11 +132,11 @@ class AdminVoucherControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
-        when(vouchers.create(any())).thenThrow(new BusinessException(ErrorCode.VOUCHER_DUPLICATE_CODE));
+        when(vouchers.create(any())).thenThrow(new BusinessException(ErrorCode.VOUCHER_CODE_ALREADY_EXISTS));
         mvc.perform(post("/api/v1/admin/vouchers").header("Authorization", "Bearer admin")
                         .contentType("application/json").content(VALID_BODY))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error.code").value("VOUCHER_DUPLICATE_CODE"))
+                .andExpect(jsonPath("$.error.code").value("VOUCHER_CODE_ALREADY_EXISTS"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
     }
 }

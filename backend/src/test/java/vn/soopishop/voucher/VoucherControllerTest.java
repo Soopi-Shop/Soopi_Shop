@@ -23,6 +23,7 @@ import vn.soopishop.verify.DatabaseVerifier;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -55,29 +56,50 @@ class VoucherControllerTest {
 
     @Test
     void guestCannotApplyVoucher() throws Exception {
-        mvc.perform(post("/api/v1/vouchers/apply")
+        mvc.perform(post("/api/v1/cart/apply-voucher")
                         .contentType("application/json")
-                        .content("{\"code\":\"SOOPI10\",\"subtotal\":3000000,\"categoryIds\":[1]}"))
+                        .content("{\"voucherCode\":\"SOOPI10\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false));
         verifyNoInteractions(vouchers);
     }
 
     @Test
+    void staffAndAdminCannotApplyVoucher() throws Exception {
+        for (User.Role role : List.of(User.Role.STAFF, User.Role.ADMIN)) {
+            String subject = "user_" + role.name();
+            User actor = new User();
+            actor.setId(3L);
+            actor.setRole(role);
+            actor.setStatus(User.Status.ACTIVE);
+            when(decoder.decode(subject)).thenReturn(Jwt.withTokenValue(subject).header("alg", "RS256")
+                    .subject(subject).issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build());
+            when(accounts.loadOrProvision(subject)).thenReturn(actor);
+            mvc.perform(post("/api/v1/cart/apply-voucher").header("Authorization", "Bearer " + subject)
+                            .contentType("application/json").content("{\"voucherCode\":\"SOOPI10\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(vouchers);
+    }
+
+    @Test
     void authenticatedCustomerCanApplyVoucherAndReceivesMinimalDto() throws Exception {
         when(vouchers.apply(eq("user_customer"), any())).thenReturn(
-                new ApplyVoucherResponse(1L, "SOOPI10", "Giảm 10%", DiscountType.PERCENT,
-                        new BigDecimal("300000"), new BigDecimal("2700000"))
+                new ApplyVoucherResponse(new AppliedVoucher(1L, "SOOPI10", "Giảm 10%", DiscountType.PERCENT, new BigDecimal("10"), null),
+                        new BigDecimal("3000000"), new BigDecimal("300000"), BigDecimal.ZERO, new BigDecimal("2700000"))
         );
 
-        mvc.perform(post("/api/v1/vouchers/apply")
+        mvc.perform(post("/api/v1/cart/apply-voucher")
                         .header("Authorization", "Bearer customer")
                         .contentType("application/json")
-                        .content("{\"code\":\"SOOPI10\",\"subtotal\":3000000,\"categoryIds\":[1]}"))
+                        .content("{\"voucherCode\":\"SOOPI10\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.code").value("SOOPI10"))
-                .andExpect(jsonPath("$.data.discountAmount").value(300000))
+                .andExpect(jsonPath("$.data.voucher.code").value("SOOPI10"))
+                .andExpect(jsonPath("$.data.voucher.discountValue").value(10))
+                .andExpect(jsonPath("$.data.subtotalAmount").value(3000000))
+                .andExpect(jsonPath("$.data.voucherDiscount").value(300000))
+                .andExpect(jsonPath("$.data.shippingFee").value(0))
                 .andExpect(jsonPath("$.data.finalTotal").value(2700000))
                 .andExpect(jsonPath("$.data.usageLimit").doesNotExist())
                 .andExpect(jsonPath("$.data.usedCount").doesNotExist());
@@ -88,11 +110,11 @@ class VoucherControllerTest {
         when(vouchers.apply(eq("user_customer"), any()))
                 .thenThrow(new BusinessException(ErrorCode.VOUCHER_EXPIRED));
 
-        mvc.perform(post("/api/v1/vouchers/apply")
+        mvc.perform(post("/api/v1/cart/apply-voucher")
                         .header("Authorization", "Bearer customer")
                         .contentType("application/json")
-                        .content("{\"code\":\"EXPIRED50\",\"subtotal\":3000000}"))
-                .andExpect(status().isConflict())
+                        .content("{\"voucherCode\":\"EXPIRED50\"}"))
+                .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.error.code").value("VOUCHER_EXPIRED"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
     }
