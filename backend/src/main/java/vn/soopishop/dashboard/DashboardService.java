@@ -1,6 +1,7 @@
 package vn.soopishop.dashboard;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
@@ -49,7 +50,7 @@ public class DashboardService {
         this.accounts = accounts;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DashboardSummary summary(String clerkUserId, LocalDate from, LocalDate to,
                                     Integer topLimitParam, Integer lowStockLimitParam) {
         User actor = operator(clerkUserId);

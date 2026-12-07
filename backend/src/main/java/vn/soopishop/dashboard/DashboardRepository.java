@@ -18,12 +18,39 @@ import java.util.Map;
  * Read-only aggregation SQL for Admin/Staff Dashboard (BF-08, FR-OMS-04).
  *
  * <p>Revenue and best-seller aggregations strictly include only {@code orders.status = 'COMPLETED'}
- * (BR-OMS-02). Low-stock alerts cover active variants belonging to active, non-hidden catalog items.</p>
+ * (BR-OMS-02). Completed orders are filtered and grouped by the timestamp of their transition to
+ * {@code COMPLETED} in {@code order_status_history} ({@code to_status = 'COMPLETED'}), falling back
+ * deterministically to {@code COALESCE(orders.updated_at, orders.created_at)} for legacy completed
+ * orders that lack a status-history row. Low-stock alerts cover active variants belonging to active,
+ * non-hidden catalog items.</p>
  */
 @Repository
 public class DashboardRepository {
 
     public static final int MAX_REVENUE_DAYS = 60;
+
+    /**
+     * Resolves the latest transition to {@code COMPLETED} per order without duplicating order rows.
+     */
+    private static final String COMPLETED_HISTORY_LATERAL = """
+            LEFT JOIN LATERAL (
+                SELECT h.changed_at AS completed_at
+                FROM order_status_history h
+                WHERE h.order_id = o.id
+                  AND h.to_status = 'COMPLETED'
+                ORDER BY h.changed_at DESC, h.id DESC
+                LIMIT 1
+            ) comp""";
+
+    /**
+     * Effective completion timestamp: {@code order_status_history.changed_at} when present,
+     * falling back to {@code orders.updated_at} (and {@code orders.created_at}) for legacy rows without history.
+     */
+    private static final String COMPLETED_AT_EXPR =
+            "COALESCE(comp.completed_at, o.updated_at, o.created_at)";
+
+    private static final String STATUS_FILTER_TIMESTAMP_EXPR =
+            "(CASE WHEN o.status = 'COMPLETED' THEN " + COMPLETED_AT_EXPR + " ELSE o.created_at END)";
 
     public record RevenueTotals(BigDecimal totalRevenue, long completedOrders) {}
 
@@ -33,14 +60,15 @@ public class DashboardRepository {
         this.jdbc = jdbc;
     }
 
-    /** Realized revenue strictly from COMPLETED orders (BR-OMS-02). */
+    /** Realized revenue strictly from COMPLETED orders (BR-OMS-02), scoped by completion timestamp. */
     public RevenueTotals completedRevenueTotals(OffsetDateTime fromInclusive, OffsetDateTime toExclusive) {
         Map<String, Object> params = new HashMap<>();
-        String dateFilter = dateRangeClause("o.created_at", fromInclusive, toExclusive, params);
+        String dateFilter = dateRangeClause(COMPLETED_AT_EXPR, fromInclusive, toExclusive, params);
         String sql = """
                 SELECT COALESCE(SUM(o.final_total), 0) AS total_revenue,
                        COUNT(*) AS completed_orders
                 FROM orders o
+                """ + COMPLETED_HISTORY_LATERAL + " ON TRUE\n" + """
                 WHERE o.status = 'COMPLETED'
                 """ + dateFilter;
         return jdbc.sql(sql).params(params).query((rs, i) -> new RevenueTotals(
@@ -48,13 +76,18 @@ public class DashboardRepository {
                 rs.getLong("completed_orders"))).single();
     }
 
-    /** Counts orders grouped by status within the optional date window. */
+    /**
+     * Counts orders grouped by status within the optional date window.
+     * COMPLETED orders are scoped by completion timestamp to stay consistent with {@link #completedRevenueTotals};
+     * all other statuses are scoped by {@code orders.created_at}.
+     */
     public Map<String, Long> orderCountsByStatus(OffsetDateTime fromInclusive, OffsetDateTime toExclusive) {
         Map<String, Object> params = new HashMap<>();
-        String dateFilter = dateRangeClause("o.created_at", fromInclusive, toExclusive, params);
+        String dateFilter = dateRangeClause(STATUS_FILTER_TIMESTAMP_EXPR, fromInclusive, toExclusive, params);
         String sql = """
                 SELECT o.status, COUNT(*) AS order_count
                 FROM orders o
+                """ + COMPLETED_HISTORY_LATERAL + " ON o.status = 'COMPLETED'\n" + """
                 WHERE 1 = 1
                 """ + dateFilter + """
                 GROUP BY o.status
@@ -67,18 +100,19 @@ public class DashboardRepository {
         return counts;
     }
 
-    /** Daily realized revenue trend from COMPLETED orders (UTC calendar dates, capped at most recent 60 active days). */
+    /** Daily realized revenue trend from COMPLETED orders grouped by UTC completion date (capped at 60 active days). */
     public List<DailyRevenuePoint> completedRevenueByDate(OffsetDateTime fromInclusive, OffsetDateTime toExclusive) {
         Map<String, Object> params = new HashMap<>();
-        String dateFilter = dateRangeClause("o.created_at", fromInclusive, toExclusive, params);
+        String dateFilter = dateRangeClause(COMPLETED_AT_EXPR, fromInclusive, toExclusive, params);
         params.put("maxDays", MAX_REVENUE_DAYS);
         String sql = """
                 SELECT day, revenue, completed_orders
                 FROM (
-                    SELECT (o.created_at AT TIME ZONE 'UTC')::date AS day,
+                    SELECT (""" + COMPLETED_AT_EXPR + " AT TIME ZONE 'UTC')::date AS day,\n" + """
                            COALESCE(SUM(o.final_total), 0) AS revenue,
                            COUNT(*) AS completed_orders
                     FROM orders o
+                    """ + COMPLETED_HISTORY_LATERAL + " ON TRUE\n" + """
                     WHERE o.status = 'COMPLETED'
                     """ + dateFilter + """
                     GROUP BY 1
@@ -93,10 +127,10 @@ public class DashboardRepository {
                 rs.getLong("completed_orders"))).list();
     }
 
-    /** Top-selling SKUs strictly from COMPLETED orders (BR-OMS-02). */
+    /** Top-selling SKUs strictly from COMPLETED orders (BR-OMS-02), scoped by completion timestamp. */
     public List<TopSellingItem> topSellingProducts(OffsetDateTime fromInclusive, OffsetDateTime toExclusive, int limit) {
         Map<String, Object> params = new HashMap<>();
-        String dateFilter = dateRangeClause("o.created_at", fromInclusive, toExclusive, params);
+        String dateFilter = dateRangeClause(COMPLETED_AT_EXPR, fromInclusive, toExclusive, params);
         params.put("limit", limit);
         String sql = """
                 SELECT oi.product_id,
@@ -109,6 +143,7 @@ public class DashboardRepository {
                        v.stock_quantity AS current_stock
                 FROM order_items oi
                 JOIN orders o ON o.id = oi.order_id
+                """ + COMPLETED_HISTORY_LATERAL + " ON TRUE\n" + """
                 JOIN products p ON p.id = oi.product_id
                 JOIN product_variants v ON v.id = oi.variant_id
                 WHERE o.status = 'COMPLETED'

@@ -4,9 +4,13 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -20,13 +24,16 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Runs real Dashboard SQL against PostgreSQL 16 with the Flyway schema (verifies BR-OMS-02 & low-stock rules). */
+/** Runs real Dashboard SQL against PostgreSQL 16 with the Flyway schema (verifies BR-OMS-02, completion timing & REPEATABLE READ). */
 @Testcontainers(disabledWithoutDocker = true)
 class DashboardPostgresTest {
 
@@ -35,8 +42,12 @@ class DashboardPostgresTest {
     static DriverManagerDataSource source;
 
     JdbcTemplate jdbc;
+    JdbcClient client;
+    DataSourceTransactionManager transactions;
+    UserAccountService accounts;
     DashboardService service;
     long customerId;
+    long staffId;
     long cpuProd, gpuProd, hiddenProd;
     long ryzenSku, rtxSku, oosSku, healthySku, inactiveSku, hiddenProdSku;
 
@@ -50,16 +61,18 @@ class DashboardPostgresTest {
     void seed() {
         jdbc = new JdbcTemplate(source);
         jdbc.execute("TRUNCATE users, categories, brands RESTART IDENTITY CASCADE");
+        client = JdbcClient.create(source);
+        transactions = new DataSourceTransactionManager(source);
 
         customerId = insertUser("clerk_cust", "Customer", "cust@soopi.vn", "CUSTOMER");
-        long staffId = insertUser("clerk_staff", "Staff", "staff@soopi.vn", "STAFF");
+        staffId = insertUser("clerk_staff", "Staff", "staff@soopi.vn", "STAFF");
         long adminId = insertUser("clerk_admin", "Admin", "admin@soopi.vn", "ADMIN");
 
-        UserAccountService accounts = mock(UserAccountService.class);
+        accounts = mock(UserAccountService.class);
         when(accounts.loadOrProvision("clerk_admin")).thenReturn(user(adminId, User.Role.ADMIN));
         when(accounts.loadOrProvision("clerk_staff")).thenReturn(user(staffId, User.Role.STAFF));
 
-        service = new DashboardService(new DashboardRepository(JdbcClient.create(source)), accounts);
+        service = proxy(new DashboardService(new DashboardRepository(client), accounts));
 
         long cpuCat = jdbc.queryForObject("INSERT INTO categories(name, slug, is_active) VALUES ('CPU', 'cpu', TRUE) RETURNING id", Long.class);
         long hiddenCat = jdbc.queryForObject("INSERT INTO categories(name, slug, is_active) VALUES ('Old', 'old', FALSE) RETURNING id", Long.class);
@@ -151,6 +164,138 @@ class DashboardPostgresTest {
                 decOnly.lowStockVariants().stream().map(LowStockVariant::variantId).toList());
         assertFalse(decOnly.lowStockVariants().stream().anyMatch(v ->
                 v.variantId() == inactiveSku || v.variantId() == hiddenProdSku || v.variantId() == healthySku));
+    }
+
+    @Test
+    void realizedRevenueUsesCompletionHistoryTimestampAndFallsBackForLegacyOrders() {
+        // Order created Nov 30, transitioned to COMPLETED on Dec 2 (updated_at touched later on Dec 5):
+        // Must count in Dec 2 (completion time), NOT Nov 30 (created_at) and NOT Dec 5 (updated_at).
+        long crossMonth = insertOrderWithTimestamps("ORD-NOV-TO-DEC", "COMPLETED", "PAID", "15000000",
+                "2026-11-30T22:00:00Z", "2026-12-05T10:00:00Z");
+        insertOrderItem(crossMonth, gpuProd, rtxSku, "RX 7800 XT", "16GB", "RX-7800XT", "15000000", 1, "15000000");
+        insertStatusHistory(crossMonth, "PENDING", "CONFIRMED", "2026-11-30T22:30:00Z");
+        insertStatusHistory(crossMonth, "SHIPPING", "COMPLETED", "2026-12-02T09:00:00Z");
+
+        // Legacy COMPLETED order without order_status_history: falls back to orders.updated_at (Nov 29).
+        long legacy = insertOrderWithTimestamps("ORD-LEGACY", "COMPLETED", "PAID", "9890000",
+                "2026-11-28T08:00:00Z", "2026-11-29T11:00:00Z");
+        insertOrderItem(legacy, cpuProd, ryzenSku, "AMD Ryzen 7 7800X3D", "Box", "AMD-7800X3D", "9890000", 1, "9890000");
+
+        // Order with duplicate COMPLETED history rows must be counted once using the latest transition (Dec 4).
+        long multiHistory = insertOrderWithTimestamps("ORD-MULTI-HIST", "COMPLETED", "PAID", "13500000",
+                "2026-12-01T08:00:00Z", "2026-12-04T12:00:00Z");
+        insertOrderItem(multiHistory, cpuProd, healthySku, "AMD Ryzen 7 7800X3D", "Tray", "AMD-7800X3D-TRAY", "13500000", 1, "13500000");
+        insertStatusHistory(multiHistory, "SHIPPING", "COMPLETED", "2026-12-03T10:00:00Z");
+        insertStatusHistory(multiHistory, "SHIPPING", "COMPLETED", "2026-12-04T10:00:00Z");
+
+        DashboardSummary nov = service.summary("clerk_admin",
+                LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), 5, 10);
+        assertEquals(0, new BigDecimal("9890000.00").compareTo(nov.totalRevenue()));
+        assertEquals(1L, nov.completedOrders());
+        assertEquals(1L, statusCount(nov, "COMPLETED"));
+        assertEquals(1, nov.revenueByDate().size());
+        assertEquals(LocalDate.of(2026, 11, 29), nov.revenueByDate().getFirst().date());
+        assertEquals(0, new BigDecimal("9890000.00").compareTo(nov.revenueByDate().getFirst().revenue()));
+        assertEquals(List.of(ryzenSku), nov.topSellingProducts().stream().map(DashboardDtos.TopSellingItem::variantId).toList());
+
+        DashboardSummary dec = service.summary("clerk_admin",
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5, 10);
+        assertEquals(0, new BigDecimal("28500000.00").compareTo(dec.totalRevenue()));
+        assertEquals(2L, dec.completedOrders());
+        assertEquals(2L, statusCount(dec, "COMPLETED"));
+        assertEquals(2, dec.revenueByDate().size());
+        assertEquals(LocalDate.of(2026, 12, 2), dec.revenueByDate().get(0).date());
+        assertEquals(0, new BigDecimal("15000000.00").compareTo(dec.revenueByDate().get(0).revenue()));
+        assertEquals(LocalDate.of(2026, 12, 4), dec.revenueByDate().get(1).date());
+        assertEquals(0, new BigDecimal("13500000.00").compareTo(dec.revenueByDate().get(1).revenue()));
+        assertEquals(List.of(rtxSku, healthySku),
+                dec.topSellingProducts().stream().map(DashboardDtos.TopSellingItem::variantId).toList());
+    }
+
+    @Test
+    void summaryUsesSingleRepeatableReadSnapshotWhenOrderCompletesMidRequest() {
+        long shippingOrder = insertOrder("ORD-RACE", "SHIPPING", "PAID", "15000000", "2026-12-02T08:00:00Z");
+        insertOrderItem(shippingOrder, gpuProd, rtxSku, "RX 7800 XT", "16GB", "RX-7800XT", "15000000", 1, "15000000");
+
+        var executor = Executors.newSingleThreadExecutor();
+        var transitioned = new AtomicBoolean();
+        JdbcClient observed = sql -> {
+            // Trigger a concurrent SHIPPING -> COMPLETED commit right after completedRevenueTotals runs
+            // and right before orderCountsByStatus executes.
+            if (sql.contains("GROUP BY o.status") && transitioned.compareAndSet(false, true)) {
+                try {
+                    executor.submit(() -> {
+                        jdbc.update("UPDATE orders SET status = 'COMPLETED', updated_at = '2026-12-02T12:00:00Z'::timestamptz WHERE id = ?",
+                                shippingOrder);
+                        insertStatusHistory(shippingOrder, "SHIPPING", "COMPLETED", "2026-12-02T12:00:00Z");
+                    }).get(10, TimeUnit.SECONDS);
+                } catch (Exception ex) {
+                    throw new AssertionError(ex);
+                }
+            }
+            return client.sql(sql);
+        };
+        DashboardService snapshotService = proxy(new DashboardService(new DashboardRepository(observed), accounts));
+        try {
+            DashboardSummary duringTransition = snapshotService.summary("clerk_admin",
+                    LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5, 10);
+            assertTrue(transitioned.get());
+            assertEquals(0L, duringTransition.completedOrders());
+            assertEquals(0, BigDecimal.ZERO.compareTo(duringTransition.totalRevenue()));
+            assertEquals(0L, statusCount(duringTransition, "COMPLETED"));
+            assertEquals(1L, statusCount(duringTransition, "SHIPPING"));
+            assertTrue(duringTransition.revenueByDate().isEmpty());
+            assertTrue(duringTransition.topSellingProducts().isEmpty());
+
+            DashboardSummary afterTransition = service.summary("clerk_admin",
+                    LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5, 10);
+            assertEquals(1L, afterTransition.completedOrders());
+            assertEquals(0, new BigDecimal("15000000.00").compareTo(afterTransition.totalRevenue()));
+            assertEquals(1L, statusCount(afterTransition, "COMPLETED"));
+            assertEquals(0L, statusCount(afterTransition, "SHIPPING"));
+            assertEquals(1, afterTransition.revenueByDate().size());
+            assertEquals(LocalDate.of(2026, 12, 2), afterTransition.revenueByDate().getFirst().date());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T proxy(T target) {
+        var advice = new TransactionInterceptor();
+        advice.setTransactionManager(transactions);
+        advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        var factory = new ProxyFactory(target);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(advice);
+        return (T) factory.getProxy();
+    }
+
+    private static long statusCount(DashboardSummary summary, String status) {
+        return summary.ordersByStatus().stream()
+                .filter(s -> s.status().equals(status))
+                .findFirst()
+                .orElseThrow()
+                .count();
+    }
+
+    private long insertOrderWithTimestamps(String code, String status, String paymentStatus, String finalTotal,
+                                           String createdAtIso, String updatedAtIso) {
+        return jdbc.queryForObject("""
+                INSERT INTO orders(order_code, user_id, status, payment_method, payment_status,
+                                   recipient_name, recipient_phone, shipping_address,
+                                   subtotal_amount, voucher_discount, shipping_fee, final_total, created_at, updated_at)
+                VALUES (?, ?, ?, 'COD', ?, 'Khach hang', '0901234567', 'HCM',
+                        ?::numeric, 0, 0, ?::numeric, ?::timestamptz, ?::timestamptz)
+                RETURNING id
+                """, Long.class, code, customerId, status, paymentStatus, finalTotal, finalTotal, createdAtIso, updatedAtIso);
+    }
+
+    private void insertStatusHistory(long orderId, String fromStatus, String toStatus, String changedAtIso) {
+        jdbc.update("""
+                INSERT INTO order_status_history(order_id, from_status, to_status, changed_by, changed_at)
+                VALUES (?, ?, ?, ?, ?::timestamptz)
+                """, orderId, fromStatus, toStatus, staffId, changedAtIso);
     }
 
     private long insertUser(String clerkId, String name, String email, String role) {

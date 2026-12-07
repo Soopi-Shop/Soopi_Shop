@@ -5,9 +5,11 @@ Tham chiếu: Schedule A28 · WBS 1.4.4.4 · BF-08 · FR-OMS-04 · BR-OMS-02 · 
 ## Phạm vi
 
 - API thống kê tổng hợp chỉ đọc (`GET /api/v1/staff/dashboard/summary`) dành cho **`ADMIN`** và **`STAFF`** (chế độ Read-only theo RBAC Matrix); chặn Guest (`401`), `CUSTOMER` (`403`) và tài khoản bị khóa (`403 AUTH_ACCOUNT_LOCKED`).
-- Tính toán trực tiếp từ các bảng hiện có `orders`, `order_items`, `products`, `product_variants`, `categories`, `brands` (không cần migration mới).
-- **Quy tắc doanh thu (`BR-OMS-02`):**
+- Tính toán trực tiếp từ các bảng hiện có `orders`, `order_status_history`, `order_items`, `products`, `product_variants`, `categories`, `brands` (không cần migration mới).
+- **Quy tắc doanh thu (`BR-OMS-02`) & tính nhất quán dữ liệu:**
   - `totalRevenue`, `averageOrderValue`, biểu đồ `revenueByDate` và `topSellingProducts` **chỉ tính trên các đơn hàng có `orders.status = 'COMPLETED'`**; tuyệt đối không cộng đơn `PENDING`, `CONFIRMED`, `PROCESSING`, `SHIPPING`, `CANCELLED`.
+  - Mốc thời gian ghi nhận doanh thu và lọc/nhóm theo kỳ cho đơn `COMPLETED` lấy theo **thời điểm chuyển sang `COMPLETED` mới nhất trong `order_status_history`** (`to_status = 'COMPLETED'`), tránh ghi nhận doanh thu sai kỳ hoặc làm biến động kỳ cũ khi đơn tạo cuối tháng trước nhưng hoàn tất đầu tháng sau. Với đơn `COMPLETED` cũ thiếu bản ghi trong `order_status_history`, hệ thống fallback xác định theo `COALESCE(orders.updated_at, orders.created_at)`.
+  - Toàn bộ các truy vấn tổng hợp trong `GET /api/v1/staff/dashboard/summary` chạy trong một giao dịch chỉ đọc ở mức cô lập **`REPEATABLE READ`** (`@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)`), đảm bảo mọi chỉ số trong cùng một phản hồi (`totalRevenue`, `completedOrders`, `ordersByStatus`, `revenueByDate`, `topSellingProducts`, `lowStockVariants`) đọc từ cùng một ảnh chụp dữ liệu (MVCC snapshot).
 - **Thống kê đơn hàng & kho:**
   - `ordersByStatus` luôn trả đầy đủ **6 trạng thái vòng đời** (`PENDING`, `CONFIRMED`, `PROCESSING`, `SHIPPING`, `COMPLETED`, `CANCELLED`), tự động điền `0` nếu trạng thái chưa phát sinh đơn.
   - `lowStockVariants` và `lowStockTotalCount` chỉ lọc các biến thể đang hoạt động thuộc danh mục/thương hiệu/sản phẩm đang kinh doanh (`v.is_active = TRUE AND p.status <> 'INACTIVE' AND c.is_active = TRUE AND b.is_active = TRUE AND v.stock_quantity <= v.low_stock_threshold`), sắp xếp ưu tiên hết hàng (`0`) lên trước.
