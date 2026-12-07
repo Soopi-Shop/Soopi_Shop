@@ -154,4 +154,16 @@ class ProductSearchControllerTest {
                 .andExpect(jsonPath("$.meta.totalElements").value(1));
         verifyNoInteractions(decoder);
     }
+
+    @Test void invalidReviewsPaginationReturnsValidationError() throws Exception {
+        when(service.getProductReviews("cpu-amd-ryzen-7-7800x3d", -1, 10))
+                .thenThrow(new BusinessException(ErrorCode.VALIDATION_ERROR, "Số trang phải >= 0",
+                        java.util.Map.of("field", "page")));
+
+        mvc.perform(get("/api/v1/products/cpu-amd-ryzen-7-7800x3d/reviews").param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.metadata.field").value("page"));
+    }
 }

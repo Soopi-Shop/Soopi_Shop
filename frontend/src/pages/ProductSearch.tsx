@@ -75,7 +75,8 @@ export function ProductSearch() {
             {(categories.data ?? [])
               .filter(c => c.parentId === null || !categories.data?.some(p => p.id === c.parentId))
               .map(cat => {
-                const active = filters.categoryId === cat.id;
+                const selectedCat = categories.data?.find(c => c.id === filters.categoryId);
+                const active = filters.categoryId === cat.id || selectedCat?.parentId === cat.id;
                 return (
                   <button
                     key={cat.id}

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static vn.soopishop.product.ProductSearchDtos.*;
 
@@ -297,33 +298,33 @@ public class ProductSearchRepository {
 
     private record LookupKey(String condition, Long idValue, String slugValue) {}
 
-    private static java.util.Optional<LookupKey> resolveLookupKey(String idOrSlug) {
+    private static Optional<LookupKey> resolveLookupKey(String idOrSlug) {
         if (idOrSlug == null || idOrSlug.isBlank()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         String trimmed = idOrSlug.trim();
         if (trimmed.matches("\\d+")) {
             try {
                 long id = Long.parseLong(trimmed);
                 if (id > 0) {
-                    return java.util.Optional.of(new LookupKey(
+                    return Optional.of(new LookupKey(
                             "(p.id = :idKey OR p.slug = :slugKey)", id, trimmed));
                 }
             } catch (NumberFormatException ignored) {
                 // Fall through to slug lookup
             }
         }
-        return java.util.Optional.of(new LookupKey("p.slug = :slugKey", null, trimmed));
+        return Optional.of(new LookupKey("p.slug = :slugKey", null, trimmed));
     }
 
-    public java.util.Optional<ProductDetailItem> findProductDetail(String idOrSlug) {
+    public Optional<ProductDetailItem> findProductDetail(String idOrSlug) {
         var keyOpt = resolveLookupKey(idOrSlug);
         if (keyOpt.isEmpty()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         LookupKey lookup = keyOpt.get();
 
-        String orderBy = lookup.idValue() != null ? "ORDER BY (p.id = :idKey) DESC LIMIT 1" : "LIMIT 1";
+        String orderBy = lookup.idValue() != null ? "ORDER BY (p.slug = :slugKey) DESC LIMIT 1" : "LIMIT 1";
         String productSql = """
                 SELECT p.id, p.name, p.slug, p.description, p.warranty_months, p.condition_type, p.status,
                        p.avg_rating, p.review_count, c.id AS category_id, c.name AS category_name,
@@ -331,7 +332,9 @@ public class ProductSearchRepository {
                 FROM products p
                 JOIN categories c ON c.id = p.category_id AND c.is_active
                 JOIN brands b ON b.id = p.brand_id AND b.is_active
-                WHERE %s AND p.status <> 'INACTIVE'
+                WHERE %s
+                  AND p.status <> 'INACTIVE'
+                  AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.is_active)
                 %s
                 """.formatted(lookup.condition(), orderBy);
 
@@ -348,7 +351,7 @@ public class ProductSearchRepository {
         )).optional();
 
         if (productOpt.isEmpty()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         ProductHeader p = productOpt.get();
         long productId = p.id();
@@ -368,6 +371,8 @@ public class ProductSearchRepository {
                 SELECT id, variant_id, image_url, is_primary AS primary_image, sort_order
                 FROM product_images
                 WHERE product_id = :productId
+                  AND (variant_id IS NULL OR EXISTS (
+                      SELECT 1 FROM product_variants v WHERE v.id = variant_id AND v.is_active))
                 ORDER BY is_primary DESC, sort_order ASC, id ASC
                 """).param("productId", productId).query((rs, i) -> new ImageItem(
                 rs.getLong("id"), rs.getObject("variant_id", Long.class), rs.getString("image_url"),
@@ -380,6 +385,8 @@ public class ProductSearchRepository {
                 FROM product_specifications ps
                 JOIN category_spec_attributes csa ON csa.id = ps.spec_attribute_id
                 WHERE ps.product_id = :productId
+                  AND (ps.variant_id IS NULL OR EXISTS (
+                      SELECT 1 FROM product_variants v WHERE v.id = ps.variant_id AND v.is_active))
                 ORDER BY csa.display_order ASC, ps.id ASC
                 """).param("productId", productId).query((rs, i) -> new SpecificationItem(
                 rs.getLong("id"), rs.getObject("variant_id", Long.class), rs.getLong("spec_attribute_id"),
@@ -387,25 +394,27 @@ public class ProductSearchRepository {
                 rs.getString("value_text"), rs.getBigDecimal("value_number")
         )).list();
 
-        return java.util.Optional.of(new ProductDetailItem(
+        return Optional.of(new ProductDetailItem(
                 p.id(), p.name(), p.slug(), p.description(), p.warrantyMonths(), p.conditionType(), p.status(),
                 p.avgRating(), p.reviewCount(), p.categoryId(), p.categoryName(), p.brandId(), p.brandName(),
                 variants, images, specs
         ));
     }
 
-    public java.util.Optional<Long> findProductIdByIdOrSlug(String idOrSlug) {
+    public Optional<Long> findProductIdByIdOrSlug(String idOrSlug) {
         var keyOpt = resolveLookupKey(idOrSlug);
         if (keyOpt.isEmpty()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         LookupKey lookup = keyOpt.get();
-        String orderBy = lookup.idValue() != null ? "ORDER BY (p.id = :idKey) DESC LIMIT 1" : "LIMIT 1";
+        String orderBy = lookup.idValue() != null ? "ORDER BY (p.slug = :slugKey) DESC LIMIT 1" : "LIMIT 1";
         var querySpec = jdbc.sql("""
                 SELECT p.id FROM products p
                 JOIN categories c ON c.id = p.category_id AND c.is_active
                 JOIN brands b ON b.id = p.brand_id AND b.is_active
-                WHERE %s AND p.status <> 'INACTIVE'
+                WHERE %s
+                  AND p.status <> 'INACTIVE'
+                  AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.is_active)
                 %s
                 """.formatted(lookup.condition(), orderBy))
                 .param("slugKey", lookup.slugValue());

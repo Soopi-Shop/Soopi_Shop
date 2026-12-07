@@ -147,12 +147,16 @@ public class ProductSearchService {
 
     @Transactional(readOnly = true)
     public ReviewResult getProductReviews(String idOrSlug, int page, int size) {
-        int safePage = Math.max(0, page);
-        int safeSize = Math.min(50, Math.max(1, size));
+        if (page < 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Số trang phải >= 0", Map.of("field", "page"));
+        }
+        if (size < 1 || size > 50) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Kích thước trang phải từ 1 đến 50", Map.of("field", "size"));
+        }
         long productId = repository.findProductIdByIdOrSlug(idOrSlug)
                 .orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
-        ReviewPage reviews = repository.findProductReviews(productId, safePage, safeSize);
+        ReviewPage reviews = repository.findProductReviews(productId, page, size);
         return new ReviewResult(new ReviewList(reviews.items()),
-                PageMeta.of(safePage, safeSize, reviews.totalElements(), "createdAt,desc"));
+                PageMeta.of(page, size, reviews.totalElements(), "createdAt,desc"));
     }
 }
