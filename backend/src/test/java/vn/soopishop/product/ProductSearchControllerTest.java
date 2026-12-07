@@ -8,6 +8,8 @@ import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import vn.soopishop.common.BusinessException;
+import vn.soopishop.common.ErrorCode;
 import vn.soopishop.common.GlobalExceptionHandler;
 import vn.soopishop.common.PageMeta;
 import vn.soopishop.common.TraceIdFilter;
@@ -104,5 +106,64 @@ class ProductSearchControllerTest {
         mvc.perform(get("/api/v1/products").header("Authorization", "Bearer expired"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(service);
+    }
+
+    @Test void guestDetailReturnsProductVariantsImagesAndSpecs() throws Exception {
+        var detail = new ProductDetailItem(
+                1L, "CPU AMD Ryzen 7 7800X3D", "cpu-amd-ryzen-7-7800x3d", "Mô tả CPU", 36,
+                "NEW_FULLBOX", "ACTIVE", new BigDecimal("4.90"), 12, 1L, "CPU", 2L, "AMD",
+                List.of(new VariantItem(10L, "AMD-7800X3D-BOX", "Box chính hãng",
+                        new BigDecimal("10990000"), new BigDecimal("9890000"), 5, 2, true)),
+                List.of(new ImageItem(100L, null, "https://img.example/7800x3d.png", true, 0)),
+                List.of(new SpecificationItem(200L, null, 5L, "Socket", "socket", null, "AM5", null))
+        );
+        when(service.getProductDetail("cpu-amd-ryzen-7-7800x3d")).thenReturn(detail);
+
+        mvc.perform(get("/api/v1/products/cpu-amd-ryzen-7-7800x3d"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.slug").value("cpu-amd-ryzen-7-7800x3d"))
+                .andExpect(jsonPath("$.data.variants[0].sku").value("AMD-7800X3D-BOX"))
+                .andExpect(jsonPath("$.data.variants[0].stockQuantity").value(5))
+                .andExpect(jsonPath("$.data.images[0].primaryImage").value(true))
+                .andExpect(jsonPath("$.data.specifications[0].attributeCode").value("socket"));
+        verifyNoInteractions(decoder);
+    }
+
+    @Test void missingProductDetailReturnsCatalogNotFound() throws Exception {
+        when(service.getProductDetail("khong-ton-tai")).thenThrow(new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
+
+        mvc.perform(get("/api/v1/products/khong-ton-tai"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("CATALOG_NOT_FOUND"));
+    }
+
+    @Test void guestReviewsReturnPaginatedList() throws Exception {
+        var review = new ReviewItem(1L, "Nguyễn Văn A", 5, "Hiệu năng rất tốt", true,
+                OffsetDateTime.parse("2026-11-22T10:00:00Z"));
+        when(service.getProductReviews("cpu-amd-ryzen-7-7800x3d", 0, 5))
+                .thenReturn(new ProductSearchService.ReviewResult(new ReviewList(List.of(review)),
+                        PageMeta.of(0, 5, 1, "createdAt,desc")));
+
+        mvc.perform(get("/api/v1/products/cpu-amd-ryzen-7-7800x3d/reviews").param("page", "0").param("size", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.items[0].reviewerName").value("Nguyễn Văn A"))
+                .andExpect(jsonPath("$.data.items[0].verifiedPurchase").value(true))
+                .andExpect(jsonPath("$.meta.totalElements").value(1));
+        verifyNoInteractions(decoder);
+    }
+
+    @Test void invalidReviewsPaginationReturnsValidationError() throws Exception {
+        when(service.getProductReviews("cpu-amd-ryzen-7-7800x3d", -1, 10))
+                .thenThrow(new BusinessException(ErrorCode.VALIDATION_ERROR, "Số trang phải >= 0",
+                        java.util.Map.of("field", "page")));
+
+        mvc.perform(get("/api/v1/products/cpu-amd-ryzen-7-7800x3d/reviews").param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.metadata.field").value("page"));
     }
 }
