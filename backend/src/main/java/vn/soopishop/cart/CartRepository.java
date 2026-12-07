@@ -138,7 +138,7 @@ public class CartRepository {
                 .list();
     }
 
-    public Optional<CartItemRow> findItemForUser(long cartItemId, long userId) {
+    public Optional<CartItemRow> findItemForUserLockingVariant(long cartItemId, long userId) {
         return jdbc.sql("""
                 SELECT ci.id AS cart_item_id, ci.cart_id, ci.quantity,
                        v.id AS variant_id, p.id AS product_id, p.name AS product_name, p.slug AS product_slug,
@@ -153,11 +153,29 @@ public class CartRepository {
                 JOIN categories c ON c.id = p.category_id
                 JOIN brands b ON b.id = p.brand_id
                 WHERE ci.id = :cartItemId AND ct.user_id = :userId
+                FOR SHARE OF v
                 """)
                 .param("cartItemId", cartItemId)
                 .param("userId", userId)
                 .query(CART_ITEM_MAPPER)
                 .optional();
+    }
+
+    /**
+     * Atomically records a sync batch identifier inside the current cart transaction.
+     *
+     * @return {@code true} if newly recorded; {@code false} if this syncId was already applied to the cart.
+     */
+    public boolean recordSyncBatch(long cartId, String syncId) {
+        int inserted = jdbc.sql("""
+                INSERT INTO cart_sync_batches (cart_id, sync_id)
+                VALUES (:cartId, :syncId)
+                ON CONFLICT (cart_id, sync_id) DO NOTHING
+                """)
+                .param("cartId", cartId)
+                .param("syncId", syncId)
+                .update();
+        return inserted == 1;
     }
 
     public Optional<Integer> findQuantityInCart(long cartId, long variantId) {
@@ -213,7 +231,11 @@ public class CartRepository {
                 .update();
     }
 
-    public Optional<VariantSnapshot> findVariantSnapshot(long variantId) {
+    /**
+     * Reads and locks the {@code product_variants} row ({@code FOR SHARE OF v}) so stock decisions
+     * serialize consistently with concurrent stock updates ({@code UPDATE} / {@code FOR UPDATE}).
+     */
+    public Optional<VariantSnapshot> findAndLockVariantSnapshot(long variantId) {
         return jdbc.sql("""
                 SELECT v.id AS variant_id, p.id AS product_id, p.name AS product_name, p.slug AS product_slug,
                        p.status AS product_status, c.is_active AS category_active, b.is_active AS brand_active,
@@ -225,17 +247,30 @@ public class CartRepository {
                 JOIN categories c ON c.id = p.category_id
                 JOIN brands b ON b.id = p.brand_id
                 WHERE v.id = :variantId
+                FOR SHARE OF v
                 """)
                 .param("variantId", variantId)
                 .query(VARIANT_MAPPER)
                 .optional();
     }
 
+    /**
+     * Reads and locks all referenced {@code product_variants} rows in ascending {@code id} order
+     * ({@code FOR SHARE OF v}) to coordinate with stock updates while preventing deadlocks.
+     */
+    public Map<Long, VariantSnapshot> findAndLockVariantSnapshotsByIds(Collection<Long> variantIds) {
+        return queryVariantSnapshotsByIds(variantIds, true);
+    }
+
     public Map<Long, VariantSnapshot> findVariantSnapshotsByIds(Collection<Long> variantIds) {
+        return queryVariantSnapshotsByIds(variantIds, false);
+    }
+
+    private Map<Long, VariantSnapshot> queryVariantSnapshotsByIds(Collection<Long> variantIds, boolean lockShare) {
         if (variantIds == null || variantIds.isEmpty()) {
             return Map.of();
         }
-        List<VariantSnapshot> rows = jdbc.sql("""
+        String sql = """
                 SELECT v.id AS variant_id, p.id AS product_id, p.name AS product_name, p.slug AS product_slug,
                        p.status AS product_status, c.is_active AS category_active, b.is_active AS brand_active,
                        v.variant_name, v.sku, v.list_price, v.sale_price, v.stock_quantity,
@@ -246,7 +281,8 @@ public class CartRepository {
                 JOIN categories c ON c.id = p.category_id
                 JOIN brands b ON b.id = p.brand_id
                 WHERE v.id IN (:variantIds)
-                """)
+                """ + (lockShare ? "ORDER BY v.id ASC\nFOR SHARE OF v\n" : "");
+        List<VariantSnapshot> rows = jdbc.sql(sql)
                 .param("variantIds", List.copyOf(variantIds))
                 .query(VARIANT_MAPPER)
                 .list();

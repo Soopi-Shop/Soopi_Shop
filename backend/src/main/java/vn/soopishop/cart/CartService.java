@@ -32,6 +32,7 @@ import java.util.Map;
 public class CartService {
 
     public static final int MAX_CART_ITEMS = 50;
+    public static final int MAX_SYNC_ID_LENGTH = 100;
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
     private final CartRepository repository;
@@ -54,10 +55,12 @@ public class CartService {
     public CartResponse addItem(String clerkUserId, long variantId, int quantity) {
         User user = customer(clerkUserId);
         validateQuantity(quantity);
-        // Validate variant existence/visibility before creating or locking the cart row.
-        VariantSnapshot variant = requireSellableVariant(variantId);
 
+        // Always lock the cart row first, then lock & read variant stock (FOR SHARE OF v)
+        // so stock validation uses a consistent snapshot coordinated with concurrent stock updates.
         long cartId = repository.getOrCreateAndLockCart(user.getId());
+        VariantSnapshot variant = requireSellableVariantLocked(variantId);
+
         int existingQty = repository.findQuantityInCart(cartId, variantId).orElse(0);
         if (existingQty == 0 && repository.countItemsInCart(cartId) >= MAX_CART_ITEMS) {
             throw new BusinessException(ErrorCode.CART_LIMIT_EXCEEDED,
@@ -79,7 +82,7 @@ public class CartService {
 
         long cartId = repository.findAndLockCartIdByUserId(user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.CART_ITEM_NOT_FOUND));
-        CartItemRow existing = repository.findItemForUser(cartItemId, user.getId())
+        CartItemRow existing = repository.findItemForUserLockingVariant(cartItemId, user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.CART_ITEM_NOT_FOUND));
 
         VariantSnapshot variant = existing.variant();
@@ -108,16 +111,24 @@ public class CartService {
     }
 
     @Transactional
-    public CartResponse syncGuestCart(String clerkUserId, List<AddCartItemRequest> items) {
+    public CartResponse syncGuestCart(String clerkUserId, String syncId, List<AddCartItemRequest> items) {
         User user = customer(clerkUserId);
         Map<Long, Long> requestedByVariant = mergeRequestedQuantities(items);
+        String normalizedSyncId = normalizeSyncId(syncId, !requestedByVariant.isEmpty());
         if (requestedByVariant.isEmpty()) {
             return getCart(clerkUserId);
         }
 
         long cartId = repository.getOrCreateAndLockCart(user.getId());
+        // Record the batch ID in the same transaction so retrying a batch whose HTTP response was lost
+        // is applied at most once and never doubles item quantities.
+        if (!repository.recordSyncBatch(cartId, normalizedSyncId)) {
+            return buildCartResponse(cartId, repository.findItemsByCartId(cartId), List.of());
+        }
+
+        // Lock variants in ascending ID order (FOR SHARE OF v) after locking the cart row.
+        Map<Long, VariantSnapshot> variants = repository.findAndLockVariantSnapshotsByIds(requestedByVariant.keySet());
         Map<Long, Integer> existingByVariant = new LinkedHashMap<>(repository.findQuantitiesByCartId(cartId));
-        Map<Long, VariantSnapshot> variants = repository.findVariantSnapshotsByIds(requestedByVariant.keySet());
         List<CartWarning> syncWarnings = new ArrayList<>();
 
         for (Map.Entry<Long, Long> entry : requestedByVariant.entrySet()) {
@@ -279,13 +290,31 @@ public class CartService {
                 warnings);
     }
 
-    private VariantSnapshot requireSellableVariant(long variantId) {
-        VariantSnapshot variant = repository.findVariantSnapshot(variantId)
+    private VariantSnapshot requireSellableVariantLocked(long variantId) {
+        VariantSnapshot variant = repository.findAndLockVariantSnapshot(variantId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
         if (!variant.sellable()) {
             throw new BusinessException(ErrorCode.CART_ITEM_INACTIVE);
         }
         return variant;
+    }
+
+    private static String normalizeSyncId(String syncId, boolean required) {
+        if (syncId == null) {
+            if (required) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "Thiếu mã định danh đợt đồng bộ (syncId)",
+                        Map.of("field", "syncId"));
+            }
+            return null;
+        }
+        String trimmed = syncId.trim();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_SYNC_ID_LENGTH) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "syncId phải có từ 1 đến " + MAX_SYNC_ID_LENGTH + " ký tự",
+                    Map.of("field", "syncId"));
+        }
+        return trimmed;
     }
 
     private static void ensureWithinStock(int availableStock, long desiredQty, Integer currentInCart) {

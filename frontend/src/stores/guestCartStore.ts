@@ -1,8 +1,14 @@
 import { create } from 'zustand';
-import { MAX_CART_ITEMS } from '../lib/cart';
-import type { CartWarning, GuestCartEntry } from '../lib/cart';
+import { MAX_CART_ITEMS, createSyncId } from '../lib/cart';
+import type { CartWarning, GuestCartEntry, ParsedCartError } from '../lib/cart';
 
 export const GUEST_CART_STORAGE_KEY = 'soopi.guest_cart.v1';
+export const GUEST_CART_SYNC_BATCH_KEY = 'soopi.guest_cart_sync_batch.v1';
+
+export interface PendingSyncBatch {
+  syncId: string;
+  entries: GuestCartEntry[];
+}
 
 export interface GuestMutationResult {
   ok: boolean;
@@ -12,39 +18,46 @@ export interface GuestMutationResult {
   message?: string;
 }
 
+function hasLocalStorage(): boolean {
+  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+}
+
+function normalizeEntries(raw: unknown): GuestCartEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const merged = new Map<number, number>();
+  for (const entry of raw) {
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      typeof (entry as { variantId?: unknown }).variantId === 'number' &&
+      typeof (entry as { quantity?: unknown }).quantity === 'number'
+    ) {
+      const variantId = Math.trunc((entry as { variantId: number }).variantId);
+      const quantity = Math.trunc((entry as { quantity: number }).quantity);
+      if (variantId > 0 && quantity > 0) {
+        if (!merged.has(variantId) && merged.size >= MAX_CART_ITEMS) continue;
+        merged.set(variantId, (merged.get(variantId) ?? 0) + quantity);
+      }
+    }
+  }
+  return [...merged.entries()].map(([variantId, quantity]) => ({ variantId, quantity }));
+}
+
 export function readStoredGuestEntries(): GuestCartEntry[] {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+  if (!hasLocalStorage()) {
     return [];
   }
   try {
     const raw = window.localStorage.getItem(GUEST_CART_STORAGE_KEY);
     if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const merged = new Map<number, number>();
-    for (const entry of parsed) {
-      if (
-        entry &&
-        typeof entry === 'object' &&
-        typeof (entry as { variantId?: unknown }).variantId === 'number' &&
-        typeof (entry as { quantity?: unknown }).quantity === 'number'
-      ) {
-        const variantId = Math.trunc((entry as { variantId: number }).variantId);
-        const quantity = Math.trunc((entry as { quantity: number }).quantity);
-        if (variantId > 0 && quantity > 0) {
-          if (!merged.has(variantId) && merged.size >= MAX_CART_ITEMS) continue;
-          merged.set(variantId, (merged.get(variantId) ?? 0) + quantity);
-        }
-      }
-    }
-    return [...merged.entries()].map(([variantId, quantity]) => ({ variantId, quantity }));
+    return normalizeEntries(JSON.parse(raw));
   } catch {
     return [];
   }
 }
 
 function writeStoredEntries(entries: GuestCartEntry[]) {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+  if (!hasLocalStorage()) {
     return;
   }
   try {
@@ -58,10 +71,82 @@ function writeStoredEntries(entries: GuestCartEntry[]) {
   }
 }
 
+export function readStoredPendingSyncBatch(): PendingSyncBatch | null {
+  if (!hasLocalStorage()) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(GUEST_CART_SYNC_BATCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { syncId?: unknown; entries?: unknown };
+    if (!parsed || typeof parsed.syncId !== 'string' || !parsed.syncId.trim()) {
+      return null;
+    }
+    const entries = normalizeEntries(parsed.entries);
+    if (entries.length === 0) return null;
+    return { syncId: parsed.syncId.trim(), entries };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredPendingSyncBatch(batch: PendingSyncBatch | null) {
+  if (!hasLocalStorage()) {
+    return;
+  }
+  try {
+    if (!batch || batch.entries.length === 0) {
+      window.localStorage.removeItem(GUEST_CART_SYNC_BATCH_KEY);
+    } else {
+      window.localStorage.setItem(GUEST_CART_SYNC_BATCH_KEY, JSON.stringify(batch));
+    }
+  } catch {
+    // Ignore storage quota / private mode failures; in-memory state still works.
+  }
+}
+
+function mergeWarnings(existing: CartWarning[], incoming: CartWarning[]): CartWarning[] {
+  if (incoming.length === 0) return existing;
+  const seen = new Set(existing.map((w) => `${w.variantId}:${w.code}:${w.message}`));
+  const combined = [...existing];
+  for (const warning of incoming) {
+    const key = `${warning.variantId}:${warning.code}:${warning.message}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      combined.push(warning);
+    }
+  }
+  return combined;
+}
+
+function subtractAcknowledgedEntries(latest: GuestCartEntry[], acknowledged: GuestCartEntry[]): GuestCartEntry[] {
+  const ackByVariant = new Map<number, number>();
+  for (const item of acknowledged) {
+    ackByVariant.set(item.variantId, (ackByVariant.get(item.variantId) ?? 0) + item.quantity);
+  }
+  const remaining: GuestCartEntry[] = [];
+  for (const item of latest) {
+    const acked = ackByVariant.get(item.variantId) ?? 0;
+    const left = item.quantity - acked;
+    if (left > 0) {
+      remaining.push({ variantId: item.variantId, quantity: left });
+    }
+  }
+  return remaining;
+}
+
+function batchStillApplicable(batch: PendingSyncBatch | null, current: GuestCartEntry[]): batch is PendingSyncBatch {
+  if (!batch || batch.entries.length === 0 || current.length === 0) return false;
+  const currentByVariant = new Map(current.map((e) => [e.variantId, e.quantity]));
+  return batch.entries.some((item) => (currentByVariant.get(item.variantId) ?? 0) > 0);
+}
+
 interface GuestCartState {
   entries: GuestCartEntry[];
+  pendingSyncBatch: PendingSyncBatch | null;
   syncing: boolean;
   syncFailed: boolean;
+  syncError: ParsedCartError | null;
   persistentWarnings: CartWarning[];
   addEntry: (variantId: number, quantity: number, availableStock: number) => GuestMutationResult;
   setEntryQuantity: (variantId: number, quantity: number, availableStock?: number) => GuestMutationResult;
@@ -69,6 +154,9 @@ interface GuestCartState {
   pruneVariants: (variantIds: number[], warnings?: CartWarning[]) => void;
   replaceEntries: (entries: GuestCartEntry[]) => void;
   syncFromStorage: () => void;
+  beginSyncBatch: () => PendingSyncBatch | null;
+  acknowledgeSyncBatch: (batch: PendingSyncBatch, warnings?: CartWarning[]) => GuestCartEntry[];
+  markSyncFailed: (error: ParsedCartError) => void;
   setSyncState: (syncing: boolean, syncFailed?: boolean) => void;
   setPersistentWarnings: (warnings: CartWarning[]) => void;
   clearPersistentWarnings: () => void;
@@ -77,8 +165,10 @@ interface GuestCartState {
 
 export const useGuestCartStore = create<GuestCartState>((set, get) => ({
   entries: readStoredGuestEntries(),
+  pendingSyncBatch: readStoredPendingSyncBatch(),
   syncing: false,
   syncFailed: false,
+  syncError: null,
   persistentWarnings: [],
 
   addEntry: (variantId, quantity, availableStock) => {
@@ -117,7 +207,7 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
       ? current.map((item) => (item.variantId === variantId ? { ...item, quantity: nextQuantity } : item))
       : [...current, { variantId, quantity }];
     writeStoredEntries(next);
-    set({ entries: next, syncFailed: false });
+    set({ entries: next, syncFailed: false, syncError: null });
     return { ok: true };
   },
 
@@ -142,13 +232,18 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
     }
     const next = current.map((item) => (item.variantId === variantId ? { ...item, quantity } : item));
     writeStoredEntries(next);
-    set({ entries: next, syncFailed: false });
+    set({ entries: next, syncFailed: false, syncError: null });
     return { ok: true };
   },
 
   removeEntry: (variantId) => {
     const next = get().entries.filter((item) => item.variantId !== variantId);
     writeStoredEntries(next);
+    if (next.length === 0 && !get().syncing) {
+      writeStoredPendingSyncBatch(null);
+      set({ entries: next, pendingSyncBatch: null, syncFailed: false, syncError: null });
+      return;
+    }
     set({ entries: next });
   },
 
@@ -159,23 +254,92 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
     const next = current.filter((item) => !drop.has(item.variantId));
     if (next.length === current.length) return;
     writeStoredEntries(next);
+    if (next.length === 0 && !get().syncing) {
+      writeStoredPendingSyncBatch(null);
+    }
     set((state) => ({
       entries: next,
-      persistentWarnings: warnings.length > 0 ? warnings : state.persistentWarnings,
+      pendingSyncBatch: next.length === 0 && !state.syncing ? null : state.pendingSyncBatch,
+      persistentWarnings: warnings.length > 0 ? mergeWarnings(state.persistentWarnings, warnings) : state.persistentWarnings,
     }));
   },
 
   replaceEntries: (entries) => {
-    writeStoredEntries(entries);
-    set({ entries, syncFailed: false });
+    const normalized = normalizeEntries(entries);
+    writeStoredEntries(normalized);
+    writeStoredPendingSyncBatch(null);
+    set({ entries: normalized, pendingSyncBatch: null, syncing: false, syncFailed: false, syncError: null });
   },
 
   syncFromStorage: () => {
-    set({ entries: readStoredGuestEntries() });
+    const storedEntries = readStoredGuestEntries();
+    const storedBatch = readStoredPendingSyncBatch();
+    set((state) => ({
+      entries: storedEntries,
+      pendingSyncBatch: storedEntries.length === 0 ? null : (storedBatch ?? state.pendingSyncBatch),
+      syncFailed: storedEntries.length === 0 ? false : state.syncFailed,
+      syncError: storedEntries.length === 0 ? null : state.syncError,
+    }));
+  },
+
+  beginSyncBatch: () => {
+    if (get().syncing) {
+      return null;
+    }
+    const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+    const storedBatch = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
+    if (latestEntries.length === 0) {
+      writeStoredPendingSyncBatch(null);
+      set({ entries: [], pendingSyncBatch: null, syncing: false, syncFailed: false, syncError: null });
+      return null;
+    }
+
+    const existingBatch = storedBatch ?? get().pendingSyncBatch;
+    const batch: PendingSyncBatch = batchStillApplicable(existingBatch, latestEntries)
+      ? existingBatch
+      : {
+          syncId: createSyncId(),
+          entries: latestEntries.map((item) => ({ variantId: item.variantId, quantity: item.quantity })),
+        };
+
+    writeStoredPendingSyncBatch(batch);
+    set({
+      entries: latestEntries,
+      pendingSyncBatch: batch,
+      syncing: true,
+      syncFailed: false,
+      syncError: null,
+    });
+    return batch;
+  },
+
+  acknowledgeSyncBatch: (batch, warnings = []) => {
+    // Re-read localStorage so items added in another tab while the request was in flight are kept for the next sync.
+    const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+    const remaining = subtractAcknowledgedEntries(latestEntries, batch.entries);
+    writeStoredEntries(remaining);
+    writeStoredPendingSyncBatch(null);
+    set((state) => ({
+      entries: remaining,
+      pendingSyncBatch: null,
+      syncing: false,
+      syncFailed: false,
+      syncError: null,
+      persistentWarnings: mergeWarnings(state.persistentWarnings, warnings),
+    }));
+    return remaining;
+  },
+
+  markSyncFailed: (error) => {
+    set({ syncing: false, syncFailed: true, syncError: error });
   },
 
   setSyncState: (syncing, syncFailed = false) => {
-    set({ syncing, syncFailed });
+    set((state) => ({
+      syncing,
+      syncFailed,
+      syncError: syncFailed ? state.syncError : null,
+    }));
   },
 
   setPersistentWarnings: (warnings) => {
@@ -188,7 +352,14 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
 
   clear: () => {
     writeStoredEntries([]);
-    set({ entries: [], syncing: false, syncFailed: false });
+    writeStoredPendingSyncBatch(null);
+    set({
+      entries: [],
+      pendingSyncBatch: null,
+      syncing: false,
+      syncFailed: false,
+      syncError: null,
+    });
   },
 }));
 

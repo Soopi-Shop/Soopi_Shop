@@ -75,7 +75,7 @@ class CartServiceTest {
     @Test
     void addItemRejectsWhenCumulativeQuantityExceedsStockAndReturnsAvailableStock() {
         when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
-        when(repo.findVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 5, true, "ACTIVE", "10990000", "9890000")));
+        when(repo.findAndLockVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 5, true, "ACTIVE", "10990000", "9890000")));
         when(repo.findQuantityInCart(7L, 100L)).thenReturn(Optional.of(3));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.addItem("user_cust", 100L, 3));
@@ -83,13 +83,16 @@ class CartServiceTest {
         assertEquals(5, ex.metadata().get("availableStock"));
         assertEquals(3, ex.metadata().get("currentInCart"));
         assertTrue(ex.getMessage().contains("5"));
+        var order = inOrder(repo);
+        order.verify(repo).getOrCreateAndLockCart(42L);
+        order.verify(repo).findAndLockVariantSnapshot(100L);
         verify(repo, never()).upsertItem(anyLong(), anyLong(), anyInt());
     }
 
     @Test
     void addItemRejectsOutOfStockVariantWithZeroAvailableStock() {
         when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
-        when(repo.findVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 0, true, "OUT_OF_STOCK", "8000000", "7500000")));
+        when(repo.findAndLockVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 0, true, "OUT_OF_STOCK", "8000000", "7500000")));
         when(repo.findQuantityInCart(7L, 100L)).thenReturn(Optional.empty());
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.addItem("user_cust", 100L, 1));
@@ -98,22 +101,23 @@ class CartServiceTest {
     }
 
     @Test
-    void addItemRejectsInactiveVariantOrProductWithoutLockingCart() {
-        when(repo.findVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 10, false, "ACTIVE", "1000", "900")));
+    void addItemRejectsInactiveVariantOrProductAfterLockingCart() {
+        when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
+        when(repo.findAndLockVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 10, false, "ACTIVE", "1000", "900")));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.addItem("user_cust", 100L, 1));
         assertEquals(ErrorCode.CART_ITEM_INACTIVE, ex.code());
 
-        when(repo.findVariantSnapshot(101L)).thenReturn(Optional.of(variant(101L, 10, true, "INACTIVE", "1000", "900")));
+        when(repo.findAndLockVariantSnapshot(101L)).thenReturn(Optional.of(variant(101L, 10, true, "INACTIVE", "1000", "900")));
         BusinessException ex2 = assertThrows(BusinessException.class, () -> service.addItem("user_cust", 101L, 1));
         assertEquals(ErrorCode.CART_ITEM_INACTIVE, ex2.code());
-        verify(repo, never()).getOrCreateAndLockCart(anyLong());
+        verify(repo, never()).upsertItem(anyLong(), anyLong(), anyInt());
     }
 
     @Test
     void addItemRejectsWhenCartReachesMaxDistinctItems() {
-        when(repo.findVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 10, true, "ACTIVE", "1000", "900")));
         when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
+        when(repo.findAndLockVariantSnapshot(100L)).thenReturn(Optional.of(variant(100L, 10, true, "ACTIVE", "1000", "900")));
         when(repo.findQuantityInCart(7L, 100L)).thenReturn(Optional.empty());
         when(repo.countItemsInCart(7L)).thenReturn(CartService.MAX_CART_ITEMS);
 
@@ -152,15 +156,17 @@ class CartServiceTest {
                 new BigDecimal("50000000"), new BigDecimal("49000000"), 12, false, null);
 
         when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
+        when(repo.recordSyncBatch(7L, "sync-batch-1")).thenReturn(true);
         when(repo.findQuantitiesByCartId(7L)).thenReturn(Map.of(100L, 2));
-        when(repo.findVariantSnapshotsByIds(anyCollection())).thenReturn(Map.of(100L, v1, 101L, hiddenDraft));
+        when(repo.findAndLockVariantSnapshotsByIds(anyCollection())).thenReturn(Map.of(100L, v1, 101L, hiddenDraft));
         when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 4, v1)));
 
-        CartResponse response = service.syncGuestCart("user_cust", List.of(
+        CartResponse response = service.syncGuestCart("user_cust", "sync-batch-1", List.of(
                 new AddCartItemRequest(100L, 5),
                 new AddCartItemRequest(101L, 1),
                 new AddCartItemRequest(999L, 1)));
 
+        verify(repo).recordSyncBatch(7L, "sync-batch-1");
         verify(repo).upsertItem(7L, 100L, 4);
         verify(repo, never()).upsertItem(eq(7L), eq(101L), anyInt());
         assertFalse(response.hasUnavailableItems());
@@ -171,6 +177,26 @@ class CartServiceTest {
         assertEquals("CART_ITEM_INACTIVE", response.warnings().get(2).code());
         assertEquals(response.warnings().get(1).message(), response.warnings().get(2).message());
         assertFalse(response.warnings().get(1).message().contains("Secret Unreleased"));
+    }
+
+    @Test
+    void syncRequiresSyncIdForNonEmptyBatchAndSkipsAlreadyAppliedSyncId() {
+        BusinessException missing = assertThrows(BusinessException.class, () ->
+                service.syncGuestCart("user_cust", null, List.of(new AddCartItemRequest(100L, 2))));
+        assertEquals(ErrorCode.VALIDATION_ERROR, missing.code());
+        assertEquals("syncId", missing.metadata().get("field"));
+        verifyNoInteractions(repo);
+
+        VariantSnapshot v1 = variant(100L, 5, true, "ACTIVE", "10990000", "9890000");
+        when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
+        when(repo.recordSyncBatch(7L, "sync-batch-dup")).thenReturn(false);
+        when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 2, v1)));
+
+        CartResponse replayed = service.syncGuestCart("user_cust", "sync-batch-dup",
+                List.of(new AddCartItemRequest(100L, 2)));
+        assertEquals(2, replayed.totalItems());
+        verify(repo, never()).findAndLockVariantSnapshotsByIds(anyCollection());
+        verify(repo, never()).upsertItem(anyLong(), anyLong(), anyInt());
     }
 
     @Test

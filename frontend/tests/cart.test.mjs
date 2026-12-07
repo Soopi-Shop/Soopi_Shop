@@ -128,7 +128,7 @@ test('cart API client sends contract methods, paths, bodies and auth headers', a
   await cartLib.addCartItem(token, 100, 2);
   await cartLib.updateCartItem(token, 11, 3);
   await cartLib.removeCartItem(token, 11);
-  await cartLib.syncGuestCart(token, [{ variantId: 100, quantity: 2 }]);
+  await cartLib.syncGuestCart(token, [{ variantId: 100, quantity: 2 }], 'sync-batch-1');
   await cartLib.quoteGuestCart([{ variantId: 100, quantity: 2 }]);
   await cartLib.fetchProductVariants(10);
 
@@ -146,7 +146,7 @@ test('cart API client sends contract methods, paths, bodies and auth headers', a
   );
   assert.deepEqual(JSON.parse(requests[1].data), { variantId: 100, quantity: 2 });
   assert.deepEqual(JSON.parse(requests[2].data), { quantity: 3 });
-  assert.deepEqual(JSON.parse(requests[4].data), { items: [{ variantId: 100, quantity: 2 }] });
+  assert.deepEqual(JSON.parse(requests[4].data), { syncId: 'sync-batch-1', items: [{ variantId: 100, quantity: 2 }] });
 });
 
 test('parsePositiveInt and isSafeImageUrl reject malformed quantities and unsafe URLs', () => {
@@ -426,4 +426,142 @@ test('MainLayout syncs guest cart before GET /cart and preserves sync warnings',
   assert.equal(requests[0].url, '/cart/sync');
   assert.equal(guestStoreMod.useGuestCartStore.getState().entries.length, 0);
   assert.match(document.body.textContent ?? '', /đã điều chỉnh số lượng/);
+});
+
+test('sync preserves SKU added by another tab while POST /cart/sync is in flight and syncs it next', async () => {
+  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+
+  let releaseFirstSync;
+  const firstSyncStarted = new Promise((resolve) => {
+    let syncCallCount = 0;
+    api.defaults.adapter = async (config) => {
+      requests.push(config);
+      if (config.url === '/cart/sync') {
+        syncCallCount += 1;
+        if (syncCallCount === 1) {
+          resolve();
+          await new Promise((done) => { releaseFirstSync = done; });
+          return {
+            config,
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            data: { success: true, data: sampleCart() },
+          };
+        }
+        return {
+          config,
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          data: {
+            success: true,
+            data: sampleCart({
+              totalItems: 3,
+              items: [
+                sampleItem(),
+                sampleItem({ cartItemId: 12, variantId: 202, sku: 'RAM-32GB', productName: 'Kingston Fury 32GB', quantity: 1 }),
+              ],
+            }),
+          },
+        };
+      }
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: sampleCart() } };
+    };
+  });
+
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, {
+          value: {
+            isConfigured: false,
+            isLoaded: true,
+            isSignedIn: true,
+            isAdmin: false,
+            role: 'CUSTOMER',
+            currentUserId: 9,
+            profileError: null,
+            retryProfile: () => {},
+            isRetryingProfile: false,
+            getToken: token,
+          },
+        },
+        h(MemoryRouter, { initialEntries: ['/cart'] },
+          h(Routes, null, h(Route, { path: '/', element: h(MainLayout) }, h(Route, { path: 'cart', element: h(Cart) })))))),
+    );
+  });
+
+  await firstSyncStarted;
+
+  // Simulate another browser tab adding SKU 202 while the first POST /cart/sync is still in flight.
+  await act(async () => {
+    window.localStorage.setItem(
+      guestStoreMod.GUEST_CART_STORAGE_KEY,
+      JSON.stringify([{ variantId: 100, quantity: 2 }, { variantId: 202, quantity: 1 }]),
+    );
+    window.dispatchEvent(new window.StorageEvent('storage', { key: guestStoreMod.GUEST_CART_STORAGE_KEY }));
+  });
+
+  await act(async () => { releaseFirstSync(); });
+  await settle();
+  await settle();
+
+  const syncRequests = requests.filter((r) => r.url === '/cart/sync');
+  assert.equal(syncRequests.length, 2);
+  const firstPayload = JSON.parse(syncRequests[0].data);
+  const secondPayload = JSON.parse(syncRequests[1].data);
+  assert.deepEqual(firstPayload.items, [{ variantId: 100, quantity: 2 }]);
+  assert.deepEqual(secondPayload.items, [{ variantId: 202, quantity: 1 }]);
+  assert.ok(typeof firstPayload.syncId === 'string' && firstPayload.syncId.length > 0);
+  assert.ok(typeof secondPayload.syncId === 'string' && secondPayload.syncId.length > 0);
+  assert.notEqual(firstPayload.syncId, secondPayload.syncId);
+  assert.equal(guestStoreMod.useGuestCartStore.getState().entries.length, 0);
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_STORAGE_KEY), null);
+});
+
+test('failed POST /cart/sync with successful empty GET /cart shows sync error alert and retries POST /cart/sync with same syncId', async () => {
+  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+
+  let failSync = true;
+  let serverCart = cartLib.EMPTY_CART;
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.url === '/cart/sync') {
+      if (failSync) {
+        throw new AxiosError('Network Error', 'ERR_NETWORK', config);
+      }
+      serverCart = sampleCart();
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: serverCart } };
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: serverCart } };
+  };
+
+  await mount(
+    h(Routes, null, h(Route, { path: '/', element: h(MainLayout) }, h(Route, { path: 'cart', element: h(Cart) }))),
+    { isConfigured: false, isSignedIn: true, role: 'CUSTOMER', currentUserId: 10 },
+    ['/cart'],
+  );
+
+  const failedText = document.body.textContent ?? '';
+  assert.match(failedText, /Chưa thể đồng bộ 2 sản phẩm từ giỏ hàng tạm/);
+  assert.doesNotMatch(failedText, /Giỏ hàng của bạn đang trống/);
+  assert.deepEqual(guestStoreMod.useGuestCartStore.getState().entries, [{ variantId: 100, quantity: 2 }]);
+
+  const retryBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Thử đồng bộ lại');
+  assert.ok(retryBtn, 'Expected retry sync button on /cart');
+
+  failSync = false;
+  await act(async () => { retryBtn.click(); });
+  await settle();
+
+  const syncRequests = requests.filter((r) => r.url === '/cart/sync');
+  assert.equal(syncRequests.length, 2);
+  const firstPayload = JSON.parse(syncRequests[0].data);
+  const retryPayload = JSON.parse(syncRequests[1].data);
+  assert.equal(retryPayload.syncId, firstPayload.syncId);
+  assert.deepEqual(retryPayload.items, [{ variantId: 100, quantity: 2 }]);
+  assert.equal(guestStoreMod.useGuestCartStore.getState().entries.length, 0);
+  assert.match(document.body.textContent ?? '', /AMD Ryzen 7 7800X3D/);
+  assert.doesNotMatch(document.body.textContent ?? '', /Chưa thể đồng bộ/);
 });

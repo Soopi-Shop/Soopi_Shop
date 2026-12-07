@@ -4,9 +4,13 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -18,13 +22,19 @@ import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Runs CartRepository + CartService against PostgreSQL 16 with real Flyway schema. */
+/** Runs CartRepository + CartService against PostgreSQL 16 with real Flyway schema and Spring transactions. */
 @Testcontainers(disabledWithoutDocker = true)
 class CartPostgresTest {
 
@@ -33,6 +43,7 @@ class CartPostgresTest {
     static DriverManagerDataSource source;
 
     JdbcTemplate jdbc;
+    DataSourceTransactionManager transactions;
     CartService service;
     long customer1Id, customer2Id;
     long activeProductId, inactiveProductId;
@@ -48,6 +59,7 @@ class CartPostgresTest {
     void seed() {
         jdbc = new JdbcTemplate(source);
         jdbc.execute("TRUNCATE users, categories, brands RESTART IDENTITY CASCADE");
+        transactions = new DataSourceTransactionManager(source);
 
         customer1Id = insertUser("clerk_cust_1", "Khanh Customer", "cust1@soopi.vn", "CUSTOMER");
         customer2Id = insertUser("clerk_cust_2", "Other Customer", "cust2@soopi.vn", "CUSTOMER");
@@ -56,7 +68,7 @@ class CartPostgresTest {
         when(accounts.loadOrProvision("clerk_cust_1")).thenReturn(user(customer1Id, "clerk_cust_1", User.Role.CUSTOMER));
         when(accounts.loadOrProvision("clerk_cust_2")).thenReturn(user(customer2Id, "clerk_cust_2", User.Role.CUSTOMER));
 
-        service = new CartService(new CartRepository(JdbcClient.create(source)), accounts);
+        service = proxy(new CartService(new CartRepository(JdbcClient.create(source)), accounts));
 
         long cpuCat = jdbc.queryForObject(
                 "INSERT INTO categories(name, slug, is_active) VALUES ('CPU', 'cpu', TRUE) RETURNING id", Long.class);
@@ -157,7 +169,7 @@ class CartPostgresTest {
     void syncMergesGuestCartClampsStockAndSkipsUnavailableItems() {
         service.addItem("clerk_cust_1", cpuVariantId, 2);
 
-        CartResponse synced = service.syncGuestCart("clerk_cust_1", List.of(
+        CartResponse synced = service.syncGuestCart("clerk_cust_1", "sync-merge-1", List.of(
                 new AddCartItemRequest(cpuVariantId, 5),      // 2 + 5 > 5 -> clamped to 5 with warning
                 new AddCartItemRequest(ramVariantId, 2),      // valid -> added
                 new AddCartItemRequest(outOfStockVariantId, 1), // stock 0 -> skipped with warning
@@ -170,6 +182,157 @@ class CartPostgresTest {
         assertEquals(2, synced.items().get(1).quantity());
         assertFalse(synced.hasUnavailableItems());
         assertEquals(4, synced.warnings().size());
+    }
+
+    @Test
+    void syncBatchIdempotencyPreventsDoubleCountOnRetriesAndConcurrentReplays() throws Exception {
+        CartResponse first = service.syncGuestCart("clerk_cust_1", "batch-retry-1",
+                List.of(new AddCartItemRequest(cpuVariantId, 2)));
+        assertEquals(2, first.items().get(0).quantity());
+
+        // Replaying the exact same batch (e.g. lost HTTP response) must NOT increase 2 -> 4.
+        CartResponse retry = service.syncGuestCart("clerk_cust_1", "batch-retry-1",
+                List.of(new AddCartItemRequest(cpuVariantId, 2)));
+        assertEquals(2, retry.items().get(0).quantity());
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT quantity FROM cart_items ci JOIN carts c ON c.id = ci.cart_id WHERE c.user_id = ? AND ci.variant_id = ?",
+                Integer.class, customer1Id, cpuVariantId));
+
+        // Concurrent duplicate requests with the same syncId apply at most once (+1 -> total 3, not 4).
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            Future<CartResponse> f1 = executor.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return service.syncGuestCart("clerk_cust_1", "batch-concurrent-2",
+                        List.of(new AddCartItemRequest(cpuVariantId, 1)));
+            });
+            Future<CartResponse> f2 = executor.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return service.syncGuestCart("clerk_cust_1", "batch-concurrent-2",
+                        List.of(new AddCartItemRequest(cpuVariantId, 1)));
+            });
+            start.countDown();
+            f1.get(10, TimeUnit.SECONDS);
+            f2.get(10, TimeUnit.SECONDS);
+            assertEquals(3, service.getCart("clerk_cust_1").items().get(0).quantity());
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+
+        // Another customer can independently use the same syncId string without cross-user interference.
+        CartResponse otherCustomer = service.syncGuestCart("clerk_cust_2", "batch-retry-1",
+                List.of(new AddCartItemRequest(cpuVariantId, 2)));
+        assertEquals(2, otherCustomer.items().get(0).quantity());
+    }
+
+    @Test
+    void addItemReadsStockAfterCartLockAndCoordinatesWithConcurrentStockReduction() throws Exception {
+        // Cart already has 1 unit while stock is 5.
+        service.addItem("clerk_cust_1", cpuVariantId, 1);
+
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            // Case 1: Another transaction holds the cart lock, drops stock 5 -> 2, and commits while addItem(+3) waits.
+            var cartLocked = new CountDownLatch(1);
+            var releaseCartLock = new CountDownLatch(1);
+            Future<?> cartBlocker = executor.submit(() -> {
+                try (Connection conn = source.getConnection()) {
+                    conn.setAutoCommit(false);
+                    try (PreparedStatement lockCart = conn.prepareStatement("SELECT id FROM carts WHERE user_id = ? FOR UPDATE")) {
+                        lockCart.setLong(1, customer1Id);
+                        lockCart.executeQuery().close();
+                    }
+                    cartLocked.countDown();
+                    assertTrue(releaseCartLock.await(10, TimeUnit.SECONDS));
+                    try (PreparedStatement dropStock = conn.prepareStatement("UPDATE product_variants SET stock_quantity = 2 WHERE id = ?")) {
+                        dropStock.setLong(1, cpuVariantId);
+                        dropStock.executeUpdate();
+                    }
+                    conn.commit();
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+            assertTrue(cartLocked.await(10, TimeUnit.SECONDS));
+
+            Future<BusinessException> addAfterCartWait = executor.submit(() ->
+                    assertThrows(BusinessException.class, () -> service.addItem("clerk_cust_1", cpuVariantId, 3)));
+            waitForBlockedLock();
+            releaseCartLock.countDown();
+            cartBlocker.get(10, TimeUnit.SECONDS);
+
+            BusinessException ex1 = addAfterCartWait.get(10, TimeUnit.SECONDS);
+            assertEquals(ErrorCode.CART_EXCEEDS_STOCK, ex1.code());
+            assertEquals(2, ex1.metadata().get("availableStock"));
+            assertEquals(1, service.getCart("clerk_cust_1").items().get(0).quantity());
+
+            // Case 2: Reset stock to 5; a stock writer holds UPDATE product_variants (5 -> 2) uncommitted while addItem(+3)
+            // acquires the cart lock and blocks on FOR SHARE OF v, then commits 2 -> addItem must reject 1 + 3 = 4 > 2.
+            jdbc.update("UPDATE product_variants SET stock_quantity = 5 WHERE id = ?", cpuVariantId);
+            var stockLocked = new CountDownLatch(1);
+            var commitStockDrop = new CountDownLatch(1);
+            Future<?> stockWriter = executor.submit(() -> {
+                try (Connection conn = source.getConnection()) {
+                    conn.setAutoCommit(false);
+                    try (PreparedStatement dropStock = conn.prepareStatement("UPDATE product_variants SET stock_quantity = 2 WHERE id = ?")) {
+                        dropStock.setLong(1, cpuVariantId);
+                        dropStock.executeUpdate();
+                    }
+                    stockLocked.countDown();
+                    assertTrue(commitStockDrop.await(10, TimeUnit.SECONDS));
+                    conn.commit();
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+            assertTrue(stockLocked.await(10, TimeUnit.SECONDS));
+
+            Future<BusinessException> addAfterStockWait = executor.submit(() ->
+                    assertThrows(BusinessException.class, () -> service.addItem("clerk_cust_1", cpuVariantId, 3)));
+            waitForBlockedLock();
+            commitStockDrop.countDown();
+            stockWriter.get(10, TimeUnit.SECONDS);
+
+            BusinessException ex2 = addAfterStockWait.get(10, TimeUnit.SECONDS);
+            assertEquals(ErrorCode.CART_EXCEEDS_STOCK, ex2.code());
+            assertEquals(2, ex2.metadata().get("availableStock"));
+            assertEquals(1, service.getCart("clerk_cust_1").items().get(0).quantity());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void addItemRollsBackCartCreationWhenVariantIsInactive() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.addItem("clerk_cust_2", inactiveVariantId, 1));
+        assertEquals(ErrorCode.CART_ITEM_INACTIVE, ex.code());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM carts WHERE user_id = ?", Integer.class, customer2Id));
+    }
+
+    private void waitForBlockedLock() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Boolean waiting = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted)", Boolean.class);
+            if (Boolean.TRUE.equals(waiting)) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        fail("Expected concurrent transaction to block on PostgreSQL row lock");
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T proxy(T target) {
+        var advice = new TransactionInterceptor();
+        advice.setTransactionManager(transactions);
+        advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        var factory = new ProxyFactory(target);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(advice);
+        return (T) factory.getProxy();
     }
 
     @Test

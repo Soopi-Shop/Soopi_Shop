@@ -27,8 +27,20 @@ public final class CartDtos {
             Integer quantity) {}
 
     public record SyncCartRequest(
+            @Size(max = 100, message = "syncId tối đa 100 ký tự")
+            String syncId,
             @NotNull(message = "Danh sách sản phẩm không được để trống")
             @Size(max = 50, message = "Tối đa 50 sản phẩm mỗi lần đồng bộ")
+            List<@NotNull @Valid AddCartItemRequest> items) {
+
+        public SyncCartRequest(List<AddCartItemRequest> items) {
+            this(null, items);
+        }
+    }
+
+    public record QuoteCartRequest(
+            @NotNull(message = "Danh sách sản phẩm không được để trống")
+            @Size(max = 50, message = "Tối đa 50 sản phẩm mỗi lần tính tạm")
             List<@NotNull @Valid AddCartItemRequest> items) {}
 
     public record CartItemResponse(

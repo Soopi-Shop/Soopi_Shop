@@ -1,5 +1,6 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClientContext, keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import { useAuthContext } from './useAuthContext';
 import {
   EMPTY_CART,
@@ -12,7 +13,12 @@ import {
   updateCartItem,
 } from '../lib/cart';
 import type { CartData, CartWarning, ParsedCartError } from '../lib/cart';
-import { GUEST_CART_STORAGE_KEY, useGuestCartStore } from '../stores/guestCartStore';
+import {
+  GUEST_CART_STORAGE_KEY,
+  GUEST_CART_SYNC_BATCH_KEY,
+  guestCartTotalItems,
+  useGuestCartStore,
+} from '../stores/guestCartStore';
 
 /** Scoped by currentUserId so signing out / switching accounts never flashes the previous user's cart cache. */
 export function cartQueryKey(userId?: number) {
@@ -24,28 +30,58 @@ export function guestCartQuoteKey(entries: { variantId: number; quantity: number
 }
 
 /**
+ * Runs a single idempotent Guest -> Customer cart sync batch (`POST /api/v1/cart/sync`).
+ * Shared across `useGuestCartSync` and manual retry on `/cart`; serialized synchronously via Zustand `syncing`.
+ */
+async function runGuestCartSync(
+  queryClient: QueryClient,
+  currentUserId: number | undefined,
+  getToken: () => Promise<string | null>,
+): Promise<boolean> {
+  const store = useGuestCartStore.getState();
+  const batch = store.beginSyncBatch();
+  if (!batch) {
+    return false;
+  }
+  try {
+    const key = cartQueryKey(currentUserId);
+    const synced = await syncGuestCart(getToken, batch.entries, batch.syncId);
+    await queryClient.cancelQueries({ queryKey: key });
+    queryClient.setQueryData<CartData>(key, synced);
+    useGuestCartStore.getState().acknowledgeSyncBatch(batch, synced.warnings);
+    return true;
+  } catch (err) {
+    // Keep guest entries and pending batch syncId intact so the user can retry safely without duplicating quantities.
+    useGuestCartStore.getState().markSyncFailed(parseCartError(err));
+    return false;
+  }
+}
+
+/**
  * 1) Keeps Guest cart synced across open browser tabs via the `storage` event.
  * 2) Syncs temporary Guest cart items into PostgreSQL once the user signs in as CUSTOMER (API-CART-05),
- *    preserving sync warnings and gating `GET /cart` until sync completes to prevent race conditions.
+ *    acknowledging only the submitted batch (preserving concurrent cross-tab edits) and gating `GET /cart`
+ *    until pending batches finish or fail.
  */
 export function useGuestCartSync() {
   const { isLoaded, isSignedIn, role, currentUserId, getToken } = useAuthContext();
   const entries = useGuestCartStore((s) => s.entries);
+  const syncing = useGuestCartStore((s) => s.syncing);
   const syncFailed = useGuestCartStore((s) => s.syncFailed);
-  const clearGuestCart = useGuestCartStore((s) => s.clear);
-  const setSyncState = useGuestCartStore((s) => s.setSyncState);
-  const setPersistentWarnings = useGuestCartStore((s) => s.setPersistentWarnings);
   const syncFromStorage = useGuestCartStore((s) => s.syncFromStorage);
   const queryClient = useContext(QueryClientContext);
-  const syncingRef = useRef(false);
 
-  // Cross-tab synchronization for Guest cart.
+  // Cross-tab synchronization for Guest cart & pending sync batches.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
       return undefined;
     }
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === GUEST_CART_STORAGE_KEY) {
+      if (
+        event.key === null ||
+        event.key === GUEST_CART_STORAGE_KEY ||
+        event.key === GUEST_CART_SYNC_BATCH_KEY
+      ) {
         syncFromStorage();
       }
     };
@@ -54,28 +90,11 @@ export function useGuestCartSync() {
   }, [syncFromStorage]);
 
   useEffect(() => {
-    if (!queryClient || !isLoaded || !isSignedIn || role !== 'CUSTOMER' || entries.length === 0 || syncFailed || syncingRef.current) {
+    if (!queryClient || !isLoaded || !isSignedIn || role !== 'CUSTOMER' || entries.length === 0 || syncFailed || syncing) {
       return;
     }
-    syncingRef.current = true;
-    setSyncState(true, false);
-    const snapshot = entries;
-    void syncGuestCart(getToken, snapshot)
-      .then((synced) => {
-        clearGuestCart();
-        if (synced.warnings.length > 0) {
-          setPersistentWarnings(synced.warnings);
-        }
-        queryClient.setQueryData<CartData>(cartQueryKey(currentUserId), synced);
-      })
-      .catch(() => {
-        // Keep guest entries intact so user can retry on /cart if network was temporarily unavailable.
-        setSyncState(false, true);
-      })
-      .finally(() => {
-        syncingRef.current = false;
-      });
-  }, [isLoaded, isSignedIn, role, currentUserId, entries, syncFailed, getToken, clearGuestCart, setSyncState, setPersistentWarnings, queryClient]);
+    void runGuestCartSync(queryClient, currentUserId, getToken);
+  }, [isLoaded, isSignedIn, role, currentUserId, entries, syncFailed, syncing, getToken, queryClient]);
 }
 
 /** Customer server cart count — must only be mounted inside a QueryClientProvider. */
@@ -118,6 +137,7 @@ export function useCart() {
   const guestEntries = useGuestCartStore((s) => s.entries);
   const syncing = useGuestCartStore((s) => s.syncing);
   const syncFailed = useGuestCartStore((s) => s.syncFailed);
+  const syncError = useGuestCartStore((s) => s.syncError);
   const persistentWarnings = useGuestCartStore((s) => s.persistentWarnings);
   const addGuestEntry = useGuestCartStore((s) => s.addEntry);
   const setGuestQuantity = useGuestCartStore((s) => s.setEntryQuantity);
@@ -125,10 +145,19 @@ export function useCart() {
   const pruneGuestVariants = useGuestCartStore((s) => s.pruneVariants);
   const clearPersistentWarnings = useGuestCartStore((s) => s.clearPersistentWarnings);
 
+  useGuestCartSync();
+
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<ParsedCartError | null>(null);
   const [dismissedWarnings, setDismissedWarnings] = useState(false);
   const inFlightRef = useRef(false);
+
+  const retrySync = useCallback(async (): Promise<boolean> => {
+    if (!isCustomer) return false;
+    return runGuestCartSync(queryClient, currentUserId, getToken);
+  }, [isCustomer, queryClient, currentUserId, getToken]);
+
+  const pendingGuestCount = guestCartTotalItems(guestEntries);
 
   const customerKey = cartQueryKey(currentUserId);
   const readyForCustomerFetch = isCustomer && !syncing && (guestEntries.length === 0 || syncFailed);
@@ -366,6 +395,11 @@ export function useCart() {
     isLoading,
     isFetching: isCustomer ? (syncing || customerQuery.isFetching) : guestQuery.isFetching,
     isMutating,
+    syncing,
+    syncFailed,
+    syncError,
+    pendingGuestCount,
+    retrySync,
     loadError,
     actionError,
     clearActionError: () => setActionError(null),

@@ -99,7 +99,8 @@ class CartControllerTest {
         when(cart.updateItem("user_customer", 11L, 3)).thenReturn(sampleCart());
         when(cart.removeItem("user_customer", 11L)).thenReturn(new CartResponse(1L, List.of(),
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0, false, List.of()));
-        when(cart.syncGuestCart(eq("user_customer"), any())).thenReturn(sampleCart());
+        when(cart.syncGuestCart(eq("user_customer"), eq("sync-batch-1"), any())).thenReturn(sampleCart());
+        when(cart.syncGuestCart(eq("user_customer"), eq("hdr-batch-2"), any())).thenReturn(sampleCart());
 
         mvc.perform(get("/api/v1/cart").header("Authorization", "Bearer customer"))
                 .andExpect(status().isOk())
@@ -122,9 +123,25 @@ class CartControllerTest {
                 .andExpect(jsonPath("$.data.totalItems").value(0));
 
         mvc.perform(post("/api/v1/cart/sync").header("Authorization", "Bearer customer")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"items\":[{\"variantId\":100,\"quantity\":2}]}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"syncId\":\"sync-batch-1\",\"items\":[{\"variantId\":100,\"quantity\":2}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].sku").value("AMD-7800X3D"));
+
+        mvc.perform(post("/api/v1/cart/sync")
+                        .header("Authorization", "Bearer customer")
+                        .header("Idempotency-Key", "hdr-batch-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"variantId\":100,\"quantity\":2}]}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/cart/sync")
+                        .header("Authorization", "Bearer customer")
+                        .header("Idempotency-Key", "hdr-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"syncId\":\"body-key\",\"items\":[{\"variantId\":100,\"quantity\":2}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
 
     @Test

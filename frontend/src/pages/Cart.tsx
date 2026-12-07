@@ -18,6 +18,7 @@ export function Cart() {
   const {
     cart,
     warnings,
+    isCustomer,
     isGuest,
     isNonCustomerSignedIn,
     isProfileUnavailable,
@@ -27,6 +28,11 @@ export function Cart() {
     isLoading,
     isFetching,
     isMutating,
+    syncing,
+    syncFailed,
+    syncError,
+    pendingGuestCount,
+    retrySync,
     loadError,
     actionError,
     clearActionError,
@@ -35,6 +41,8 @@ export function Cart() {
     changeQuantity,
     removeItem,
   } = useCart();
+
+  const hasUnsyncedGuestItems = isCustomer && syncFailed && pendingGuestCount > 0;
 
   const [itemNotice, setItemNotice] = useState<{ variantId: number; message: string; availableStock: number | null } | null>(null);
 
@@ -100,11 +108,36 @@ export function Cart() {
           <p className="mt-1 text-sm text-gray-600" role="status" aria-live="polite">
             {isLoading
               ? 'Đang tải giỏ hàng...'
-              : `${cart.totalItems} sản phẩm${isFetching ? ' · Đang cập nhật...' : ''}`}
+              : hasUnsyncedGuestItems
+                ? `${cart.totalItems} sản phẩm trong tài khoản · ${pendingGuestCount} sản phẩm giỏ tạm chưa đồng bộ`
+                : `${cart.totalItems} sản phẩm${isFetching ? ' · Đang cập nhật...' : ''}`}
           </p>
         </div>
         <Link to="/products" className={btn}>Tiếp tục mua sắm</Link>
       </header>
+
+      {hasUnsyncedGuestItems && (
+        <div role="alert" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <div className="space-y-1">
+            <p className="font-semibold">
+              {`Chưa thể đồng bộ ${pendingGuestCount} sản phẩm từ giỏ hàng tạm vào tài khoản của bạn.`}
+            </p>
+            <p className="text-amber-900">
+              {syncError?.message
+                ? `${syncError.message} Các món trong giỏ tạm vẫn được giữ nguyên trên trình duyệt.`
+                : 'Các món trong giỏ tạm vẫn được giữ nguyên trên trình duyệt để bạn thử đồng bộ lại.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="rounded bg-amber-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={syncing}
+            onClick={() => { void retrySync(); }}
+          >
+            {syncing ? 'Đang đồng bộ...' : 'Thử đồng bộ lại'}
+          </button>
+        </div>
+      )}
 
       {warnings.length > 0 && (
         <div role="status" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -134,7 +167,7 @@ export function Cart() {
         </div>
       )}
 
-      {!isLoading && !loadError && cart.items.length === 0 && (
+      {!isLoading && !loadError && !hasUnsyncedGuestItems && cart.items.length === 0 && (
         <div className="space-y-4 rounded-lg border border-dashed border-gray-300 p-10 text-center">
           <p className="text-lg font-semibold">Giỏ hàng của bạn đang trống.</p>
           <p className="text-sm text-gray-600">Hãy chọn các linh kiện máy tính phù hợp để thêm vào giỏ hàng.</p>
