@@ -23,6 +23,7 @@ public enum ErrorCode {
     ORDER_INVALID_TRANSITION(HttpStatus.CONFLICT, "Chuyển đổi trạng thái đơn hàng không hợp lệ"),
     ORDER_CANCELLATION_NOT_ALLOWED(HttpStatus.CONFLICT, "Đơn hàng không thể hủy ở trạng thái hiện tại"),
     CART_EMPTY(HttpStatus.UNPROCESSABLE_ENTITY, "Giỏ hàng của bạn đang trống"),
+    CART_ITEM_INACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "Giỏ hàng có sản phẩm đã ngừng kinh doanh, vui lòng cập nhật giỏ hàng"),
     VOUCHER_NOT_FOUND(HttpStatus.NOT_FOUND, "Mã giảm giá không tồn tại hoặc đã ngừng áp dụng"),
     VOUCHER_CODE_ALREADY_EXISTS(HttpStatus.CONFLICT, "Mã voucher đã tồn tại"),
     VOUCHER_EXPIRED(HttpStatus.UNPROCESSABLE_ENTITY, "Mã giảm giá đã hết hạn sử dụng"),

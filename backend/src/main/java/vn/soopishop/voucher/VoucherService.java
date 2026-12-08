@@ -55,7 +55,7 @@ public class VoucherService {
 
     @Transactional
     public VoucherAdminView update(long id, VoucherInput input) {
-        VoucherAdminView existing = vouchers.findById(id)
+        VoucherAdminView existing = vouchers.findByIdForUpdate(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.VOUCHER_NOT_FOUND));
         VoucherInput normalized = validateAndNormalize(input, id);
         if (normalized.usageLimit() < existing.usedCount()) {
@@ -75,7 +75,7 @@ public class VoucherService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.VOUCHER_NOT_FOUND));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ApplyVoucherResponse apply(String clerkUserId, ApplyVoucherRequest request) {
         String normalizedCode = request.voucherCode().strip().toUpperCase(Locale.ROOT);
         if (normalizedCode.isEmpty()) {
@@ -83,6 +83,9 @@ public class VoucherService {
         }
         long userId = vouchers.findUserIdByClerkId(clerkUserId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_USER_NOT_SYNCED));
+        if (vouchers.hasInactiveCartItems(userId)) {
+            throw new BusinessException(ErrorCode.CART_ITEM_INACTIVE);
+        }
         var cartSubtotals = vouchers.findCartSubtotals(userId);
         if (cartSubtotals.isEmpty()) {
             throw new BusinessException(ErrorCode.CART_EMPTY);
@@ -124,25 +127,34 @@ public class VoucherService {
         }
 
         // 5. Dung pham vi danh muc san pham (neu voucher gioi han danh muc)
-        if (voucher.applicableCategoryId() != null && cartSubtotals.stream()
-                .noneMatch(category -> category.categoryId() == voucher.applicableCategoryId())) {
-            throw new BusinessException(ErrorCode.VOUCHER_CATEGORY_MISMATCH);
+        BigDecimal eligibleSubtotal = subtotal;
+        if (voucher.applicableCategoryId() != null) {
+            var eligibleIds = new java.util.HashSet<>(vouchers.activeCategoryTree(voucher.applicableCategoryId()));
+            var eligibleItems = cartSubtotals.stream()
+                    .filter(category -> eligibleIds.contains(category.categoryId())).toList();
+            if (eligibleItems.isEmpty()) {
+                throw new BusinessException(ErrorCode.VOUCHER_CATEGORY_MISMATCH);
+            }
+            eligibleSubtotal = eligibleItems.stream().map(VoucherRepository.CartCategorySubtotal::subtotal)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
         }
 
+        // Minimum order and shipping use the whole cart. Both discount types are
+        // limited to eligible categories (including active descendants).
         // Tinh so tien giam & dam bao Final Total >= 0 (BR-CART-02)
         BigDecimal discount;
         if (voucher.discountType() == DiscountType.FIXED) {
             discount = voucher.discountValue();
         } else {
-            discount = subtotal.multiply(voucher.discountValue())
+            discount = eligibleSubtotal.multiply(voucher.discountValue())
                     .divide(ONE_HUNDRED, 2, RoundingMode.HALF_UP);
             if (voucher.maxDiscountAmount() != null && discount.compareTo(voucher.maxDiscountAmount()) > 0) {
                 discount = voucher.maxDiscountAmount();
             }
         }
 
-        if (discount.compareTo(subtotal) > 0) {
-            discount = subtotal;
+        if (discount.compareTo(eligibleSubtotal) > 0) {
+            discount = eligibleSubtotal;
         }
         // This is the provisional G-01 estimate. Checkout must recalculate the quote.
         BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(2_000_000)) >= 0
@@ -164,6 +176,10 @@ public class VoucherService {
         String name = input.name().strip();
         if (code.length() < 3 || name.isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (input.perUserLimit() > input.usageLimit()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Lượt dùng mỗi khách không thể lớn hơn tổng lượt dùng", null);
         }
         if (!input.endAt().isAfter(input.startAt())) {
             throw new BusinessException(

@@ -79,6 +79,11 @@ public class VoucherRepository {
                 .optional();
     }
 
+    public Optional<VoucherAdminView> findByIdForUpdate(long id) {
+        return jdbc.sql(SELECT_VOUCHERS + " WHERE v.id = :id FOR UPDATE OF v")
+                .param("id", id).query(MAPPER).optional();
+    }
+
     public Optional<VoucherAdminView> findByCodeIgnoreCase(String code) {
         return jdbc.sql(SELECT_VOUCHERS + " WHERE UPPER(v.code) = UPPER(:code)")
                 .param("code", code)
@@ -101,7 +106,7 @@ public class VoucherRepository {
     }
 
     public boolean categoryExists(long categoryId) {
-        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM categories WHERE id = :id)")
+        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM categories WHERE id = :id AND is_active)")
                 .param("id", categoryId)
                 .query(Boolean.class)
                 .single();
@@ -127,6 +132,34 @@ public class VoucherRepository {
                 .param("userId", userId)
                 .query((rs, row) -> new CartCategorySubtotal(rs.getLong("category_id"), rs.getBigDecimal("subtotal")))
                 .list();
+    }
+
+    public boolean hasInactiveCartItems(long userId) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM carts cart
+                    JOIN cart_items i ON i.cart_id = cart.id
+                    JOIN product_variants v ON v.id = i.variant_id
+                    JOIN products p ON p.id = v.product_id
+                    JOIN categories c ON c.id = p.category_id
+                    JOIN brands b ON b.id = p.brand_id
+                    WHERE cart.user_id = :userId
+                      AND (NOT v.is_active OR p.status = 'INACTIVE' OR NOT c.is_active OR NOT b.is_active)
+                )
+                """).param("userId", userId).query(Boolean.class).single();
+    }
+
+    public List<Long> activeCategoryTree(long categoryId) {
+        return jdbc.sql("""
+                WITH RECURSIVE category_tree AS (
+                    SELECT id FROM categories WHERE id = :id AND is_active
+                    UNION
+                    SELECT child.id FROM categories child
+                    JOIN category_tree parent ON child.parent_id = parent.id
+                    WHERE child.is_active
+                )
+                SELECT id FROM category_tree
+                """).param("id", categoryId).query(Long.class).list();
     }
 
     public int countActiveUserOrdersWithVoucher(long userId, long voucherId) {

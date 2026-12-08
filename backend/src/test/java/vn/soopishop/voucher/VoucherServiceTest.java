@@ -31,6 +31,7 @@ class VoucherServiceTest {
         repository = mock(VoucherRepository.class);
         service = new VoucherService(repository, Clock.fixed(NOW_INSTANT, ZoneOffset.UTC));
         when(repository.findUserIdByClerkId("user_customer")).thenReturn(Optional.of(10L));
+        when(repository.activeCategoryTree(anyLong())).thenAnswer(call -> List.of(call.<Long>getArgument(0)));
         cart("1000000", 2L);
     }
 
@@ -194,7 +195,7 @@ class VoucherServiceTest {
         );
         expect(ErrorCode.VOUCHER_CODE_ALREADY_EXISTS, () -> service.create(duplicate));
 
-        when(repository.findById(1L)).thenReturn(Optional.of(
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(
                 voucher(DiscountType.FIXED, "100000", null, "0", 10, 5, 1, null,
                         NOW.minusDays(1), NOW.plusDays(1), true)
         ));
@@ -204,5 +205,30 @@ class VoucherServiceTest {
                 BigDecimal.ZERO, 4, 1, null, NOW.minusDays(1), NOW.plusDays(1), true
         );
         expect(ErrorCode.VALIDATION_ERROR, () -> service.update(1L, lowerUsageLimit));
+    }
+
+    @Test
+    void rejectsPerUserLimitAboveTotal() {
+        expect(ErrorCode.VALIDATION_ERROR, () -> service.create(new VoucherInput(
+                "LIMIT", "Test", DiscountType.FIXED, BigDecimal.TEN, null,
+                BigDecimal.ZERO, 1, 2, null, NOW, NOW.plusDays(1), true)));
+        verify(repository, never()).insert(any());
+    }
+
+    @Test
+    void discountsOnlyEligibleDescendantsAndCapsFixedDiscountAtEligibleSubtotal() {
+        when(repository.findCartSubtotals(10L)).thenReturn(List.of(
+                new CartCategorySubtotal(3L, new BigDecimal("100000")),
+                new CartCategorySubtotal(9L, new BigDecimal("20000000"))));
+        when(repository.activeCategoryTree(2L)).thenReturn(List.of(2L, 3L));
+        for (DiscountType type : DiscountType.values()) {
+            when(repository.findByCodeIgnoreCase("SCOPED")).thenReturn(Optional.of(
+                    voucher(type, type == DiscountType.PERCENT ? "10" : "500000", null,
+                            "1000000", 10, 0, 1, 2L, NOW.minusDays(1), NOW.plusDays(1), true)));
+            var result = service.apply("user_customer", new ApplyVoucherRequest("SCOPED"));
+            assertEquals(0, new BigDecimal(type == DiscountType.PERCENT ? "10000" : "100000")
+                    .compareTo(result.voucherDiscount()));
+            assertEquals(0, new BigDecimal("20100000").compareTo(result.subtotalAmount()));
+        }
     }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { applyVoucher, formatVnd, voucherError } from '../lib/vouchers';
@@ -16,25 +16,39 @@ export function VoucherApplyBox({
   onCleared,
 }: VoucherApplyBoxProps) {
   const { getToken } = useAuthContext();
-  const [code, setCode] = useState(applied?.voucher.code ?? '');
+  const [draft, setDraft] = useState({ owner: applied, code: applied?.voucher.code ?? '' });
+  if (draft.owner !== applied) {
+    setDraft({ owner: applied, code: applied?.voucher.code ?? '' });
+  }
+  const code = draft.owner === applied ? draft.code : applied?.voucher.code ?? '';
+  const setCode = (value: string) => setDraft({ owner: applied, code: value });
+  const requestVersion = useRef(0);
 
   const mutation = useMutation({
-    mutationFn: (normalizedCode: string) =>
-      applyVoucher(getToken, { voucherCode: normalizedCode }),
-    onSuccess: result => {
+    mutationFn: async ({ normalizedCode, version }: { normalizedCode: string; version: number }) =>
+      ({ result: await applyVoucher(getToken, { voucherCode: normalizedCode }), version }),
+    onSuccess: ({ result, version }) => {
+      if (version !== requestVersion.current) return;
       setCode(result.voucher.code);
       onApplied?.(result);
     },
   });
+  const resetMutation = mutation.reset;
+  useEffect(() => {
+    requestVersion.current += 1;
+    resetMutation();
+    return () => { requestVersion.current += 1; };
+  }, [applied, resetMutation]);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = code.trim();
     if (!trimmed) return;
-    mutation.mutate(trimmed);
+    mutation.mutate({ normalizedCode: trimmed, version: ++requestVersion.current });
   };
 
   const handleClear = () => {
+    requestVersion.current += 1;
     setCode('');
     mutation.reset();
     onCleared?.();
@@ -50,7 +64,11 @@ export function VoucherApplyBox({
             value={code}
             maxLength={50}
             placeholder="Nhập mã voucher (vd: SOOPI10)"
-            onChange={event => setCode(event.target.value)}
+            disabled={mutation.isPending}
+            onChange={event => {
+              setCode(event.target.value);
+              mutation.reset();
+            }}
           />
         </label>
         <button
@@ -77,7 +95,7 @@ export function VoucherApplyBox({
         </p>
       )}
 
-      {applied && !mutation.isError && (
+      {applied && (
         <div role="status" className="rounded bg-green-50 p-3 text-sm text-green-800">
           <p className="font-medium">
             Đã áp dụng mã {applied.voucher.code} ({applied.voucher.name})

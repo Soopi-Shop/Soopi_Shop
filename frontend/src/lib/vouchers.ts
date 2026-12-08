@@ -131,6 +131,7 @@ export async function applyVoucher(
 
 const messages: Record<string, string> = {
   CART_EMPTY: 'Giỏ hàng của bạn đang trống.',
+  CART_ITEM_INACTIVE: 'Giỏ hàng có sản phẩm đã ngừng kinh doanh. Vui lòng cập nhật giỏ hàng.',
   VOUCHER_NOT_FOUND: 'Mã giảm giá không tồn tại hoặc đã ngừng áp dụng.',
   VOUCHER_CODE_ALREADY_EXISTS: 'Mã voucher đã tồn tại, vui lòng chọn mã khác.',
   VOUCHER_EXPIRED: 'Mã giảm giá đã hết hạn sử dụng.',

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthContext } from '../hooks/useAuthContext';
+import { fetchCategories } from '../lib/productSearch';
 import {
   createVoucher,
   formatVnd,
@@ -21,6 +22,7 @@ const primaryBtn = 'rounded border border-gray-900 bg-gray-900 px-3 py-2 text-wh
 
 interface FormState {
   id: number | null;
+  usedCount: number;
   code: string;
   name: string;
   discountType: DiscountType;
@@ -47,6 +49,7 @@ function emptyForm(): FormState {
   const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   return {
     id: null,
+    usedCount: 0,
     code: '',
     name: '',
     discountType: 'PERCENT',
@@ -65,6 +68,7 @@ function emptyForm(): FormState {
 function fromVoucher(v: VoucherAdminView): FormState {
   return {
     id: v.id,
+    usedCount: v.usedCount,
     code: v.code,
     name: v.name,
     discountType: v.discountType,
@@ -89,6 +93,12 @@ export function AdminVouchers() {
   const [formError, setFormError] = useState('');
   const [success, setSuccess] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
+  const categories = useQuery({
+    queryKey: ['voucher-categories'],
+    queryFn: ({ signal }) => fetchCategories(signal),
+    enabled: isAdmin && editing !== null,
+    retry: false,
+  });
 
   const vouchers = useQuery({
     queryKey: ['admin-vouchers', currentUserId, filters],
@@ -109,6 +119,7 @@ export function AdminVouchers() {
   });
 
   const statusMutation = useMutation({
+    onMutate: () => setSuccess(''),
     mutationFn: ({ id, active }: { id: number; active: boolean }) =>
       toggleVoucherStatus(getToken, id, active),
     onSuccess: async updated => {
@@ -126,6 +137,8 @@ export function AdminVouchers() {
   const data = vouchers.data;
   const lastPage = Math.max(0, (data?.totalPages ?? 1) - 1);
   const needsPageCorrection = Boolean(data && filters.page > lastPage);
+  // This guarded update converges in one render; an effect adds an unnecessary
+  // render and violates this project's react/set-state-in-effect lint rule.
   if (needsPageCorrection && !vouchers.isError) {
     setFilters({ ...filters, page: lastPage });
   }
@@ -147,6 +160,35 @@ export function AdminVouchers() {
   const submitForm = (event: React.FormEvent) => {
     event.preventDefault();
     if (!editing) return;
+    if (!/^[A-Za-z0-9_-]{3,50}$/.test(editing.code.trim())) {
+      setFormError('Mã gồm 3–50 ký tự chữ, số, dấu gạch ngang hoặc gạch dưới.');
+      return;
+    }
+    if (!editing.name.trim()) {
+      setFormError('Tên chương trình không được để trống.');
+      return;
+    }
+    const usageLimit = Number(editing.usageLimit);
+    const perUserLimit = Number(editing.perUserLimit);
+    if (!Number.isSafeInteger(usageLimit) || usageLimit < Math.max(1, editing.usedCount)
+        || !Number.isSafeInteger(perUserLimit) || perUserLimit < 1 || perUserLimit > usageLimit) {
+      setFormError(`Lượt dùng phải là số nguyên dương; tổng lượt ít nhất ${Math.max(1, editing.usedCount)} và không nhỏ hơn lượt mỗi khách.`);
+      return;
+    }
+    const minOrderValue = Number(editing.minOrderValue);
+    const maxDiscountAmount = editing.discountType === 'PERCENT' && editing.maxDiscountAmount.trim() !== ''
+      ? Number(editing.maxDiscountAmount) : null;
+    if (!editing.minOrderValue.trim() || !Number.isFinite(minOrderValue) || minOrderValue < 0
+        || (maxDiscountAmount !== null && (!Number.isFinite(maxDiscountAmount) || maxDiscountAmount < 0))) {
+      setFormError('Giá trị đơn tối thiểu và mức giảm tối đa phải là số không âm.');
+      return;
+    }
+    const applicableCategoryId = editing.applicableCategoryId.trim() === '' ? null : Number(editing.applicableCategoryId);
+    if (applicableCategoryId !== null && (!Number.isSafeInteger(applicableCategoryId) || applicableCategoryId <= 0
+        || !categories.data?.some(category => category.id === applicableCategoryId))) {
+      setFormError('Vui lòng chọn danh mục đang hoạt động trong danh sách.');
+      return;
+    }
     const start = new Date(editing.startAt);
     const end = new Date(editing.endAt);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
@@ -168,15 +210,11 @@ export function AdminVouchers() {
       name: editing.name.trim(),
       discountType: editing.discountType,
       discountValue,
-      maxDiscountAmount:
-        editing.discountType === 'PERCENT' && editing.maxDiscountAmount.trim() !== ''
-          ? Number(editing.maxDiscountAmount)
-          : null,
-      minOrderValue: Number(editing.minOrderValue || 0),
-      usageLimit: Number(editing.usageLimit),
-      perUserLimit: Number(editing.perUserLimit),
-      applicableCategoryId:
-        editing.applicableCategoryId.trim() !== '' ? Number(editing.applicableCategoryId) : null,
+      maxDiscountAmount,
+      minOrderValue,
+      usageLimit,
+      perUserLimit,
+      applicableCategoryId,
       startAt: start.toISOString(),
       endAt: end.toISOString(),
       active: editing.active,
@@ -471,15 +509,22 @@ export function AdminVouchers() {
               />
             </label>
             <label className="flex flex-col gap-1 text-sm">
-              ID danh mục áp dụng
-              <input
+              Danh mục áp dụng
+              <select
                 className={control}
-                type="number"
-                min="1"
-                placeholder="Bỏ trống nếu tất cả"
                 value={editing.applicableCategoryId}
                 onChange={event => setEditing({ ...editing, applicableCategoryId: event.target.value })}
-              />
+              >
+                <option value="">Tất cả danh mục</option>
+                {editing.applicableCategoryId && !categories.data?.some(c => String(c.id) === editing.applicableCategoryId) && (
+                  <option value={editing.applicableCategoryId} disabled>Danh mục hiện tại chưa khả dụng</option>
+                )}
+                {categories.data?.map(category => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+              </select>
+              {categories.isFetching && <span>Đang tải danh mục...</span>}
+              {categories.isError && <span role="alert">Không tải được danh mục. <button type="button" onClick={() => void categories.refetch()}>Thử lại</button></span>}
             </label>
             <label className="flex items-center gap-2 self-end pb-2 text-sm">
               <input
