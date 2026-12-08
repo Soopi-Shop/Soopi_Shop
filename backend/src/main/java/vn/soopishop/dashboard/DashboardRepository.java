@@ -49,9 +49,6 @@ public class DashboardRepository {
     private static final String COMPLETED_AT_EXPR =
             "COALESCE(comp.completed_at, o.updated_at, o.created_at)";
 
-    private static final String STATUS_FILTER_TIMESTAMP_EXPR =
-            "(CASE WHEN o.status = 'COMPLETED' THEN " + COMPLETED_AT_EXPR + " ELSE o.created_at END)";
-
     public record RevenueTotals(BigDecimal totalRevenue, long completedOrders) {}
 
     private final JdbcClient jdbc;
@@ -77,17 +74,15 @@ public class DashboardRepository {
     }
 
     /**
-     * Counts orders grouped by status within the optional date window.
-     * COMPLETED orders are scoped by completion timestamp to stay consistent with {@link #completedRevenueTotals};
-     * all other statuses are scoped by {@code orders.created_at}.
+     * Counts orders grouped by status within the optional date window, uniformly scoped by {@code orders.created_at}
+     * so {@code totalOrders} and the 6-status breakdown always describe the same created-order cohort.
      */
     public Map<String, Long> orderCountsByStatus(OffsetDateTime fromInclusive, OffsetDateTime toExclusive) {
         Map<String, Object> params = new HashMap<>();
-        String dateFilter = dateRangeClause(STATUS_FILTER_TIMESTAMP_EXPR, fromInclusive, toExclusive, params);
+        String dateFilter = dateRangeClause("o.created_at", fromInclusive, toExclusive, params);
         String sql = """
                 SELECT o.status, COUNT(*) AS order_count
                 FROM orders o
-                """ + COMPLETED_HISTORY_LATERAL + " ON o.status = 'COMPLETED'\n" + """
                 WHERE 1 = 1
                 """ + dateFilter + """
                 GROUP BY o.status

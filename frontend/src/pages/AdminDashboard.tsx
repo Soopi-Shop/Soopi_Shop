@@ -172,19 +172,23 @@ export function AdminDashboard() {
             <article className="rounded-lg border border-gray-200 bg-white p-4">
               <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Doanh thu thực thu</p>
               <p className="mt-2 text-2xl font-bold text-green-700">{formatPrice(data.totalRevenue)}</p>
-              <p className="mt-1 text-xs text-gray-500">Chỉ tính đơn COMPLETED (BR-OMS-02)</p>
+              <p className="mt-1 text-xs text-gray-500">Đơn COMPLETED theo ngày hoàn tất (BR-OMS-02)</p>
             </article>
 
             <article className="rounded-lg border border-gray-200 bg-white p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Đơn hoàn tất / Tổng đơn</p>
-              <p className="mt-2 text-2xl font-bold text-gray-900">{`${data.completedOrders} / ${data.totalOrders}`}</p>
-              <p className="mt-1 text-xs text-gray-500">{`Giá trị TB/đơn hoàn tất: ${formatPrice(data.averageOrderValue)}`}</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Đơn hoàn tất trong kỳ</p>
+              <p className="mt-2 text-2xl font-bold text-gray-900">{data.completedOrders}</p>
+              <p className="mt-1 text-xs text-gray-500">
+                {`TB/đơn hoàn tất: ${formatPrice(data.averageOrderValue)} · Theo ngày hoàn tất`}
+              </p>
             </article>
 
             <article className="rounded-lg border border-gray-200 bg-white p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Đơn đang vận hành</p>
-              <p className="mt-2 text-2xl font-bold text-blue-700">{inProgressOrders}</p>
-              <p className="mt-1 text-xs text-gray-500">Chờ xác nhận · Xác nhận · Xử lý · Đang giao</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Tổng đơn phát sinh</p>
+              <p className="mt-2 text-2xl font-bold text-blue-700">{data.totalOrders}</p>
+              <p className="mt-1 text-xs text-gray-500">
+                {`Đang vận hành: ${inProgressOrders} · Lọc theo ngày tạo đơn`}
+              </p>
             </article>
 
             <article className={`rounded-lg border p-4 ${data.lowStockTotalCount > 0 ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'}`}>
@@ -198,9 +202,12 @@ export function AdminDashboard() {
 
           {/* 6 Order Statuses Breakdown */}
           <section className="space-y-3 rounded-lg border border-gray-200 bg-white p-4" aria-label="Số lượng đơn hàng theo 6 trạng thái">
-            <h2 className="m-0! text-lg! font-semibold! tracking-normal! text-gray-900!">
-              Đơn hàng theo 6 trạng thái
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0! text-lg! font-semibold! tracking-normal! text-gray-900!">
+                Phân bổ đơn phát sinh theo 6 trạng thái
+              </h2>
+              <span className="text-xs text-gray-500">Lọc theo ngày tạo đơn</span>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {data.ordersByStatus.map((entry) => {
                 const meta = STATUS_META[entry.status];
@@ -216,7 +223,7 @@ export function AdminDashboard() {
                     <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100" aria-hidden="true">
                       <div className={`h-full rounded-full ${meta.barClass}`} style={{ width: `${pct}%` }} />
                     </div>
-                    <p className="text-xs text-gray-500">{`${pct}% tổng số đơn (${entry.status})`}</p>
+                    <p className="text-xs text-gray-500">{`${pct}% tổng đơn phát sinh (${entry.status})`}</p>
                   </div>
                 );
               })}
@@ -226,7 +233,7 @@ export function AdminDashboard() {
           {/* Daily Realized Revenue Trend */}
           <section className="space-y-3 rounded-lg border border-gray-200 bg-white p-4" aria-label="Doanh thu thực thu theo ngày">
             <h2 className="m-0! text-lg! font-semibold! tracking-normal! text-gray-900!">
-              Xu hướng doanh thu thực thu theo ngày (COMPLETED)
+              Xu hướng doanh thu thực thu theo ngày hoàn tất (COMPLETED)
             </h2>
             {data.revenueByDate.length === 0 ? (
               <p className="text-sm text-gray-500">Chưa có đơn hàng hoàn tất trong khoảng thời gian đã chọn.</p>

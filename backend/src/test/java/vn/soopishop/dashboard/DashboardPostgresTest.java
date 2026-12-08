@@ -190,9 +190,12 @@ class DashboardPostgresTest {
 
         DashboardSummary nov = service.summary("clerk_admin",
                 LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), 5, 10);
+        // Realized revenue (by completion date): only legacy (Nov 29), NOT crossMonth (completed Dec 2).
         assertEquals(0, new BigDecimal("9890000.00").compareTo(nov.totalRevenue()));
         assertEquals(1L, nov.completedOrders());
-        assertEquals(1L, statusCount(nov, "COMPLETED"));
+        // Created-order cohort (by created_at): both crossMonth (Nov 30) and legacy (Nov 28) belong to November.
+        assertEquals(2L, nov.totalOrders());
+        assertEquals(2L, statusCount(nov, "COMPLETED"));
         assertEquals(1, nov.revenueByDate().size());
         assertEquals(LocalDate.of(2026, 11, 29), nov.revenueByDate().getFirst().date());
         assertEquals(0, new BigDecimal("9890000.00").compareTo(nov.revenueByDate().getFirst().revenue()));
@@ -200,9 +203,12 @@ class DashboardPostgresTest {
 
         DashboardSummary dec = service.summary("clerk_admin",
                 LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5, 10);
+        // Realized revenue (by completion date): crossMonth (Dec 2) + multiHistory (Dec 4).
         assertEquals(0, new BigDecimal("28500000.00").compareTo(dec.totalRevenue()));
         assertEquals(2L, dec.completedOrders());
-        assertEquals(2L, statusCount(dec, "COMPLETED"));
+        // Created-order cohort (by created_at): only multiHistory (created Dec 1).
+        assertEquals(1L, dec.totalOrders());
+        assertEquals(1L, statusCount(dec, "COMPLETED"));
         assertEquals(2, dec.revenueByDate().size());
         assertEquals(LocalDate.of(2026, 12, 2), dec.revenueByDate().get(0).date());
         assertEquals(0, new BigDecimal("15000000.00").compareTo(dec.revenueByDate().get(0).revenue()));
@@ -210,6 +216,46 @@ class DashboardPostgresTest {
         assertEquals(0, new BigDecimal("13500000.00").compareTo(dec.revenueByDate().get(1).revenue()));
         assertEquals(List.of(rtxSku, healthySku),
                 dec.topSellingProducts().stream().map(DashboardDtos.TopSellingItem::variantId).toList());
+    }
+
+    @Test
+    void completingPreviousMonthOrderDoesNotShiftCreatedOrderTotalsAcrossMonths() {
+        // An order created Nov 30 starts in SHIPPING: Nov totalOrders = 1, Dec totalOrders = 0.
+        long novOrder = insertOrder("ORD-NOV-SHIP", "SHIPPING", "PAID", "15000000", "2026-11-30T10:00:00Z");
+        insertOrderItem(novOrder, gpuProd, rtxSku, "RX 7800 XT", "16GB", "RX-7800XT", "15000000", 1, "15000000");
+
+        DashboardSummary novBefore = service.summary("clerk_admin",
+                LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), 5, 10);
+        DashboardSummary decBefore = service.summary("clerk_admin",
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5, 10);
+        assertEquals(1L, novBefore.totalOrders());
+        assertEquals(1L, statusCount(novBefore, "SHIPPING"));
+        assertEquals(0L, novBefore.completedOrders());
+        assertEquals(0L, decBefore.totalOrders());
+        assertEquals(0L, decBefore.completedOrders());
+
+        // Complete the order on Dec 2: realized revenue enters Dec, while created-order totals stay stable (Nov=1, Dec=0).
+        jdbc.update("UPDATE orders SET status = 'COMPLETED', updated_at = '2026-12-02T09:00:00Z'::timestamptz WHERE id = ?",
+                novOrder);
+        insertStatusHistory(novOrder, "SHIPPING", "COMPLETED", "2026-12-02T09:00:00Z");
+
+        DashboardSummary novAfter = service.summary("clerk_admin",
+                LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), 5, 10);
+        DashboardSummary decAfter = service.summary("clerk_admin",
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5, 10);
+
+        assertEquals(1L, novAfter.totalOrders());
+        assertEquals(1L, statusCount(novAfter, "COMPLETED"));
+        assertEquals(0L, statusCount(novAfter, "SHIPPING"));
+        assertEquals(0L, novAfter.completedOrders());
+        assertEquals(0, BigDecimal.ZERO.compareTo(novAfter.totalRevenue()));
+
+        assertEquals(0L, decAfter.totalOrders());
+        assertEquals(0L, statusCount(decAfter, "COMPLETED"));
+        assertEquals(1L, decAfter.completedOrders());
+        assertEquals(0, new BigDecimal("15000000.00").compareTo(decAfter.totalRevenue()));
+        assertEquals(1, decAfter.revenueByDate().size());
+        assertEquals(LocalDate.of(2026, 12, 2), decAfter.revenueByDate().getFirst().date());
     }
 
     @Test

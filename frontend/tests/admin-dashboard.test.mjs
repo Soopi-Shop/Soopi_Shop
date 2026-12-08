@@ -180,7 +180,11 @@ test('renders Admin dashboard with all 6 statuses, revenue, top selling, low sto
 
   const text = document.body.textContent ?? '';
   assert.match(text, /33\.280\.000/);
-  assert.match(text, /2 \/ 7/);
+  assert.match(text, /Đơn hoàn tất trong kỳ/);
+  assert.match(text, /Tổng đơn phát sinh/);
+  assert.match(text, /Theo ngày hoàn tất/);
+  assert.match(text, /Lọc theo ngày tạo đơn/);
+  assert.doesNotMatch(text, /2 \/ 7/);
   assert.match(text, /Chờ xác nhận/);
   assert.match(text, /Đã xác nhận/);
   assert.match(text, /Đang xử lý/);
