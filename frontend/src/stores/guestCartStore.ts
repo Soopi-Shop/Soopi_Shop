@@ -4,10 +4,17 @@ import type { CartWarning, GuestCartEntry, ParsedCartError } from '../lib/cart';
 
 export const GUEST_CART_STORAGE_KEY = 'soopi.guest_cart.v1';
 export const GUEST_CART_SYNC_BATCH_KEY = 'soopi.guest_cart_sync_batch.v1';
+export const GUEST_CART_ACKED_SYNC_IDS_KEY = 'soopi.guest_cart_acked_sync_ids.v1';
+const MAX_ACKED_SYNC_IDS = 20;
 
 export interface PendingSyncBatch {
   syncId: string;
   entries: GuestCartEntry[];
+}
+
+export interface AcknowledgeSyncResult {
+  applied: boolean;
+  remaining: GuestCartEntry[];
 }
 
 export interface GuestMutationResult {
@@ -105,6 +112,43 @@ function writeStoredPendingSyncBatch(batch: PendingSyncBatch | null) {
   }
 }
 
+export function readStoredAckedSyncIds(): string[] {
+  if (!hasLocalStorage()) {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(GUEST_CART_ACKED_SYNC_IDS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .slice(-MAX_ACKED_SYNC_IDS);
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredAckedSyncIds(ids: string[]) {
+  if (!hasLocalStorage()) {
+    return;
+  }
+  try {
+    if (ids.length === 0) {
+      window.localStorage.removeItem(GUEST_CART_ACKED_SYNC_IDS_KEY);
+    } else {
+      window.localStorage.setItem(GUEST_CART_ACKED_SYNC_IDS_KEY, JSON.stringify(ids.slice(-MAX_ACKED_SYNC_IDS)));
+    }
+  } catch {
+    // Ignore storage quota / private mode failures; in-memory state still works.
+  }
+}
+
+function appendAckedSyncId(existing: string[], syncId: string): string[] {
+  if (existing.includes(syncId)) return existing;
+  return [...existing, syncId].slice(-MAX_ACKED_SYNC_IDS);
+}
+
 function mergeWarnings(existing: CartWarning[], incoming: CartWarning[]): CartWarning[] {
   if (incoming.length === 0) return existing;
   const seen = new Set(existing.map((w) => `${w.variantId}:${w.code}:${w.message}`));
@@ -144,6 +188,7 @@ function batchStillApplicable(batch: PendingSyncBatch | null, current: GuestCart
 interface GuestCartState {
   entries: GuestCartEntry[];
   pendingSyncBatch: PendingSyncBatch | null;
+  ackedSyncIds: string[];
   syncing: boolean;
   syncFailed: boolean;
   syncError: ParsedCartError | null;
@@ -155,7 +200,7 @@ interface GuestCartState {
   replaceEntries: (entries: GuestCartEntry[]) => void;
   syncFromStorage: () => void;
   beginSyncBatch: () => PendingSyncBatch | null;
-  acknowledgeSyncBatch: (batch: PendingSyncBatch, warnings?: CartWarning[]) => GuestCartEntry[];
+  acknowledgeSyncBatch: (batch: PendingSyncBatch, warnings?: CartWarning[]) => AcknowledgeSyncResult;
   markSyncFailed: (error: ParsedCartError) => void;
   setSyncState: (syncing: boolean, syncFailed?: boolean) => void;
   setPersistentWarnings: (warnings: CartWarning[]) => void;
@@ -166,6 +211,7 @@ interface GuestCartState {
 export const useGuestCartStore = create<GuestCartState>((set, get) => ({
   entries: readStoredGuestEntries(),
   pendingSyncBatch: readStoredPendingSyncBatch(),
+  ackedSyncIds: readStoredAckedSyncIds(),
   syncing: false,
   syncFailed: false,
   syncError: null,
@@ -274,9 +320,11 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
   syncFromStorage: () => {
     const storedEntries = readStoredGuestEntries();
     const storedBatch = readStoredPendingSyncBatch();
+    const storedAcked = readStoredAckedSyncIds();
     set((state) => ({
       entries: storedEntries,
-      pendingSyncBatch: storedEntries.length === 0 ? null : (storedBatch ?? state.pendingSyncBatch),
+      pendingSyncBatch: storedEntries.length === 0 ? null : storedBatch,
+      ackedSyncIds: storedAcked,
       syncFailed: storedEntries.length === 0 ? false : state.syncFailed,
       syncError: storedEntries.length === 0 ? null : state.syncError,
     }));
@@ -288,13 +336,14 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
     }
     const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
     const storedBatch = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
+    const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
     if (latestEntries.length === 0) {
       writeStoredPendingSyncBatch(null);
-      set({ entries: [], pendingSyncBatch: null, syncing: false, syncFailed: false, syncError: null });
+      set({ entries: [], pendingSyncBatch: null, ackedSyncIds: ackedIds, syncing: false, syncFailed: false, syncError: null });
       return null;
     }
 
-    const existingBatch = storedBatch ?? get().pendingSyncBatch;
+    const existingBatch = storedBatch && !ackedIds.includes(storedBatch.syncId) ? storedBatch : null;
     const batch: PendingSyncBatch = batchStillApplicable(existingBatch, latestEntries)
       ? existingBatch
       : {
@@ -306,6 +355,7 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
     set({
       entries: latestEntries,
       pendingSyncBatch: batch,
+      ackedSyncIds: ackedIds,
       syncing: true,
       syncFailed: false,
       syncError: null,
@@ -314,20 +364,43 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
   },
 
   acknowledgeSyncBatch: (batch, warnings = []) => {
-    // Re-read localStorage so items added in another tab while the request was in flight are kept for the next sync.
+    // Re-read localStorage so concurrent cross-tab edits and acknowledgments are observed atomically.
     const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+    const currentPending = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
+    const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
+
+    const alreadyAcked = ackedIds.includes(batch.syncId);
+    const isCurrentPending = currentPending !== null && currentPending.syncId === batch.syncId;
+    if (alreadyAcked || !isCurrentPending) {
+      // Another tab already acknowledged this syncId (and may already have started a newer batch).
+      // Never subtract its quantities a second time or overwrite newer pending state.
+      set((state) => ({
+        entries: latestEntries,
+        pendingSyncBatch: currentPending,
+        ackedSyncIds: ackedIds,
+        syncing: false,
+        syncFailed: false,
+        syncError: null,
+        persistentWarnings: mergeWarnings(state.persistentWarnings, warnings),
+      }));
+      return { applied: false, remaining: latestEntries };
+    }
+
+    const nextAckedIds = appendAckedSyncId(ackedIds, batch.syncId);
     const remaining = subtractAcknowledgedEntries(latestEntries, batch.entries);
+    writeStoredAckedSyncIds(nextAckedIds);
     writeStoredEntries(remaining);
     writeStoredPendingSyncBatch(null);
     set((state) => ({
       entries: remaining,
       pendingSyncBatch: null,
+      ackedSyncIds: nextAckedIds,
       syncing: false,
       syncFailed: false,
       syncError: null,
       persistentWarnings: mergeWarnings(state.persistentWarnings, warnings),
     }));
-    return remaining;
+    return { applied: true, remaining };
   },
 
   markSyncFailed: (error) => {
@@ -353,9 +426,11 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
   clear: () => {
     writeStoredEntries([]);
     writeStoredPendingSyncBatch(null);
+    writeStoredAckedSyncIds([]);
     set({
       entries: [],
       pendingSyncBatch: null,
+      ackedSyncIds: [],
       syncing: false,
       syncFailed: false,
       syncError: null,

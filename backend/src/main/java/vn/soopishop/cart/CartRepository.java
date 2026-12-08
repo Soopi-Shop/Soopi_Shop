@@ -1,5 +1,8 @@
 package vn.soopishop.cart;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -11,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static vn.soopishop.cart.CartDtos.CartWarning;
 import static vn.soopishop.cart.CartDtos.ProductVariantOption;
 
 /** SQL persistence for customer carts and live variant stock/price lookups (BF-03, N1-34). */
@@ -73,6 +77,9 @@ public class CartRepository {
             rs.getLong("cart_id"),
             rs.getInt("quantity"),
             VARIANT_MAPPER.mapRow(rs, i));
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<List<CartWarning>> WARNING_LIST_TYPE = new TypeReference<>() {};
 
     private final JdbcClient jdbc;
 
@@ -176,6 +183,50 @@ public class CartRepository {
                 .param("syncId", syncId)
                 .update();
         return inserted == 1;
+    }
+
+    /** Persists the sync warnings produced by a newly applied sync batch inside the same transaction. */
+    public void saveSyncBatchWarnings(long cartId, String syncId, List<CartWarning> warnings) {
+        String payload;
+        try {
+            payload = JSON.writeValueAsString(warnings == null ? List.of() : warnings);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Không thể tuần tự hóa cảnh báo đồng bộ giỏ hàng", ex);
+        }
+        jdbc.sql("""
+                UPDATE cart_sync_batches
+                SET warnings_json = CAST(:warningsJson AS jsonb)
+                WHERE cart_id = :cartId AND sync_id = :syncId
+                """)
+                .param("cartId", cartId)
+                .param("syncId", syncId)
+                .param("warningsJson", payload)
+                .update();
+    }
+
+    /** Loads the persisted warnings for an already-applied sync batch so retries return full feedback. */
+    public List<CartWarning> findSyncBatchWarnings(long cartId, String syncId) {
+        return jdbc.sql("""
+                SELECT warnings_json::text
+                FROM cart_sync_batches
+                WHERE cart_id = :cartId AND sync_id = :syncId
+                """)
+                .param("cartId", cartId)
+                .param("syncId", syncId)
+                .query(String.class)
+                .optional()
+                .map(raw -> {
+                    if (raw == null || raw.isBlank()) {
+                        return List.<CartWarning>of();
+                    }
+                    try {
+                        List<CartWarning> parsed = JSON.readValue(raw, WARNING_LIST_TYPE);
+                        return parsed == null ? List.<CartWarning>of() : parsed;
+                    } catch (JsonProcessingException ex) {
+                        throw new IllegalStateException("Không thể đọc cảnh báo đồng bộ giỏ hàng đã lưu", ex);
+                    }
+                })
+                .orElse(List.of());
     }
 
     public Optional<Integer> findQuantityInCart(long cartId, long variantId) {

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import vn.soopishop.cart.CartDtos.AddCartItemRequest;
 import vn.soopishop.cart.CartDtos.CartResponse;
+import vn.soopishop.cart.CartDtos.CartWarning;
 import vn.soopishop.cart.CartRepository.CartItemRow;
 import vn.soopishop.cart.CartRepository.VariantSnapshot;
 import vn.soopishop.common.BusinessException;
@@ -167,6 +168,7 @@ class CartServiceTest {
                 new AddCartItemRequest(999L, 1)));
 
         verify(repo).recordSyncBatch(7L, "sync-batch-1");
+        verify(repo).saveSyncBatchWarnings(eq(7L), eq("sync-batch-1"), argThat(list -> list.size() == 3));
         verify(repo).upsertItem(7L, 100L, 4);
         verify(repo, never()).upsertItem(eq(7L), eq(101L), anyInt());
         assertFalse(response.hasUnavailableItems());
@@ -180,21 +182,26 @@ class CartServiceTest {
     }
 
     @Test
-    void syncRequiresSyncIdForNonEmptyBatchAndSkipsAlreadyAppliedSyncId() {
+    void syncRequiresSyncIdForNonEmptyBatchAndReplaysSavedWarningsForDuplicateSyncId() {
         BusinessException missing = assertThrows(BusinessException.class, () ->
                 service.syncGuestCart("user_cust", null, List.of(new AddCartItemRequest(100L, 2))));
         assertEquals(ErrorCode.VALIDATION_ERROR, missing.code());
         assertEquals("syncId", missing.metadata().get("field"));
         verifyNoInteractions(repo);
 
-        VariantSnapshot v1 = variant(100L, 5, true, "ACTIVE", "10990000", "9890000");
+        VariantSnapshot v1 = variant(100L, 3, true, "ACTIVE", "10990000", "9890000");
+        List<CartWarning> savedWarnings = List.of(
+                new CartWarning(100L, "CART_EXCEEDS_STOCK", "AMD Ryzen 7 7800X3D (Box) chỉ còn 3 sản phẩm trong kho, đã điều chỉnh số lượng", 3),
+                new CartWarning(101L, "CART_ITEM_INACTIVE", "Một sản phẩm trong giỏ tạm đã ngừng kinh doanh hoặc không còn tồn tại nên không thể đồng bộ", 0));
         when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
         when(repo.recordSyncBatch(7L, "sync-batch-dup")).thenReturn(false);
-        when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 2, v1)));
+        when(repo.findSyncBatchWarnings(7L, "sync-batch-dup")).thenReturn(savedWarnings);
+        when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 3, v1)));
 
         CartResponse replayed = service.syncGuestCart("user_cust", "sync-batch-dup",
-                List.of(new AddCartItemRequest(100L, 2)));
-        assertEquals(2, replayed.totalItems());
+                List.of(new AddCartItemRequest(100L, 5), new AddCartItemRequest(101L, 1)));
+        assertEquals(3, replayed.totalItems());
+        assertEquals(savedWarnings, replayed.warnings());
         verify(repo, never()).findAndLockVariantSnapshotsByIds(anyCollection());
         verify(repo, never()).upsertItem(anyLong(), anyLong(), anyInt());
     }

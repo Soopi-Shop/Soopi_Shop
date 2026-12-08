@@ -121,9 +121,11 @@ public class CartService {
 
         long cartId = repository.getOrCreateAndLockCart(user.getId());
         // Record the batch ID in the same transaction so retrying a batch whose HTTP response was lost
-        // is applied at most once and never doubles item quantities.
+        // is applied at most once, never doubles item quantities, and still returns the original sync warnings.
         if (!repository.recordSyncBatch(cartId, normalizedSyncId)) {
-            return buildCartResponse(cartId, repository.findItemsByCartId(cartId), List.of());
+            List<CartWarning> savedWarnings = repository.findSyncBatchWarnings(cartId, normalizedSyncId);
+            return buildCartResponse(cartId, repository.findItemsByCartId(cartId),
+                    savedWarnings != null ? savedWarnings : List.of());
         }
 
         // Lock variants in ascending ID order (FOR SHARE OF v) after locking the cart row.
@@ -171,6 +173,7 @@ public class CartService {
             }
         }
 
+        repository.saveSyncBatchWarnings(cartId, normalizedSyncId, syncWarnings);
         repository.touchCart(cartId);
         return buildCartResponse(cartId, repository.findItemsByCartId(cartId), syncWarnings);
     }

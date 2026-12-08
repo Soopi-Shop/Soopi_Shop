@@ -565,3 +565,56 @@ test('failed POST /cart/sync with successful empty GET /cart shows sync error al
   assert.match(document.body.textContent ?? '', /AMD Ryzen 7 7800X3D/);
   assert.doesNotMatch(document.body.textContent ?? '', /Chưa thể đồng bộ/);
 });
+
+test('two responses for the same syncId across tabs acknowledge only once and preserve newly added same-SKU units', async () => {
+  const store = guestStoreMod.useGuestCartStore;
+  store.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+
+  // Tab 1 starts batch S1 for 2 units; Tab 2 shares localStorage and sends the same batch S1.
+  const batchS1 = store.getState().beginSyncBatch();
+  assert.ok(batchS1);
+  assert.deepEqual(batchS1.entries, [{ variantId: 100, quantity: 2 }]);
+  const tab2BatchS1 = guestStoreMod.readStoredPendingSyncBatch();
+  assert.deepEqual(tab2BatchS1, batchS1);
+
+  // While both requests for S1 are in flight, 2 additional units of the SAME SKU 100 are added (total 4 in storage).
+  window.localStorage.setItem(
+    guestStoreMod.GUEST_CART_STORAGE_KEY,
+    JSON.stringify([{ variantId: 100, quantity: 4 }]),
+  );
+
+  const warning = [{ variantId: 100, code: 'CART_EXCEEDS_STOCK', message: 'Đã điều chỉnh số lượng', availableStock: 3 }];
+
+  // Response 1 (Tab 1) acknowledges S1: subtracts 2 -> leaves the 2 new units pending.
+  const firstAck = store.getState().acknowledgeSyncBatch(batchS1, warning);
+  assert.equal(firstAck.applied, true);
+  assert.deepEqual(firstAck.remaining, [{ variantId: 100, quantity: 2 }]);
+  assert.deepEqual(guestStoreMod.readStoredGuestEntries(), [{ variantId: 100, quantity: 2 }]);
+  assert.equal(guestStoreMod.readStoredPendingSyncBatch(), null);
+  assert.ok(guestStoreMod.readStoredAckedSyncIds().includes(batchS1.syncId));
+
+  // Response 2 (Tab 2) arrives for the SAME syncId S1: must be a no-op and MUST NOT delete the 2 new units!
+  const secondAck = store.getState().acknowledgeSyncBatch(tab2BatchS1, warning);
+  assert.equal(secondAck.applied, false);
+  assert.deepEqual(secondAck.remaining, [{ variantId: 100, quantity: 2 }]);
+  assert.deepEqual(guestStoreMod.readStoredGuestEntries(), [{ variantId: 100, quantity: 2 }]);
+  assert.equal(store.getState().persistentWarnings.length, 1);
+
+  // Even after Tab 1 starts a brand-new batch S2 for the remaining 2 units, a late duplicate ack for S1
+  // must neither subtract the 2 units nor clear batch S2 from storage.
+  const batchS2 = store.getState().beginSyncBatch();
+  assert.ok(batchS2);
+  assert.notEqual(batchS2.syncId, batchS1.syncId);
+  assert.deepEqual(batchS2.entries, [{ variantId: 100, quantity: 2 }]);
+
+  const lateDuplicateAck = store.getState().acknowledgeSyncBatch(tab2BatchS1);
+  assert.equal(lateDuplicateAck.applied, false);
+  assert.deepEqual(guestStoreMod.readStoredGuestEntries(), [{ variantId: 100, quantity: 2 }]);
+  assert.deepEqual(guestStoreMod.readStoredPendingSyncBatch(), batchS2);
+
+  // Acknowledging S2 finally completes sync of the 2 new units.
+  const s2Ack = store.getState().acknowledgeSyncBatch(batchS2);
+  assert.equal(s2Ack.applied, true);
+  assert.deepEqual(s2Ack.remaining, []);
+  assert.deepEqual(guestStoreMod.readStoredGuestEntries(), []);
+});

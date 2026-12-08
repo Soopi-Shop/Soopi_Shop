@@ -228,6 +228,43 @@ class CartPostgresTest {
     }
 
     @Test
+    void syncRetryReplaysPersistedWarningsForClampedAndSkippedItems() {
+        // ramVariantId has stock=3; requesting 5 clamps to 3, while inactiveVariantId and outOfStockVariantId are skipped.
+        List<AddCartItemRequest> batchItems = List.of(
+                new AddCartItemRequest(ramVariantId, 5),
+                new AddCartItemRequest(inactiveVariantId, 1),
+                new AddCartItemRequest(outOfStockVariantId, 1));
+
+        CartResponse first = service.syncGuestCart("clerk_cust_1", "batch-warnings-1", batchItems);
+        assertEquals(1, first.items().size());
+        assertEquals(3, first.items().get(0).quantity());
+        assertEquals(3, first.warnings().size());
+
+        // Simulating a lost HTTP response: retrying the exact same syncId keeps quantity=3 AND replays all 3 warnings.
+        CartResponse retry = service.syncGuestCart("clerk_cust_1", "batch-warnings-1", batchItems);
+        assertEquals(1, retry.items().size());
+        assertEquals(3, retry.items().get(0).quantity());
+        assertEquals(first.warnings(), retry.warnings());
+        assertTrue(retry.warnings().stream().anyMatch(w ->
+                w.variantId() == ramVariantId && "CART_EXCEEDS_STOCK".equals(w.code()) && Integer.valueOf(3).equals(w.availableStock())));
+        assertTrue(retry.warnings().stream().anyMatch(w ->
+                w.variantId() == inactiveVariantId && "CART_ITEM_INACTIVE".equals(w.code())));
+        assertTrue(retry.warnings().stream().anyMatch(w ->
+                w.variantId() == outOfStockVariantId && "CART_EXCEEDS_STOCK".equals(w.code()) && Integer.valueOf(0).equals(w.availableStock())));
+
+        // Even when every item in a batch was skipped (0 cart_items persisted), retry still replays the skipped warning.
+        CartResponse skippedFirst = service.syncGuestCart("clerk_cust_2", "batch-all-skipped",
+                List.of(new AddCartItemRequest(inactiveVariantId, 1)));
+        assertTrue(skippedFirst.items().isEmpty());
+        assertEquals(1, skippedFirst.warnings().size());
+
+        CartResponse skippedRetry = service.syncGuestCart("clerk_cust_2", "batch-all-skipped",
+                List.of(new AddCartItemRequest(inactiveVariantId, 1)));
+        assertTrue(skippedRetry.items().isEmpty());
+        assertEquals(skippedFirst.warnings(), skippedRetry.warnings());
+    }
+
+    @Test
     void addItemReadsStockAfterCartLockAndCoordinatesWithConcurrentStockReduction() throws Exception {
         // Cart already has 1 unit while stock is 5.
         service.addItem("clerk_cust_1", cpuVariantId, 1);

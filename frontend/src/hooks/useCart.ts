@@ -14,6 +14,7 @@ import {
 } from '../lib/cart';
 import type { CartData, CartWarning, ParsedCartError } from '../lib/cart';
 import {
+  GUEST_CART_ACKED_SYNC_IDS_KEY,
   GUEST_CART_STORAGE_KEY,
   GUEST_CART_SYNC_BATCH_KEY,
   guestCartTotalItems,
@@ -47,8 +48,13 @@ async function runGuestCartSync(
     const key = cartQueryKey(currentUserId);
     const synced = await syncGuestCart(getToken, batch.entries, batch.syncId);
     await queryClient.cancelQueries({ queryKey: key });
-    queryClient.setQueryData<CartData>(key, synced);
-    useGuestCartStore.getState().acknowledgeSyncBatch(batch, synced.warnings);
+    const ack = useGuestCartStore.getState().acknowledgeSyncBatch(batch, synced.warnings);
+    if (ack.applied || !queryClient.getQueryData<CartData>(key)) {
+      queryClient.setQueryData<CartData>(key, synced);
+    }
+    if (!ack.applied) {
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
     return true;
   } catch (err) {
     // Keep guest entries and pending batch syncId intact so the user can retry safely without duplicating quantities.
@@ -80,7 +86,8 @@ export function useGuestCartSync() {
       if (
         event.key === null ||
         event.key === GUEST_CART_STORAGE_KEY ||
-        event.key === GUEST_CART_SYNC_BATCH_KEY
+        event.key === GUEST_CART_SYNC_BATCH_KEY ||
+        event.key === GUEST_CART_ACKED_SYNC_IDS_KEY
       ) {
         syncFromStorage();
       }
