@@ -4,7 +4,8 @@ import { AuthActions } from '../components/AuthActions';
 import { AuthStatus } from '../components/AuthStatus';
 
 export const MainLayout = () => {
-  const { isConfigured, isAdmin } = useAuthContext();
+  const { isConfigured, isAdmin, isStaffOrAdmin } = useAuthContext();
+  const canAccessPanel = Boolean(isStaffOrAdmin || isAdmin);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -13,7 +14,7 @@ export const MainLayout = () => {
         <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-3">
           <Link to="/" className="rounded px-3 py-2">Trang chủ</Link>
           <Link to="/products" className="rounded px-3 py-2">Sản phẩm</Link>
-          {isAdmin && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
+          {canAccessPanel && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
           {isConfigured && <AuthActions />}
         </nav>
       </header>
