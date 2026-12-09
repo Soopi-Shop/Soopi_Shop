@@ -375,4 +375,36 @@ class ProductSearchPostgresTest {
         jdbc.update("INSERT INTO product_images (product_id, image_url, is_primary, sort_order) VALUES (?, ?, ?, ?)",
                 product, url, primary, order);
     }
+
+    @Test void detailLoadsImagesVariantsSpecsAndSupportsNumericSlug() {
+        long socket = attribute(cpu, "socket_detail", "TEXT", true);
+        long p = product(cpu, amd, "4090", "ACTIVE", "2026-11-20");
+        long inactiveVariant = variant(p, "4090-HIDDEN", "8500000", "9000000", 3, false);
+        variant(p, "4090-TRAY", "9000000", "9500000", 0, true);
+        variant(p, "4090-BOX", "9800000", "10500000", 5, true);
+        image(p, "https://img.example/side.png", false, 1);
+        image(p, "https://img.example/main.png", true, 0);
+        jdbc.update("INSERT INTO product_images (product_id, variant_id, image_url, is_primary, sort_order) VALUES (?, ?, ?, FALSE, 2)",
+                p, inactiveVariant, "https://img.example/hidden-sku.png");
+        spec(p, null, socket, "AM5", null);
+        spec(p, inactiveVariant, socket, "LGA1700", null);
+
+        var detailBySlug = service.getProductDetail("4090");
+        assertEquals(p, detailBySlug.id());
+        assertEquals(List.of("4090-BOX", "4090-TRAY"),
+                detailBySlug.variants().stream().map(ProductSearchDtos.VariantItem::sku).toList());
+        assertEquals(List.of("https://img.example/main.png", "https://img.example/side.png"),
+                detailBySlug.images().stream().map(ProductSearchDtos.ImageItem::imageUrl).toList());
+        assertTrue(detailBySlug.images().get(0).primaryImage());
+        assertEquals(1, detailBySlug.specifications().size());
+
+        // Product with no active variants must be hidden (404), matching search
+        long noActive = product(cpu, amd, "no-active-sku", "ACTIVE", "2026-11-20");
+        variant(noActive, "HIDDEN-ONLY", "1000000", "1000000", 1, false);
+        var ex = assertThrows(BusinessException.class, () -> service.getProductDetail("no-active-sku"));
+        assertEquals(ErrorCode.CATALOG_NOT_FOUND, ex.code());
+
+        // Lookup by numeric ID works when no slug matches
+        assertEquals(p, service.getProductDetail(String.valueOf(p)).id());
+    }
 }
