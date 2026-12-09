@@ -32,23 +32,23 @@ export function guestCartQuoteKey(entries: { variantId: number; quantity: number
 
 /**
  * Runs a single idempotent Guest -> Customer cart sync batch (`POST /api/v1/cart/sync`).
- * Shared across `useGuestCartSync` and manual retry on `/cart`; serialized synchronously via Zustand `syncing`.
+ * Shared across `useGuestCartSync` and manual retry on `/cart`; serialized across tabs via the
+ * shared cross-tab sync lock and within a tab via Zustand `syncing`.
  */
 async function runGuestCartSync(
   queryClient: QueryClient,
   currentUserId: number | undefined,
   getToken: () => Promise<string | null>,
 ): Promise<boolean> {
-  const store = useGuestCartStore.getState();
-  const batch = store.beginSyncBatch();
-  if (!batch) {
-    return false;
-  }
   try {
+    const batch = await useGuestCartStore.getState().beginSyncBatch();
+    if (!batch) {
+      return false;
+    }
     const key = cartQueryKey(currentUserId);
     const synced = await syncGuestCart(getToken, batch.entries, batch.syncId);
     await queryClient.cancelQueries({ queryKey: key });
-    const ack = useGuestCartStore.getState().acknowledgeSyncBatch(batch, synced.warnings);
+    const ack = await useGuestCartStore.getState().acknowledgeSyncBatch(batch, synced.warnings);
     if (ack.applied || !queryClient.getQueryData<CartData>(key)) {
       queryClient.setQueryData<CartData>(key, synced);
     }

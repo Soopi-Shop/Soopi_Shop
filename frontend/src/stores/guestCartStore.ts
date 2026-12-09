@@ -5,7 +5,11 @@ import type { CartWarning, GuestCartEntry, ParsedCartError } from '../lib/cart';
 export const GUEST_CART_STORAGE_KEY = 'soopi.guest_cart.v1';
 export const GUEST_CART_SYNC_BATCH_KEY = 'soopi.guest_cart_sync_batch.v1';
 export const GUEST_CART_ACKED_SYNC_IDS_KEY = 'soopi.guest_cart_acked_sync_ids.v1';
+export const GUEST_CART_SYNC_LOCK_KEY = 'soopi.guest_cart_sync_lock.v1';
 const MAX_ACKED_SYNC_IDS = 20;
+const SYNC_LOCK_TTL_MS = 5_000;
+const SYNC_LOCK_RETRY_MS = 10;
+const SYNC_LOCK_MAX_WAIT_MS = 10_000;
 
 export interface PendingSyncBatch {
   syncId: string;
@@ -149,6 +153,199 @@ function appendAckedSyncId(existing: string[], syncId: string): string[] {
   return [...existing, syncId].slice(-MAX_ACKED_SYNC_IDS);
 }
 
+interface WebLockManagerLike {
+  request<T>(name: string, callback: () => Promise<T> | T): Promise<T>;
+}
+
+interface StorageLockRecord {
+  owner: string;
+  expiresAt: number;
+}
+
+type LockAcquireStatus = 'acquired' | 'busy' | 'unavailable';
+
+let lockOwnerSeq = 0;
+let inProcessFallbackChain: Promise<void> = Promise.resolve();
+const localLockReleaseListeners = new Set<() => void>();
+
+function createLockOwner(): string {
+  lockOwnerSeq += 1;
+  return `${createSyncId()}-${lockOwnerSeq}`;
+}
+
+function getWebLocks(): WebLockManagerLike | null {
+  const nav = typeof window !== 'undefined' && window.navigator
+    ? window.navigator
+    : typeof navigator !== 'undefined'
+      ? navigator
+      : undefined;
+  if (nav && 'locks' in nav && nav.locks && typeof nav.locks.request === 'function') {
+    return nav.locks as WebLockManagerLike;
+  }
+  return null;
+}
+
+function readStorageLock(): StorageLockRecord | null {
+  if (!hasLocalStorage()) return null;
+  try {
+    const raw = window.localStorage.getItem(GUEST_CART_SYNC_LOCK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { owner?: unknown; expiresAt?: unknown };
+    if (
+      !parsed ||
+      typeof parsed.owner !== 'string' ||
+      !parsed.owner ||
+      typeof parsed.expiresAt !== 'number' ||
+      !Number.isFinite(parsed.expiresAt)
+    ) {
+      return null;
+    }
+    return { owner: parsed.owner, expiresAt: parsed.expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+function tryAcquireStorageLock(owner: string): LockAcquireStatus {
+  if (!hasLocalStorage()) return 'unavailable';
+  const now = Date.now();
+  const existing = readStorageLock();
+  if (existing && existing.expiresAt > now && existing.owner !== owner) {
+    return 'busy';
+  }
+  try {
+    window.localStorage.setItem(
+      GUEST_CART_SYNC_LOCK_KEY,
+      JSON.stringify({ owner, expiresAt: now + SYNC_LOCK_TTL_MS }),
+    );
+    const confirmed = readStorageLock();
+    return confirmed !== null && confirmed.owner === owner ? 'acquired' : 'busy';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+function notifyLocalLockReleased() {
+  const listeners = [...localLockReleaseListeners];
+  localLockReleaseListeners.clear();
+  for (const notify of listeners) {
+    notify();
+  }
+}
+
+function releaseStorageLock(owner: string) {
+  if (!hasLocalStorage()) {
+    notifyLocalLockReleased();
+    return;
+  }
+  try {
+    const existing = readStorageLock();
+    if (existing && existing.owner === owner) {
+      window.localStorage.removeItem(GUEST_CART_SYNC_LOCK_KEY);
+    }
+  } catch {
+    // Ignore storage removal errors; lock TTL guarantees eventual release.
+  } finally {
+    notifyLocalLockReleased();
+  }
+}
+
+function waitForStorageLockRelease(delayMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      localLockReleaseListeners.delete(finish);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('storage', onStorage);
+      }
+      resolve();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === GUEST_CART_SYNC_LOCK_KEY) {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, delayMs);
+    localLockReleaseListeners.add(finish);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', onStorage);
+    }
+  });
+}
+
+async function withInProcessLock<T>(task: () => T): Promise<T> {
+  const prev = inProcessFallbackChain;
+  let release!: () => void;
+  inProcessFallbackChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    return task();
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Serializes cross-tab guest cart sync batch creation (`beginSyncBatch`) and acknowledgment
+ * (`acknowledgeSyncBatch`) under one shared lock so no tab can read intermediate localStorage
+ * writes (e.g. an acked syncId paired with un-decremented entries) or generate duplicate syncIds.
+ *
+ * Uses the browser Web Locks API (`navigator.locks`) when available and falls back to a
+ * lease-based `localStorage` mutex (`GUEST_CART_SYNC_LOCK_KEY`) in non-secure / JSDOM environments.
+ */
+async function withCrossTabSyncLock<T>(task: () => T): Promise<T> {
+  const webLocks = getWebLocks();
+  if (webLocks) {
+    let taskEntered = false;
+    try {
+      return await webLocks.request(GUEST_CART_SYNC_LOCK_KEY, () => {
+        taskEntered = true;
+        return task();
+      });
+    } catch (err) {
+      if (taskEntered) {
+        throw err;
+      }
+      // Fall back to localStorage lock if Web Locks is unavailable in this context (e.g. SecurityError).
+    }
+  }
+
+  const owner = createLockOwner();
+  const deadline = Date.now() + SYNC_LOCK_MAX_WAIT_MS;
+  while (Date.now() < deadline) {
+    const status = tryAcquireStorageLock(owner);
+    if (status === 'acquired') {
+      try {
+        return task();
+      } finally {
+        releaseStorageLock(owner);
+      }
+    }
+    if (status === 'unavailable') {
+      return withInProcessLock(task);
+    }
+    await waitForStorageLockRelease(SYNC_LOCK_RETRY_MS);
+  }
+
+  const finalStatus = tryAcquireStorageLock(owner);
+  if (finalStatus === 'acquired') {
+    try {
+      return task();
+    } finally {
+      releaseStorageLock(owner);
+    }
+  }
+  if (finalStatus === 'unavailable') {
+    return withInProcessLock(task);
+  }
+  throw new Error('Không thể đồng bộ giỏ hàng do tab khác đang giữ khóa quá lâu. Vui lòng thử lại.');
+}
+
 function mergeWarnings(existing: CartWarning[], incoming: CartWarning[]): CartWarning[] {
   if (incoming.length === 0) return existing;
   const seen = new Set(existing.map((w) => `${w.variantId}:${w.code}:${w.message}`));
@@ -199,8 +396,8 @@ interface GuestCartState {
   pruneVariants: (variantIds: number[], warnings?: CartWarning[]) => void;
   replaceEntries: (entries: GuestCartEntry[]) => void;
   syncFromStorage: () => void;
-  beginSyncBatch: () => PendingSyncBatch | null;
-  acknowledgeSyncBatch: (batch: PendingSyncBatch, warnings?: CartWarning[]) => AcknowledgeSyncResult;
+  beginSyncBatch: () => Promise<PendingSyncBatch | null>;
+  acknowledgeSyncBatch: (batch: PendingSyncBatch, warnings?: CartWarning[]) => Promise<AcknowledgeSyncResult>;
   markSyncFailed: (error: ParsedCartError) => void;
   setSyncState: (syncing: boolean, syncFailed?: boolean) => void;
   setPersistentWarnings: (warnings: CartWarning[]) => void;
@@ -208,7 +405,7 @@ interface GuestCartState {
   clear: () => void;
 }
 
-export const useGuestCartStore = create<GuestCartState>((set, get) => ({
+export const createGuestCartStore = () => create<GuestCartState>((set, get) => ({
   entries: readStoredGuestEntries(),
   pendingSyncBatch: readStoredPendingSyncBatch(),
   ackedSyncIds: readStoredAckedSyncIds(),
@@ -330,77 +527,94 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
     }));
   },
 
-  beginSyncBatch: () => {
+  beginSyncBatch: async () => {
     if (get().syncing) {
       return null;
     }
-    const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
-    const storedBatch = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
-    const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
-    if (latestEntries.length === 0) {
-      writeStoredPendingSyncBatch(null);
-      set({ entries: [], pendingSyncBatch: null, ackedSyncIds: ackedIds, syncing: false, syncFailed: false, syncError: null });
-      return null;
-    }
+    return withCrossTabSyncLock(() => {
+      if (get().syncing) {
+        return null;
+      }
+      const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+      const storedBatch = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
+      const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
+      if (latestEntries.length === 0) {
+        writeStoredPendingSyncBatch(null);
+        set({
+          entries: [],
+          pendingSyncBatch: null,
+          ackedSyncIds: ackedIds,
+          syncing: false,
+          syncFailed: false,
+          syncError: null,
+        });
+        return null;
+      }
 
-    const existingBatch = storedBatch && !ackedIds.includes(storedBatch.syncId) ? storedBatch : null;
-    const batch: PendingSyncBatch = batchStillApplicable(existingBatch, latestEntries)
-      ? existingBatch
-      : {
-          syncId: createSyncId(),
-          entries: latestEntries.map((item) => ({ variantId: item.variantId, quantity: item.quantity })),
-        };
+      const existingBatch = storedBatch && !ackedIds.includes(storedBatch.syncId) ? storedBatch : null;
+      const batch: PendingSyncBatch = batchStillApplicable(existingBatch, latestEntries)
+        ? existingBatch
+        : {
+            syncId: createSyncId(),
+            entries: latestEntries.map((item) => ({ variantId: item.variantId, quantity: item.quantity })),
+          };
 
-    writeStoredPendingSyncBatch(batch);
-    set({
-      entries: latestEntries,
-      pendingSyncBatch: batch,
-      ackedSyncIds: ackedIds,
-      syncing: true,
-      syncFailed: false,
-      syncError: null,
+      writeStoredPendingSyncBatch(batch);
+      set({
+        entries: latestEntries,
+        pendingSyncBatch: batch,
+        ackedSyncIds: ackedIds,
+        syncing: true,
+        syncFailed: false,
+        syncError: null,
+      });
+      return batch;
     });
-    return batch;
   },
 
-  acknowledgeSyncBatch: (batch, warnings = []) => {
-    // Re-read localStorage so concurrent cross-tab edits and acknowledgments are observed atomically.
-    const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
-    const currentPending = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
-    const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
+  acknowledgeSyncBatch: async (batch, warnings = []) => {
+    return withCrossTabSyncLock(() => {
+      // Re-read localStorage under the shared cross-tab lock so concurrent cross-tab edits,
+      // batch creations, and acknowledgments observe a consistent snapshot.
+      const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+      const currentPending = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
+      const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
 
-    const alreadyAcked = ackedIds.includes(batch.syncId);
-    const isCurrentPending = currentPending !== null && currentPending.syncId === batch.syncId;
-    if (alreadyAcked || !isCurrentPending) {
-      // Another tab already acknowledged this syncId (and may already have started a newer batch).
-      // Never subtract its quantities a second time or overwrite newer pending state.
+      const alreadyAcked = ackedIds.includes(batch.syncId);
+      const isCurrentPending = currentPending !== null && currentPending.syncId === batch.syncId;
+      if (alreadyAcked || !isCurrentPending) {
+        // Another tab already acknowledged this syncId (and may already have started a newer batch).
+        // Never subtract its quantities a second time or overwrite newer pending state.
+        set((state) => ({
+          entries: latestEntries,
+          pendingSyncBatch: currentPending,
+          ackedSyncIds: ackedIds,
+          syncing: false,
+          syncFailed: false,
+          syncError: null,
+          persistentWarnings: mergeWarnings(state.persistentWarnings, warnings),
+        }));
+        return { applied: false, remaining: latestEntries };
+      }
+
+      const nextAckedIds = appendAckedSyncId(ackedIds, batch.syncId);
+      const remaining = subtractAcknowledgedEntries(latestEntries, batch.entries);
+      // Persist updated entries before recording ackedSyncIds and clearing pendingBatch, all inside
+      // the shared cross-tab lock, so no tab can observe an acked syncId alongside stale entries.
+      writeStoredEntries(remaining);
+      writeStoredAckedSyncIds(nextAckedIds);
+      writeStoredPendingSyncBatch(null);
       set((state) => ({
-        entries: latestEntries,
-        pendingSyncBatch: currentPending,
-        ackedSyncIds: ackedIds,
+        entries: remaining,
+        pendingSyncBatch: null,
+        ackedSyncIds: nextAckedIds,
         syncing: false,
         syncFailed: false,
         syncError: null,
         persistentWarnings: mergeWarnings(state.persistentWarnings, warnings),
       }));
-      return { applied: false, remaining: latestEntries };
-    }
-
-    const nextAckedIds = appendAckedSyncId(ackedIds, batch.syncId);
-    const remaining = subtractAcknowledgedEntries(latestEntries, batch.entries);
-    writeStoredAckedSyncIds(nextAckedIds);
-    writeStoredEntries(remaining);
-    writeStoredPendingSyncBatch(null);
-    set((state) => ({
-      entries: remaining,
-      pendingSyncBatch: null,
-      ackedSyncIds: nextAckedIds,
-      syncing: false,
-      syncFailed: false,
-      syncError: null,
-      persistentWarnings: mergeWarnings(state.persistentWarnings, warnings),
-    }));
-    return { applied: true, remaining };
+      return { applied: true, remaining };
+    });
   },
 
   markSyncFailed: (error) => {
@@ -437,6 +651,8 @@ export const useGuestCartStore = create<GuestCartState>((set, get) => ({
     });
   },
 }));
+
+export const useGuestCartStore = createGuestCartStore();
 
 export const guestCartTotalItems = (entries: GuestCartEntry[]) =>
   entries.reduce((sum, item) => sum + item.quantity, 0);
