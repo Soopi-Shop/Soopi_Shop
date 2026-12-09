@@ -7,6 +7,8 @@ interface AuthContextType {
   isLoaded: boolean;
   isSignedIn: boolean;
   isAdmin: boolean;
+  isStaff?: boolean;
+  isStaffOrAdmin?: boolean;
   role?: UserRole;
   currentUserId?: number;
   profileError: string | null;
@@ -20,6 +22,8 @@ export const AuthContext = createContext<AuthContextType>({
   isLoaded: true,
   isSignedIn: false,
   isAdmin: false,
+  isStaff: false,
+  isStaffOrAdmin: false,
   profileError: null,
   retryProfile: () => {},
   isRetryingProfile: false,

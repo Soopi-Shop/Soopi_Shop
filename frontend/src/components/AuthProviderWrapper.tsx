@@ -18,8 +18,12 @@ export const AuthProviderWrapper = ({ children }: { children: ReactNode }) => {
     retry: false,
   });
   const authLoaded = isLoaded && (!enabled || !profile.isPending);
-  const isAdmin = enabled && profile.isSuccess &&
-    profile.data?.role === 'ADMIN' && profile.data?.status === 'ACTIVE';
+  const activeRole = enabled && profile.isSuccess && profile.data?.status === 'ACTIVE'
+    ? profile.data.role
+    : undefined;
+  const isAdmin = activeRole === 'ADMIN';
+  const isStaff = activeRole === 'STAFF';
+  const isStaffOrAdmin = isAdmin || isStaff;
   const profileError = enabled && profile.isError ? getApiErrorMessage(profile.error) :
     enabled && profile.data?.status === 'LOCKED' ? 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ hỗ trợ.' : null;
   const { refetch } = profile;
@@ -29,13 +33,15 @@ export const AuthProviderWrapper = ({ children }: { children: ReactNode }) => {
     isLoaded: authLoaded,
     isSignedIn: Boolean(isSignedIn),
     isAdmin,
-    role: enabled && profile.isSuccess && profile.data?.status === 'ACTIVE' ? profile.data.role : undefined,
+    isStaff,
+    isStaffOrAdmin,
+    role: activeRole,
     currentUserId: enabled ? profile.data?.id : undefined,
     profileError,
     retryProfile,
     isRetryingProfile: enabled && profile.isFetching,
     getToken,
-  }), [authLoaded, isSignedIn, isAdmin, getToken, profileError, retryProfile, enabled, profile.isFetching, profile.isSuccess, profile.data?.id, profile.data?.role, profile.data?.status]);
+  }), [authLoaded, isSignedIn, isAdmin, isStaff, isStaffOrAdmin, activeRole, getToken, profileError, retryProfile, enabled, profile.isFetching, profile.data?.id]);
 
   return (
     <AuthContext.Provider value={value}>

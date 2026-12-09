@@ -31,9 +31,10 @@ function Badge({ count }: { count: number }) {
 }
 
 export const MainLayout = () => {
-  const { isConfigured, isAdmin, isSignedIn, role } = useAuthContext();
+  const { isConfigured, isAdmin, isStaffOrAdmin, isSignedIn, role } = useAuthContext();
   useGuestCartSync();
   const showCartLink = !isSignedIn || role === 'CUSTOMER';
+  const canAccessPanel = Boolean(isStaffOrAdmin || isAdmin);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -48,7 +49,7 @@ export const MainLayout = () => {
               <CartCountBadge />
             </Link>
           )}
-          {isAdmin && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
+          {canAccessPanel && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
           {isConfigured && <AuthActions />}
         </nav>
       </header>
