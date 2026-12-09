@@ -1,14 +1,12 @@
 import { Link, Outlet } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
-import { useCart } from '../lib/cartStore';
 import { AuthActions } from '../components/AuthActions';
 import { AuthStatus } from '../components/AuthStatus';
 import { CompareBar } from '../components/CompareBar';
 
 export const MainLayout = () => {
-  const { isConfigured, isAdmin } = useAuthContext();
-  const cartItems = useCart();
-  const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const { isConfigured, isAdmin, isStaffOrAdmin } = useAuthContext();
+  const canAccessPanel = Boolean(isStaffOrAdmin || isAdmin);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -18,12 +16,7 @@ export const MainLayout = () => {
           <Link to="/" className="rounded px-3 py-2">Trang chủ</Link>
           <Link to="/products" className="rounded px-3 py-2">Sản phẩm</Link>
           <Link to="/compare" className="rounded px-3 py-2">So sánh</Link>
-          {cartCount > 0 && (
-            <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700" aria-label={`Giỏ hàng có ${cartCount} sản phẩm`}>
-              Giỏ hàng ({cartCount})
-            </span>
-          )}
-          {isAdmin && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
+          {canAccessPanel && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
           {isConfigured && <AuthActions />}
         </nav>
       </header>

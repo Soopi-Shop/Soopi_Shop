@@ -4,7 +4,9 @@ import { MainLayout } from './layouts/MainLayout';
 import { ProductSearch } from './pages/ProductSearch';
 import { AdminLayout } from './layouts/AdminLayout';
 import { RequireAdmin } from './components/RequireAdmin';
+import { RequireStaffOrAdmin } from './components/RequireStaffOrAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
+import { AdminDashboard } from './pages/AdminDashboard';
 import { AdminProducts } from './pages/AdminProducts';
 import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
@@ -38,16 +40,17 @@ function App() {
             }
           />
         </Route>
-        <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
-          <Route index element={<Navigate to="products" replace />} />
-          <Route path="products" element={<AdminProducts />} />
-          <Route path="products/new" element={<AdminProductEditor />} />
-          <Route path="products/:id" element={<AdminProductEditor />} />
-          <Route path="categories" element={<AdminCatalogReference key="categories" kind="categories" />} />
-          <Route path="brands" element={<AdminCatalogReference key="brands" kind="brands" />} />
-          <Route path="categories/:categoryId/attributes" element={<AdminCatalogReference kind="attributes" />} />
+        <Route path="/admin" element={<RequireStaffOrAdmin><AdminLayout /></RequireStaffOrAdmin>}>
+          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route path="dashboard" element={<AdminDashboard />} />
           <Route path="orders" element={<div>Admin Orders</div>} />
-          <Route path="users" element={<AdminUsers />} />
+          <Route path="products" element={<RequireAdmin><AdminProducts /></RequireAdmin>} />
+          <Route path="products/new" element={<RequireAdmin><AdminProductEditor /></RequireAdmin>} />
+          <Route path="products/:id" element={<RequireAdmin><AdminProductEditor /></RequireAdmin>} />
+          <Route path="categories" element={<RequireAdmin><AdminCatalogReference key="categories" kind="categories" /></RequireAdmin>} />
+          <Route path="brands" element={<RequireAdmin><AdminCatalogReference key="brands" kind="brands" /></RequireAdmin>} />
+          <Route path="categories/:categoryId/attributes" element={<RequireAdmin><AdminCatalogReference kind="attributes" /></RequireAdmin>} />
+          <Route path="users" element={<RequireAdmin><AdminUsers /></RequireAdmin>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
