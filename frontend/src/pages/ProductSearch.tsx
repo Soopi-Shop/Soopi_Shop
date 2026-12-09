@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { getApiErrorMessage } from '../lib/apiFeedback';
+import { toggleCompareItem, useCompare } from '../lib/compareStore';
 import {
   SORT_OPTIONS, fetchBrands, fetchCategories, fetchSpecAttributes, formatPrice,
   hasActiveFilters, parseFilters, searchProducts, toQuery, toggle,
@@ -299,6 +300,21 @@ function SpecFilterGroup({ attribute, selected, onChange }:
 function ProductCard({ product }: { product: ProductSummary }) {
   const discounted = product.minListPrice > product.minSalePrice;
   const detailPath = `/products/${product.slug}`;
+  const { items: compareItems } = useCompare();
+  const inCompare = compareItems.some(item => item.id === product.id);
+  const handleToggleCompare = () => {
+    toggleCompareItem({
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      categoryId: product.categoryId,
+      categoryName: product.categoryName,
+      brandName: product.brandName,
+      primaryImageUrl: product.primaryImageUrl,
+      minSalePrice: product.minSalePrice,
+      inStock: product.inStock,
+    });
+  };
   return (
     <li className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white transition hover:shadow-md">
       <Link to={detailPath} className="flex aspect-[4/3] items-center justify-center bg-gray-50">
@@ -321,9 +337,23 @@ function ProductCard({ product }: { product: ProductSummary }) {
         <div className="mt-auto pt-2">
           <p className="text-lg font-bold text-red-700">{formatPrice(product.minSalePrice)}</p>
           {discounted && <p className="text-sm text-gray-500 line-through">{formatPrice(product.minListPrice)}</p>}
-          <p className={`text-sm ${product.inStock ? 'text-green-700' : 'text-gray-500'}`}>
-            {product.inStock ? 'Còn hàng' : 'Hết hàng'}
-          </p>
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <p className={`text-sm ${product.inStock ? 'text-green-700' : 'text-gray-500'}`}>
+              {product.inStock ? 'Còn hàng' : 'Hết hàng'}
+            </p>
+            <button
+              type="button"
+              onClick={handleToggleCompare}
+              aria-pressed={inCompare}
+              className={`rounded border px-2 py-1 text-xs font-medium transition ${
+                inCompare
+                  ? 'border-blue-600 bg-blue-50 text-blue-700'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {inCompare ? '✓ Đang so sánh' : '+ So sánh'}
+            </button>
+          </div>
         </div>
       </div>
     </li>

@@ -38,6 +38,11 @@ public class ProductSearchController {
         return ApiResponse.ok("Lấy danh sách sản phẩm thành công", result.data(), result.meta());
     }
 
+    @GetMapping("/products/compare")
+    public ApiResponse<CompareResult> compare(@RequestParam(required = false) List<Long> ids) {
+        return ApiResponse.ok("So sánh sản phẩm thành công", service.compareProducts(ids));
+    }
+
     @GetMapping("/products/{idOrSlug}")
     public ApiResponse<ProductDetailItem> detail(@PathVariable String idOrSlug) {
         return ApiResponse.ok("Lấy chi tiết sản phẩm thành công", service.getProductDetail(idOrSlug));

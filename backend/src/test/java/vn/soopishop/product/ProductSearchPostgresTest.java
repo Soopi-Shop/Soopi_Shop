@@ -407,4 +407,17 @@ class ProductSearchPostgresTest {
         // Lookup by numeric ID works when no slug matches
         assertEquals(p, service.getProductDetail(String.valueOf(p)).id());
     }
+
+    @Test void compareProductsValidatesCategoryAndLoadsSpecs() {
+        var sameCategory = service.compareProducts(List.of(ryzen, i5));
+        assertEquals(cpu, sameCategory.categoryId());
+        assertEquals(2, sameCategory.products().size());
+        assertFalse(sameCategory.attributes().isEmpty());
+
+        var diffCat = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, fury)));
+        assertEquals(ErrorCode.VALIDATION_ERROR, diffCat.code());
+
+        var tooFew = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen)));
+        assertEquals(ErrorCode.VALIDATION_ERROR, tooFew.code());
+    }
 }

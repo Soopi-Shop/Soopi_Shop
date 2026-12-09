@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { getApiErrorMessage } from '../lib/apiFeedback';
+import { toggleCompareItem, useCompare } from '../lib/compareStore';
 import { fetchProductDetail, fetchProductReviews, formatPrice } from '../lib/productSearch';
 import type { ImageItem, ProductDetailItem, SpecificationItem, VariantItem } from '../lib/productSearch';
 
@@ -203,6 +204,24 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
       ? Math.round(((selectedVariant.listPrice - selectedVariant.salePrice) / selectedVariant.listPrice) * 100)
       : 0;
   const stock = selectedVariant ? stockLabel(selectedVariant) : null;
+  const { items: compareItems } = useCompare();
+  const inCompare = compareItems.some(item => item.id === product.id);
+  const primaryImg = product.images.find(img => img.primaryImage)?.imageUrl ?? product.images[0]?.imageUrl ?? null;
+  const minSalePrice = product.variants[0]?.salePrice ?? 0;
+  const inStock = product.variants.some(v => v.stockQuantity > 0);
+  const handleToggleCompare = () => {
+    toggleCompareItem({
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      categoryId: product.categoryId,
+      categoryName: product.categoryName,
+      brandName: product.brandName,
+      primaryImageUrl: primaryImg,
+      minSalePrice,
+      inStock,
+    });
+  };
 
   return (
     <article className="mx-auto max-w-7xl space-y-8 rounded-lg bg-white p-4 text-left text-gray-900 md:p-6">
@@ -237,6 +256,18 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
               )}
               <span>Bảo hành: {product.warrantyMonths} tháng</span>
               <span>Tình trạng: {CONDITION_LABELS[product.conditionType] ?? product.conditionType}</span>
+              <button
+                type="button"
+                onClick={handleToggleCompare}
+                aria-pressed={inCompare}
+                className={`rounded border px-3 py-1 text-xs font-semibold transition ${
+                  inCompare
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+                }`}
+              >
+                {inCompare ? '✓ Đang so sánh' : '+ So sánh sản phẩm'}
+              </button>
             </div>
           </div>
 

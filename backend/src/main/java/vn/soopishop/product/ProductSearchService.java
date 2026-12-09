@@ -159,4 +159,55 @@ public class ProductSearchService {
         return new ReviewResult(new ReviewList(reviews.items()),
                 PageMeta.of(page, size, reviews.totalElements(), "createdAt,desc"));
     }
+
+    @Transactional(readOnly = true)
+    public CompareResult compareProducts(List<Long> ids) {
+        if (ids == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh",
+                    Map.of("field", "ids"));
+        }
+        List<Long> distinctIds = ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinctIds.size() < 2 || distinctIds.size() > 4 || distinctIds.stream().anyMatch(id -> id <= 0)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Vui lòng chọn từ 2 đến 4 sản phẩm hợp lệ để so sánh",
+                    Map.of("field", "ids"));
+        }
+
+        List<CompareProductRow> rows = repository.findProductsForComparison(distinctIds);
+        if (rows.size() != distinctIds.size()) {
+            throw new BusinessException(ErrorCode.CATALOG_NOT_FOUND);
+        }
+
+        long categoryId = rows.get(0).categoryId();
+        String categoryName = rows.get(0).categoryName();
+        boolean sameCategory = rows.stream().allMatch(r -> r.categoryId() == categoryId);
+        if (!sameCategory) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Chỉ có thể so sánh các sản phẩm cùng danh mục",
+                    Map.of("field", "ids"));
+        }
+
+        Map<Long, CompareAttributeRow> attributeMap = new LinkedHashMap<>();
+        List<CompareProductItem> products = new ArrayList<>(rows.size());
+        for (CompareProductRow row : rows) {
+            boolean inStock = row.variants().stream().anyMatch(v -> v.stockQuantity() > 0);
+            List<SpecificationItem> specs = new ArrayList<>(row.specifications().size());
+            for (CompareSpecRow spec : row.specifications()) {
+                attributeMap.putIfAbsent(spec.specAttributeId(), new CompareAttributeRow(
+                        spec.specAttributeId(), spec.code(), spec.name(), spec.unit(), spec.displayOrder()));
+                specs.add(new SpecificationItem(
+                        spec.id(), spec.variantId(), spec.specAttributeId(), spec.name(), spec.code(),
+                        spec.unit(), spec.valueText(), spec.valueNumber()));
+            }
+            products.add(new CompareProductItem(
+                    row.id(), row.name(), row.slug(), row.brandId(), row.brandName(),
+                    row.conditionType(), row.warrantyMonths(), row.avgRating(), row.reviewCount(),
+                    row.primaryImageUrl(), inStock, row.variants(), specs));
+        }
+
+        List<CompareAttributeRow> attributes = attributeMap.values().stream()
+                .sorted(Comparator.comparingInt(CompareAttributeRow::displayOrder)
+                        .thenComparingLong(CompareAttributeRow::specAttributeId))
+                .toList();
+
+        return new CompareResult(categoryId, categoryName, products, attributes);
+    }
 }
