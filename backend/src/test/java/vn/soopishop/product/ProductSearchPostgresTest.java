@@ -414,10 +414,37 @@ class ProductSearchPostgresTest {
         assertEquals(2, sameCategory.products().size());
         assertFalse(sameCategory.attributes().isEmpty());
 
-        var diffCat = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, fury)));
-        assertEquals(ErrorCode.VALIDATION_ERROR, diffCat.code());
+        // Support productIds alias
+        var viaAlias = service.compareProducts(null, List.of(String.valueOf(ryzen), String.valueOf(i5)));
+        assertEquals(2, viaAlias.products().size());
 
+        // Different category -> 422 CAT_COMPARE_DIFFERENT_CATEGORY
+        var diffCat = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, fury)));
+        assertEquals(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY, diffCat.code());
+
+        // Count < 2 or > 4 -> 400 CAT_COMPARE_INVALID_COUNT
         var tooFew = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen)));
-        assertEquals(ErrorCode.VALIDATION_ERROR, tooFew.code());
+        assertEquals(ErrorCode.CAT_COMPARE_INVALID_COUNT, tooFew.code());
+        var tooMany = assertThrows(BusinessException.class,
+                () -> service.compareProducts(List.of(ryzen, i5, i9, fury, 999L)));
+        assertEquals(ErrorCode.CAT_COMPARE_INVALID_COUNT, tooMany.code());
+
+        // Non-numeric / empty / <= 0 -> 400 VALIDATION_ERROR
+        var nonNumeric = assertThrows(BusinessException.class,
+                () -> service.compareProducts(List.of("1", "abc"), null));
+        assertEquals(ErrorCode.VALIDATION_ERROR, nonNumeric.code());
+        var emptyToken = assertThrows(BusinessException.class,
+                () -> service.compareProducts(List.of("1", "", "2"), null));
+        assertEquals(ErrorCode.VALIDATION_ERROR, emptyToken.code());
+        var nonPositive = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, 0L)));
+        assertEquals(ErrorCode.VALIDATION_ERROR, nonPositive.code());
+
+        // Missing or hidden (INACTIVE / no active variants) -> 404 CATALOG_NOT_FOUND
+        long hiddenProd = product(cpu, amd, "hidden-cmp", "INACTIVE", "2026-11-20");
+        variant(hiddenProd, "HID-SKU", "1000000", "1000000", 5, true);
+        var notFound = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, hiddenProd)));
+        assertEquals(ErrorCode.CATALOG_NOT_FOUND, notFound.code());
+        var missingId = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, 999999L)));
+        assertEquals(ErrorCode.CATALOG_NOT_FOUND, missingId.code());
     }
 }

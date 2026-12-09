@@ -462,9 +462,13 @@ public class ProductSearchRepository {
                                  String name, String unit, int displayOrder, String valueText,
                                  BigDecimal valueNumber) {}
 
-    public List<CompareProductRow> findProductsForComparison(List<Long> productIds) {
+    public record CompareLookupResult(Status status, List<CompareProductRow> rows) {
+        public enum Status { OK, NOT_FOUND, DIFFERENT_CATEGORY }
+    }
+
+    public CompareLookupResult findProductsForComparison(List<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) {
-            return List.of();
+            return new CompareLookupResult(CompareLookupResult.Status.NOT_FOUND, List.of());
         }
         List<ProductHeader> headers = jdbc.sql("""
                 SELECT p.id, p.name, p.slug, p.description, p.warranty_months, p.condition_type, p.status,
@@ -484,8 +488,12 @@ public class ProductSearchRepository {
                 rs.getLong("brand_id"), rs.getString("brand_name")
         )).list();
 
-        if (headers.isEmpty()) {
-            return List.of();
+        if (headers.size() != productIds.size()) {
+            return new CompareLookupResult(CompareLookupResult.Status.NOT_FOUND, List.of());
+        }
+        long firstCategoryId = headers.get(0).categoryId();
+        if (!headers.stream().allMatch(h -> h.categoryId() == firstCategoryId)) {
+            return new CompareLookupResult(CompareLookupResult.Status.DIFFERENT_CATEGORY, List.of());
         }
 
         record VariantWithProduct(long productId, VariantItem variant) {}
@@ -549,6 +557,6 @@ public class ProductSearchRepository {
                 ));
             }
         }
-        return result;
+        return new CompareLookupResult(CompareLookupResult.Status.OK, result);
     }
 }

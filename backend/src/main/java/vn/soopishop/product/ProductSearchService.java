@@ -161,29 +161,71 @@ public class ProductSearchService {
     }
 
     @Transactional(readOnly = true)
-    public CompareResult compareProducts(List<Long> ids) {
-        if (ids == null) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh",
-                    Map.of("field", "ids"));
+    public CompareResult compareProducts(List<String> ids, List<String> productIds) {
+        String field = (productIds != null && !productIds.isEmpty()) && (ids == null || ids.isEmpty())
+                ? "productIds" : "ids";
+        List<String> raw = "productIds".equals(field) ? productIds : ids;
+        if (raw == null || raw.isEmpty()) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", Map.of("field", field));
         }
-        List<Long> distinctIds = ids.stream().filter(Objects::nonNull).distinct().toList();
-        if (distinctIds.size() < 2 || distinctIds.size() > 4 || distinctIds.stream().anyMatch(id -> id <= 0)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Vui lòng chọn từ 2 đến 4 sản phẩm hợp lệ để so sánh",
-                    Map.of("field", "ids"));
+        if (raw.size() > 4) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Chỉ được so sánh tối đa 4 sản phẩm", Map.of("field", field));
+        }
+        List<Long> parsed = new ArrayList<>(raw.size());
+        for (String token : raw) {
+            if (token == null || token.isBlank() || !token.trim().matches("\\d+")) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "Danh sách mã sản phẩm không hợp lệ", Map.of("field", field));
+            }
+            try {
+                long id = Long.parseLong(token.trim());
+                if (id <= 0) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "Mã sản phẩm phải là số nguyên dương", Map.of("field", field));
+                }
+                parsed.add(id);
+            } catch (NumberFormatException ex) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "Mã sản phẩm không hợp lệ", Map.of("field", field));
+            }
+        }
+        return compareByIds(parsed, field);
+    }
+
+    @Transactional(readOnly = true)
+    public CompareResult compareProducts(List<Long> ids) {
+        return compareByIds(ids, "ids");
+    }
+
+    private CompareResult compareByIds(List<Long> ids, String field) {
+        if (ids == null || ids.size() > 4) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", Map.of("field", field));
+        }
+        if (ids.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Mã sản phẩm phải là số nguyên dương", Map.of("field", field));
+        }
+        List<Long> distinctIds = ids.stream().distinct().toList();
+        if (distinctIds.size() < 2) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Vui lòng chọn từ 2 đến 4 sản phẩm khác nhau để so sánh", Map.of("field", field));
         }
 
-        List<CompareProductRow> rows = repository.findProductsForComparison(distinctIds);
-        if (rows.size() != distinctIds.size()) {
+        CompareLookupResult lookup = repository.findProductsForComparison(distinctIds);
+        if (lookup.status() == CompareLookupResult.Status.NOT_FOUND) {
             throw new BusinessException(ErrorCode.CATALOG_NOT_FOUND);
         }
+        if (lookup.status() == CompareLookupResult.Status.DIFFERENT_CATEGORY) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY,
+                    "Chỉ có thể so sánh các sản phẩm cùng danh mục", Map.of("field", field));
+        }
+        List<CompareProductRow> rows = lookup.rows();
 
         long categoryId = rows.get(0).categoryId();
         String categoryName = rows.get(0).categoryName();
-        boolean sameCategory = rows.stream().allMatch(r -> r.categoryId() == categoryId);
-        if (!sameCategory) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Chỉ có thể so sánh các sản phẩm cùng danh mục",
-                    Map.of("field", "ids"));
-        }
 
         Map<Long, CompareAttributeRow> attributeMap = new LinkedHashMap<>();
         List<CompareProductItem> products = new ArrayList<>(rows.size());

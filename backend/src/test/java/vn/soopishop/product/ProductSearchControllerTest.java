@@ -184,7 +184,7 @@ class ProductSearchControllerTest {
                 ),
                 List.of(new CompareAttributeRow(5L, "socket", "Socket", null, 1))
         );
-        when(service.compareProducts(List.of(1L, 2L))).thenReturn(compareResult);
+        when(service.compareProducts(List.of("1", "2"), null)).thenReturn(compareResult);
 
         mvc.perform(get("/api/v1/products/compare").param("ids", "1,2"))
                 .andExpect(status().isOk())
@@ -195,27 +195,27 @@ class ProductSearchControllerTest {
         verifyNoInteractions(decoder);
     }
 
-    @Test void compareDifferentCategoryReturnsValidationError() throws Exception {
-        when(service.compareProducts(List.of(1L, 3L)))
-                .thenThrow(new BusinessException(ErrorCode.VALIDATION_ERROR,
+    @Test void compareDifferentCategoryReturnsUnprocessableEntity() throws Exception {
+        when(service.compareProducts(List.of("1", "3"), null))
+                .thenThrow(new BusinessException(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY,
                         "Chỉ có thể so sánh các sản phẩm cùng danh mục", java.util.Map.of("field", "ids")));
 
         mvc.perform(get("/api/v1/products/compare").param("ids", "1,3"))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.code").value("CAT_COMPARE_DIFFERENT_CATEGORY"))
                 .andExpect(jsonPath("$.error.metadata.field").value("ids"));
     }
 
-    @Test void compareWithoutIdsReturnsValidationError() throws Exception {
-        when(service.compareProducts(null))
-                .thenThrow(new BusinessException(ErrorCode.VALIDATION_ERROR,
+    @Test void compareWithoutIdsReturnsInvalidCount() throws Exception {
+        when(service.compareProducts(null, null))
+                .thenThrow(new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
                         "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", java.util.Map.of("field", "ids")));
 
         mvc.perform(get("/api/v1/products/compare"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.code").value("CAT_COMPARE_INVALID_COUNT"))
                 .andExpect(jsonPath("$.error.metadata.field").value("ids"));
     }
 }

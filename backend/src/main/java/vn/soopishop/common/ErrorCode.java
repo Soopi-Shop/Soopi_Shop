@@ -20,6 +20,8 @@ public enum ErrorCode {
     CATALOG_DUPLICATE_SKU(HttpStatus.CONFLICT, "Mã SKU đã tồn tại"),
     CATALOG_DUPLICATE_VALUE(HttpStatus.CONFLICT, "Tên hoặc mã định danh đã tồn tại"),
     CATALOG_IN_USE(HttpStatus.CONFLICT, "Dữ liệu đang được sử dụng, không thể thực hiện thay đổi này"),
+    CAT_COMPARE_INVALID_COUNT(HttpStatus.BAD_REQUEST, "Vui lòng chọn từ 2 đến 4 sản phẩm hợp lệ để so sánh"),
+    CAT_COMPARE_DIFFERENT_CATEGORY(HttpStatus.UNPROCESSABLE_ENTITY, "Chỉ có thể so sánh các sản phẩm cùng danh mục"),
     ORDER_INVALID_TRANSITION(HttpStatus.CONFLICT, "Chuyển đổi trạng thái đơn hàng không hợp lệ"),
     ORDER_CANCELLATION_NOT_ALLOWED(HttpStatus.CONFLICT, "Đơn hàng không thể hủy ở trạng thái hiện tại"),
     // Not in catalog v1.2 yet (proposed for v1.3): unknown route, so it does not fall into SYS_INTERNAL_ERROR.

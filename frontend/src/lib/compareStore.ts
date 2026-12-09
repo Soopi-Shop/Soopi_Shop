@@ -30,9 +30,25 @@ function readStorage(): CompareItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item): item is CompareItem => Boolean(item && typeof item.id === 'number' && typeof item.categoryId === 'number'))
-      .slice(0, MAX_COMPARE_ITEMS);
+    const seenIds = new Set<number>();
+    const valid: CompareItem[] = [];
+    let expectedCategoryId: number | null = null;
+    for (const item of parsed) {
+      if (
+        !item
+        || !Number.isSafeInteger(item.id) || item.id <= 0
+        || !Number.isSafeInteger(item.categoryId) || item.categoryId <= 0
+      ) {
+        continue;
+      }
+      if (seenIds.has(item.id)) continue;
+      if (expectedCategoryId === null) expectedCategoryId = item.categoryId;
+      if (item.categoryId !== expectedCategoryId) continue;
+      seenIds.add(item.id);
+      valid.push(item as CompareItem);
+      if (valid.length >= MAX_COMPARE_ITEMS) break;
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -50,34 +66,46 @@ function writeStorage(items: CompareItem[]) {
 let state: CompareState = { items: readStorage(), error: null };
 const listeners = new Set<() => void>();
 
-function emit(next: CompareState) {
+function emit(next: CompareState, persist = true) {
   state = next;
-  writeStorage(next.items);
+  if (persist) {
+    writeStorage(next.items);
+  }
   listeners.forEach(listener => listener());
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (event.key === STORAGE_KEY) {
+      emit({ items: readStorage(), error: null }, false);
+    }
+  });
+}
+
 export function toggleCompareItem(item: CompareItem): { ok: boolean; error?: string } {
-  const existing = state.items.some(i => i.id === item.id);
+  const currentItems = readStorage();
+  const existing = currentItems.some(i => i.id === item.id);
   if (existing) {
-    emit({ items: state.items.filter(i => i.id !== item.id), error: null });
+    emit({ items: currentItems.filter(i => i.id !== item.id), error: null });
     return { ok: true };
   }
-  if (state.items.length > 0 && state.items[0].categoryId !== item.categoryId) {
-    const error = `Chỉ có thể so sánh các sản phẩm cùng danh mục (đang chọn: ${state.items[0].categoryName}, vừa chọn: ${item.categoryName}).`;
-    emit({ ...state, error });
+  if (currentItems.length > 0 && currentItems[0].categoryId !== item.categoryId) {
+    const error = `Chỉ có thể so sánh các sản phẩm cùng danh mục (đang chọn: ${currentItems[0].categoryName}, vừa chọn: ${item.categoryName}).`;
+    emit({ items: currentItems, error }, false);
     return { ok: false, error };
   }
-  if (state.items.length >= MAX_COMPARE_ITEMS) {
+  if (currentItems.length >= MAX_COMPARE_ITEMS) {
     const error = `Chỉ có thể so sánh tối đa ${MAX_COMPARE_ITEMS} sản phẩm cùng lúc.`;
-    emit({ ...state, error });
+    emit({ items: currentItems, error }, false);
     return { ok: false, error };
   }
-  emit({ items: [...state.items, item], error: null });
+  emit({ items: [...currentItems, item], error: null });
   return { ok: true };
 }
 
 export function removeCompareItem(productId: number) {
-  emit({ items: state.items.filter(i => i.id !== productId), error: null });
+  const currentItems = readStorage();
+  emit({ items: currentItems.filter(i => i.id !== productId), error: null });
 }
 
 export function clearCompareItems() {
@@ -86,7 +114,7 @@ export function clearCompareItems() {
 
 export function dismissCompareError() {
   if (state.error !== null) {
-    emit({ ...state, error: null });
+    emit({ ...state, error: null }, false);
   }
 }
 

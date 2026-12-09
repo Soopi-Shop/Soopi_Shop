@@ -39,8 +39,10 @@ public class ProductSearchController {
     }
 
     @GetMapping("/products/compare")
-    public ApiResponse<CompareResult> compare(@RequestParam(required = false) List<Long> ids) {
-        return ApiResponse.ok("So sánh sản phẩm thành công", service.compareProducts(ids));
+    public ApiResponse<CompareResult> compare(
+            @RequestParam(required = false) List<String> ids,
+            @RequestParam(required = false) List<String> productIds) {
+        return ApiResponse.ok("So sánh sản phẩm thành công", service.compareProducts(ids, productIds));
     }
 
     @GetMapping("/products/{idOrSlug}")
