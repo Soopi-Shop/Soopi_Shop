@@ -418,6 +418,17 @@ class ProductSearchPostgresTest {
         var viaAlias = service.compareProducts(null, List.of(String.valueOf(ryzen), String.valueOf(i5)));
         assertEquals(2, viaAlias.products().size());
 
+        // Both aliases together are ambiguous
+        var bothAliases = assertThrows(BusinessException.class,
+                () -> service.compareProducts(List.of("1", "2"), List.of("1", "2")));
+        assertEquals(ErrorCode.VALIDATION_ERROR, bothAliases.code());
+
+        // Repeated IDs count by distinct product count
+        var repeatedIds = service.compareProducts(List.of(
+                String.valueOf(ryzen), String.valueOf(ryzen),
+                String.valueOf(i5), String.valueOf(i5)), null);
+        assertEquals(2, repeatedIds.products().size());
+
         // Different category -> 422 CAT_COMPARE_DIFFERENT_CATEGORY
         var diffCat = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, fury)));
         assertEquals(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY, diffCat.code());

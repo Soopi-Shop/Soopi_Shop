@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -162,18 +163,19 @@ public class ProductSearchService {
 
     @Transactional(readOnly = true)
     public CompareResult compareProducts(List<String> ids, List<String> productIds) {
-        String field = (productIds != null && !productIds.isEmpty()) && (ids == null || ids.isEmpty())
-                ? "productIds" : "ids";
+        if (ids != null && !ids.isEmpty() && productIds != null && !productIds.isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Chỉ được truyền một trong hai tham số ids hoặc productIds",
+                    Map.of("field", "ids,productIds"));
+        }
+        String field = productIds != null && !productIds.isEmpty() ? "productIds" : "ids";
         List<String> raw = "productIds".equals(field) ? productIds : ids;
         if (raw == null || raw.isEmpty()) {
             throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
                     "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", Map.of("field", field));
         }
-        if (raw.size() > 4) {
-            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
-                    "Chỉ được so sánh tối đa 4 sản phẩm", Map.of("field", field));
-        }
         List<Long> parsed = new ArrayList<>(raw.size());
+        LinkedHashSet<Long> distinct = new LinkedHashSet<>();
         for (String token : raw) {
             if (token == null || token.isBlank() || !token.trim().matches("\\d+")) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR,
@@ -186,12 +188,17 @@ public class ProductSearchService {
                             "Mã sản phẩm phải là số nguyên dương", Map.of("field", field));
                 }
                 parsed.add(id);
+                distinct.add(id);
             } catch (NumberFormatException ex) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                         "Mã sản phẩm không hợp lệ", Map.of("field", field));
             }
         }
-        return compareByIds(parsed, field);
+        if (distinct.size() > 4) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Chỉ được so sánh tối đa 4 sản phẩm", Map.of("field", field));
+        }
+        return compareByIds(List.copyOf(distinct), field);
     }
 
     @Transactional(readOnly = true)
@@ -200,7 +207,7 @@ public class ProductSearchService {
     }
 
     private CompareResult compareByIds(List<Long> ids, String field) {
-        if (ids == null || ids.size() > 4) {
+        if (ids == null) {
             throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
                     "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", Map.of("field", field));
         }
@@ -209,6 +216,10 @@ public class ProductSearchService {
                     "Mã sản phẩm phải là số nguyên dương", Map.of("field", field));
         }
         List<Long> distinctIds = ids.stream().distinct().toList();
+        if (distinctIds.size() > 4) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Chỉ được so sánh tối đa 4 sản phẩm", Map.of("field", field));
+        }
         if (distinctIds.size() < 2) {
             throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
                     "Vui lòng chọn từ 2 đến 4 sản phẩm khác nhau để so sánh", Map.of("field", field));

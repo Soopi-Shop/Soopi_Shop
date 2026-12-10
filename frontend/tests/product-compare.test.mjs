@@ -19,7 +19,7 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 
-let server, lib, compareStore, cartStore, api, ProductCompare, CompareBar, requests, root;
+let server, lib, compareStore, api, ProductCompare, CompareBar, requests, root;
 
 before(async () => {
   server = await createServer({
@@ -30,7 +30,6 @@ before(async () => {
   });
   lib = await server.ssrLoadModule('/src/lib/productSearch.ts');
   compareStore = await server.ssrLoadModule('/src/lib/compareStore.ts');
-  cartStore = await server.ssrLoadModule('/src/lib/cartStore.ts');
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
   ({ ProductCompare } = await server.ssrLoadModule('/src/pages/ProductCompare.tsx'));
   ({ CompareBar } = await server.ssrLoadModule('/src/components/CompareBar.tsx'));
@@ -52,7 +51,6 @@ beforeEach(async () => {
   requests = [];
   window.localStorage.clear();
   compareStore.clearCompareItems();
-  cartStore.clearCart();
   api.defaults.adapter = async config => {
     requests.push(config);
     return { config, data: { success: true, data: {} }, status: 200, statusText: 'OK', headers: {} };
@@ -159,19 +157,6 @@ test('compareStore allows 2-4 same-category items and blocks different category 
   assert.equal(compareStore.getCompareSnapshot().items.length, 3);
 });
 
-test('cartStore enforces stockQuantity and positive quantity', () => {
-  const payload = {
-    productId: 1, variantId: 10, sku: 'SKU-10', variantName: 'Box',
-    productName: 'CPU', slug: 'cpu', salePrice: 1000000, stockQuantity: 2, imageUrl: null,
-  };
-  assert.equal(cartStore.addToCart(payload, 0).ok, false);
-  assert.equal(cartStore.addToCart(payload, 1).ok, true);
-  assert.equal(cartStore.addToCart(payload, 1).ok, true);
-  const over = cartStore.addToCart(payload, 1);
-  assert.equal(over.ok, false);
-  assert.match(over.error, /tồn kho khả dụng \(2 sản phẩm\)/);
-});
-
 test('fetchCompareProducts calls public /products/compare endpoint without auth', async () => {
   api.defaults.adapter = async config => {
     requests.push(config);
@@ -191,7 +176,7 @@ test('fetchCompareProducts calls public /products/compare endpoint without auth'
   assert.equal(requests[0].headers.get('Authorization'), undefined);
 });
 
-test('ProductCompare interactive flows: diff toggle, SKU switch, stock limit, and remove', async () => {
+test('ProductCompare interactive flows: diff toggle, SKU switch, and remove', async () => {
   const payload = comparePayload();
   api.defaults.adapter = async config => {
     requests.push(config);
@@ -216,21 +201,13 @@ test('ProductCompare interactive flows: diff toggle, SKU switch, stock limit, an
   assert.match(rootEl.textContent, /Socket/);
   assert.doesNotMatch(rootEl.textContent, /Kiến trúc/);
 
-  // Click "Thêm vào giỏ" twice -> second click hits stockQuantity=1 limit
-  const findBtn = text => Array.from(rootEl.querySelectorAll('button')).find(b => b.textContent.trim() === text);
-  await act(async () => { findBtn('Thêm vào giỏ').click(); });
-  assert.ok(findBtn('✓ Đã thêm vào giỏ'));
-  await act(async () => { findBtn('✓ Đã thêm vào giỏ').click(); });
-  assert.match(rootEl.querySelector('[role="alert"]').textContent, /tồn kho khả dụng \(1 sản phẩm\)/);
-
-  // Switch SKU select to Tray (11) -> price updates to 9.190.000 and button resets to "Thêm vào giỏ"
+  // Switch SKU select to Tray (11) -> price updates to 9.190.000
   const select = rootEl.querySelector('select');
   await act(async () => {
     select.value = '11';
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
   });
   assert.match(rootEl.textContent, /9\.190\.000/);
-  assert.ok(findBtn('Thêm vào giỏ'));
 
   // Remove 1 product -> drops to < 2 prompt
   const removeBtn = rootEl.querySelector('button[aria-label*="Xóa Intel Core i7-14700K"]');

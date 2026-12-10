@@ -112,6 +112,24 @@ export function clearCompareItems() {
   emit({ items: [], error: null });
 }
 
+export function replaceCompareItems(items: CompareItem[]) {
+  const valid = readStorage();
+  let categoryId: number | null = valid[0]?.categoryId ?? null;
+  const seenIds = new Set<number>();
+  const next: CompareItem[] = [];
+  for (const item of items) {
+    if (!item || !Number.isSafeInteger(item.id) || item.id <= 0
+      || !Number.isSafeInteger(item.categoryId) || item.categoryId <= 0
+      || seenIds.has(item.id)) continue;
+    if (categoryId === null) categoryId = item.categoryId;
+    if (item.categoryId !== categoryId) continue;
+    seenIds.add(item.id);
+    next.push(item);
+    if (next.length >= MAX_COMPARE_ITEMS) break;
+  }
+  emit({ items: next, error: null });
+}
+
 export function dismissCompareError() {
   if (state.error !== null) {
     emit({ ...state, error: null }, false);

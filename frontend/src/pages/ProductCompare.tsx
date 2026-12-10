@@ -1,13 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getApiErrorMessage } from '../lib/apiFeedback';
-import { addToCart } from '../lib/cartStore';
 import {
   MAX_COMPARE_ITEMS,
   MIN_COMPARE_ITEMS,
   clearCompareItems,
   removeCompareItem,
+  replaceCompareItems,
   useCompare,
 } from '../lib/compareStore';
 import { fetchCompareProducts, formatPrice } from '../lib/productSearch';
@@ -28,6 +28,13 @@ function parseUrlIds(params: URLSearchParams): ParsedUrlIds | null {
   const hasIds = params.has('ids');
   const hasProductIds = params.has('productIds');
   if (!hasIds && !hasProductIds) return null;
+  if (hasIds && hasProductIds) {
+    return {
+      valid: false,
+      ids: [],
+      errorMessage: 'Chỉ được truyền một trong hai tham số ids hoặc productIds.',
+    };
+  }
 
   const rawList = hasIds ? params.getAll('ids') : params.getAll('productIds');
   const tokens = rawList.flatMap(entry => entry.split(','));
@@ -97,8 +104,6 @@ export function ProductCompare() {
   const [params, setParams] = useSearchParams();
   const { items: storedItems } = useCompare();
   const [selectedVariants, setSelectedVariants] = useState<Record<number, number>>({});
-  const [addedVariantIds, setAddedVariantIds] = useState<Record<number, boolean>>({});
-  const [cartError, setCartError] = useState<string | null>(null);
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const [lastCategoryId, setLastCategoryId] = useState<number | null>(null);
 
@@ -112,6 +117,21 @@ export function ProductCompare() {
     enabled: !urlInvalid && ids.length >= MIN_COMPARE_ITEMS && ids.length <= MAX_COMPARE_ITEMS,
     retry: false,
   });
+
+  useEffect(() => {
+    if (!compareQuery.data) return;
+    replaceCompareItems(compareQuery.data.products.map(product => ({
+      id: product.id,
+      name: product.name,
+      slug: product.slug,
+      categoryId: compareQuery.data.categoryId,
+      categoryName: compareQuery.data.categoryName,
+      brandName: product.brandName,
+      primaryImageUrl: product.primaryImageUrl,
+      minSalePrice: product.variants[0]?.salePrice ?? 0,
+      inStock: product.inStock,
+    })));
+  }, [compareQuery.data]);
 
   const handleClearAll = () => {
     clearCompareItems();
@@ -130,26 +150,6 @@ export function ProductCompare() {
     } else {
       setParams({});
     }
-  };
-
-  const handleAddToCart = (product: CompareProductItem, variant: VariantItem) => {
-    const res = addToCart({
-      productId: product.id,
-      variantId: variant.id,
-      sku: variant.sku,
-      variantName: variant.variantName,
-      productName: product.name,
-      slug: product.slug,
-      salePrice: variant.salePrice,
-      stockQuantity: variant.stockQuantity,
-      imageUrl: product.primaryImageUrl,
-    });
-    if (!res.ok) {
-      setCartError(res.error);
-      return;
-    }
-    setCartError(null);
-    setAddedVariantIds(prev => ({ ...prev, [variant.id]: true }));
   };
 
   if (urlInvalid && urlParsed?.errorMessage) {
@@ -299,19 +299,6 @@ export function ProductCompare() {
           )}
         </div>
       </header>
-
-      {cartError && (
-        <div role="alert" className="flex items-center justify-between gap-2 rounded bg-red-50 px-3 py-2 text-sm text-red-800">
-          <span>{cartError}</span>
-          <button
-            type="button"
-            onClick={() => setCartError(null)}
-            className="rounded px-2 py-0.5 text-xs font-semibold hover:bg-red-100"
-          >
-            Đóng
-          </button>
-        </div>
-      )}
 
       <div className="overflow-x-auto rounded-lg border border-gray-200">
         <table className="w-full border-collapse text-left text-sm">
@@ -480,28 +467,6 @@ export function ProductCompare() {
               ))
             )}
 
-            <tr className="bg-gray-50">
-              <th scope="row" className="sticky left-0 z-10 border-r border-gray-200 bg-gray-50 p-3 font-medium text-gray-700">
-                Thao tác
-              </th>
-              {products.map(product => {
-                const v = activeVariants.get(product.id) ?? null;
-                const outOfStock = !v || v.stockQuantity <= 0;
-                const added = Boolean(v && addedVariantIds[v.id]);
-                return (
-                  <td key={product.id} className="border-r border-gray-200 p-3 last:border-r-0">
-                    <button
-                      type="button"
-                      disabled={outOfStock}
-                      onClick={() => v && handleAddToCart(product, v)}
-                      className="w-full rounded bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
-                    >
-                      {outOfStock ? 'Hết hàng' : added ? '✓ Đã thêm vào giỏ' : 'Thêm vào giỏ'}
-                    </button>
-                  </td>
-                );
-              })}
-            </tr>
           </tbody>
         </table>
       </div>
