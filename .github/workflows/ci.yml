@@ -37,9 +37,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
-          report = ET.parse('target/surefire-reports/TEST-vn.soopishop.catalog.CatalogPostgresTest.xml').getroot()
-          assert int(report.attrib['tests']) > 0, 'PostgreSQL integration tests did not run'
-          assert int(report.attrib['skipped']) == 0, 'PostgreSQL integration tests must not be skipped in CI'
+          for suite in ('catalog.CatalogPostgresTest', 'voucher.VoucherPostgresTest'):
+              report = ET.parse(f'target/surefire-reports/TEST-vn.soopishop.{suite}.xml').getroot()
+              assert int(report.attrib['tests']) > 0, f'{suite} did not run'
+              assert int(report.attrib['skipped']) == 0, f'{suite} must not be skipped in CI'
           print('PostgreSQL integration tests ran without skips')
           PY
 
