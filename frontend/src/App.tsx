@@ -12,6 +12,7 @@ import { AdminProducts } from './pages/AdminProducts';
 import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
 import { AdminUsers } from './pages/AdminUsers';
+import { AdminVouchers } from './pages/AdminVouchers';
 
 const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
 
@@ -53,6 +54,7 @@ function App() {
           <Route path="categories" element={<RequireAdmin><AdminCatalogReference key="categories" kind="categories" /></RequireAdmin>} />
           <Route path="brands" element={<RequireAdmin><AdminCatalogReference key="brands" kind="brands" /></RequireAdmin>} />
           <Route path="categories/:categoryId/attributes" element={<RequireAdmin><AdminCatalogReference kind="attributes" /></RequireAdmin>} />
+          <Route path="vouchers" element={<RequireAdmin><AdminVouchers /></RequireAdmin>} />
           <Route path="users" element={<RequireAdmin><AdminUsers /></RequireAdmin>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

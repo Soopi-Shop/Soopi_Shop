@@ -40,6 +40,7 @@ export const AdminLayout = () => {
               <Link to="/admin/products" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Products</Link>
               <Link to="/admin/categories" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Danh mục &amp; thông số</Link>
               <Link to="/admin/brands" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Thương hiệu</Link>
+              <Link to="/admin/vouchers" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Voucher</Link>
               <Link to="/admin/users" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Tài khoản</Link>
             </>
           )}
