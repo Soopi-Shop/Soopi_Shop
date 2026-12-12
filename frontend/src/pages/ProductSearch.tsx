@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { getApiErrorMessage } from '../lib/apiFeedback';
+import { AddToCartButton } from '../components/AddToCartButton';
 import {
   SORT_OPTIONS, fetchBrands, fetchCategories, fetchSpecAttributes, formatPrice,
   hasActiveFilters, parseFilters, searchProducts, toQuery, toggle,
@@ -324,6 +325,7 @@ function ProductCard({ product }: { product: ProductSummary }) {
           <p className={`text-sm ${product.inStock ? 'text-green-700' : 'text-gray-500'}`}>
             {product.inStock ? 'Còn hàng' : 'Hết hàng'}
           </p>
+          <AddToCartButton productId={product.id} inStock={product.inStock} />
         </div>
       </div>
     </li>
