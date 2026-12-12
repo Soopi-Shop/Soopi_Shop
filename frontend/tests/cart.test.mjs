@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { act, createElement as h } from 'react';
@@ -1017,4 +1017,177 @@ test('Lamport localStorage lock enforces mutual exclusion when two tabs acquire 
   assert.equal(events[4].split(':')[1], 'enter');
   assert.equal(events[5], `${events[4].split(':')[0]}:exit`);
   assert.deepEqual(listRemainingLockKeys(), []);
+});
+
+const blockStorageWrites = (shouldBlock) => {
+  const origSetItem = window.Storage.prototype.setItem;
+  window.Storage.prototype.setItem = function blockedSetItem(key, value) {
+    if (shouldBlock(key)) {
+      throw new window.DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    }
+    return origSetItem.call(this, key, value);
+  };
+  return () => {
+    window.Storage.prototype.setItem = origSetItem;
+  };
+};
+
+test('guest addEntry reports localStorage write failures and never drops a previously added SKU', async () => {
+  const store = guestStoreMod.createGuestCartStore();
+  assert.deepEqual(await store.getState().addEntry(100, 1, 5), { ok: true });
+  const storedBefore = window.localStorage.getItem(guestStoreMod.GUEST_CART_STORAGE_KEY);
+
+  const restore = blockStorageWrites((key) => key === guestStoreMod.GUEST_CART_STORAGE_KEY);
+  try {
+    const first = await store.getState().addEntry(200, 1, 5);
+    const second = await store.getState().addEntry(300, 1, 5);
+    for (const result of [first, second]) {
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'CART_STORAGE_WRITE_FAILED');
+      assert.match(result.message, /Không thể lưu giỏ hàng/);
+    }
+    // In-memory state never runs ahead of storage, so nothing "succeeds" and later disappears.
+    assert.deepEqual(store.getState().entries, [{ variantId: 100, quantity: 1 }]);
+    assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_STORAGE_KEY), storedBefore);
+  } finally {
+    restore();
+  }
+
+  assert.deepEqual(await store.getState().addEntry(200, 1, 5), { ok: true });
+  assert.deepEqual(await store.getState().addEntry(300, 1, 5), { ok: true });
+  assert.deepEqual(
+    store.getState().entries.map((e) => e.variantId),
+    [100, 200, 300],
+  );
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_LOCK_KEY), null);
+});
+
+test('acknowledgeSyncBatch rolls back every key when a storage write fails so the retry reuses the same syncId', async () => {
+  const tab = guestStoreMod.createGuestCartStore();
+  await tab.getState().replaceEntries([{ variantId: 100, quantity: 2 }, { variantId: 200, quantity: 1 }]);
+  const batch = await tab.getState().beginSyncBatch();
+  assert.ok(batch);
+  const entriesBefore = window.localStorage.getItem(guestStoreMod.GUEST_CART_STORAGE_KEY);
+  const batchBefore = window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_BATCH_KEY);
+
+  const restore = blockStorageWrites((key) => key === guestStoreMod.GUEST_CART_ACKED_SYNC_IDS_KEY);
+  try {
+    await assert.rejects(
+      tab.getState().acknowledgeSyncBatch(batch),
+      (err) => err.name === 'GuestCartStorageError' && err.code === 'CART_STORAGE_WRITE_FAILED',
+    );
+  } finally {
+    restore();
+  }
+
+  // Entries were already removed before the acked-ids write failed: they must be restored.
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_STORAGE_KEY), entriesBefore);
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_BATCH_KEY), batchBefore);
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_ACKED_SYNC_IDS_KEY), null);
+  assert.deepEqual(tab.getState().entries, batch.entries);
+
+  // runGuestCartSync marks the sync as failed; the retry must resend the very same syncId.
+  tab.getState().markSyncFailed({ code: null, message: 'storage', availableStock: null });
+  const retry = await tab.getState().beginSyncBatch();
+  assert.ok(retry);
+  assert.equal(retry.syncId, batch.syncId);
+  const ack = await tab.getState().acknowledgeSyncBatch(retry);
+  assert.equal(ack.applied, true);
+  assert.deepEqual(ack.remaining, []);
+});
+
+test('beginSyncBatch never returns a batch whose syncId could not be persisted', async () => {
+  const tab = guestStoreMod.createGuestCartStore();
+  await tab.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+
+  const restore = blockStorageWrites((key) => key === guestStoreMod.GUEST_CART_SYNC_BATCH_KEY);
+  try {
+    await assert.rejects(
+      tab.getState().beginSyncBatch(),
+      (err) => err.name === 'GuestCartStorageError' && err.code === 'CART_STORAGE_WRITE_FAILED',
+    );
+  } finally {
+    restore();
+  }
+  assert.equal(tab.getState().syncing, false);
+  assert.equal(tab.getState().pendingSyncBatch, null);
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_BATCH_KEY), null);
+  assert.deepEqual(tab.getState().entries, [{ variantId: 100, quantity: 2 }]);
+});
+
+test('fallback lock lease is renewed while a long task runs, so another tab cannot enter after the TTL', async () => {
+  const realWait = (ms) => new Promise((resolve) => {
+    // Real timers keep running: only setInterval (heartbeat) and Date are mocked.
+    setTimeout(resolve, ms);
+  });
+  mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() });
+  const events = [];
+  let releaseA;
+  const barrierA = new Promise((resolve) => { releaseA = resolve; });
+  try {
+    const tabA = guestStoreMod.withGuestCartLock(async (guard) => {
+      events.push('A:enter');
+      await barrierA;
+      guard.assertHeld();
+      events.push('A:exit');
+    });
+    await realWait(20);
+    assert.deepEqual(events, ['A:enter']);
+
+    const tabB = guestStoreMod.withGuestCartLock(() => {
+      events.push('B:enter');
+    });
+    // Advance 6s (> 5s TTL, < 10s max wait) in 1s steps; each step fires the heartbeat.
+    for (let i = 0; i < 6; i += 1) {
+      mock.timers.tick(1_000);
+      await realWait(15);
+    }
+    assert.deepEqual(events, ['A:enter'], 'tab B must keep waiting while tab A is alive');
+
+    releaseA();
+    await tabA;
+    await tabB;
+    assert.deepEqual(events, ['A:enter', 'A:exit', 'B:enter']);
+  } finally {
+    releaseA?.();
+    mock.timers.reset();
+  }
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_LOCK_KEY), null);
+});
+
+test('a frozen tab whose fallback lease expired cannot write after another tab took over the lock', async () => {
+  const tabB = guestStoreMod.createGuestCartStore();
+  await tabB.getState().replaceEntries([{ variantId: 100, quantity: 1 }]);
+
+  let resumeA;
+  const frozen = new Promise((resolve) => { resumeA = resolve; });
+  let staleSnapshot = null;
+  const tabA = guestStoreMod.withGuestCartLock(async (guard) => {
+    staleSnapshot = guestStoreMod.readStoredGuestEntries();
+    await frozen; // Tab A is frozen by the browser past the lease TTL.
+    guard.assertHeld();
+    window.localStorage.setItem(
+      guestStoreMod.GUEST_CART_STORAGE_KEY,
+      JSON.stringify([...staleSnapshot, { variantId: 999, quantity: 1 }]),
+    );
+    return 'A wrote';
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(staleSnapshot, [{ variantId: 100, quantity: 1 }]);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 6_000;
+  try {
+    // Tab B takes over the expired lock and adds a new SKU.
+    assert.deepEqual(await tabB.getState().addEntry(200, 1, 5), { ok: true });
+    resumeA();
+    await assert.rejects(tabA, (err) => err.name === 'GuestCartLockLostError' && err.code === 'CART_LOCK_LOST');
+  } finally {
+    Date.now = realNow;
+    resumeA();
+  }
+  assert.deepEqual(guestStoreMod.readStoredGuestEntries(), [
+    { variantId: 100, quantity: 1 },
+    { variantId: 200, quantity: 1 },
+  ]);
 });

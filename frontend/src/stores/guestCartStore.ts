@@ -12,6 +12,43 @@ const MAX_ACKED_SYNC_IDS = 20;
 const SYNC_LOCK_TTL_MS = 5_000;
 const SYNC_LOCK_RETRY_MS = 10;
 const SYNC_LOCK_MAX_WAIT_MS = 10_000;
+/** Lease renewal period while a fallback-lock task is still running (well inside the TTL). */
+const SYNC_LOCK_HEARTBEAT_MS = Math.floor(SYNC_LOCK_TTL_MS / 3);
+/** Minimum lease time that must remain before a fallback-lock holder may write guest cart storage. */
+const SYNC_LOCK_MIN_REMAINING_MS = 1_000;
+
+export const GUEST_CART_STORAGE_WRITE_FAILED = 'CART_STORAGE_WRITE_FAILED';
+export const GUEST_CART_LOCK_LOST = 'CART_LOCK_LOST';
+
+/** Thrown when `localStorage` rejects a guest cart write (quota exceeded, storage blocked...). */
+export class GuestCartStorageError extends Error {
+  readonly code = GUEST_CART_STORAGE_WRITE_FAILED;
+
+  constructor(message = 'Không thể lưu giỏ hàng trên trình duyệt (bộ nhớ đầy hoặc bị chặn). Vui lòng giải phóng bộ nhớ trình duyệt rồi thử lại.') {
+    super(message);
+    this.name = 'GuestCartStorageError';
+  }
+}
+
+/** Thrown when a fallback cross-tab lock lease was lost before the holder could write. */
+export class GuestCartLockLostError extends Error {
+  readonly code = GUEST_CART_LOCK_LOST;
+
+  constructor(message = 'Giỏ hàng vừa được thay đổi ở tab khác. Vui lòng thử lại.') {
+    super(message);
+    this.name = 'GuestCartLockLostError';
+  }
+}
+
+/**
+ * Passed to every task run under `withGuestCartLock`. Tasks must call `assertHeld()` synchronously
+ * right before their first storage write (no `await` between the check and the writes).
+ */
+export interface GuestCartLockGuard {
+  assertHeld(): void;
+}
+
+const NOOP_LOCK_GUARD: GuestCartLockGuard = { assertHeld() {} };
 
 export interface PendingSyncBatch {
   syncId: string;
@@ -69,19 +106,66 @@ export function readStoredGuestEntries(): GuestCartEntry[] {
   }
 }
 
-function writeStoredEntries(entries: GuestCartEntry[]) {
+/**
+ * Writes one storage key. A rejected write is surfaced as `GuestCartStorageError` instead of being
+ * swallowed: in-memory state must never run ahead of what is persisted, otherwise the next mutation
+ * (which re-reads storage) would silently drop the change.
+ */
+function writeStorageKey(key: string, value: string | null) {
   if (!hasLocalStorage()) {
     return;
   }
   try {
-    if (entries.length === 0) {
-      window.localStorage.removeItem(GUEST_CART_STORAGE_KEY);
+    if (value === null) {
+      window.localStorage.removeItem(key);
     } else {
-      window.localStorage.setItem(GUEST_CART_STORAGE_KEY, JSON.stringify(entries));
+      window.localStorage.setItem(key, value);
     }
   } catch {
-    // Ignore storage quota / private mode failures; in-memory state still works.
+    throw new GuestCartStorageError();
   }
+}
+
+/**
+ * Applies several storage writes as one unit: if any write fails, every key is restored to its
+ * previous raw value (best effort) and `GuestCartStorageError` is thrown. A partial write of
+ * entries / acked syncIds / pending batch could otherwise make a retry subtract or re-send the same
+ * quantities twice.
+ */
+function commitStorageWrites(keys: string[], writes: Array<() => void>) {
+  if (!hasLocalStorage()) {
+    return;
+  }
+  const snapshot = new Map<string, string | null>();
+  try {
+    for (const key of keys) {
+      snapshot.set(key, window.localStorage.getItem(key));
+    }
+  } catch {
+    throw new GuestCartStorageError();
+  }
+  try {
+    for (const write of writes) {
+      write();
+    }
+  } catch (err) {
+    for (const [key, value] of snapshot) {
+      try {
+        if (value === null) {
+          window.localStorage.removeItem(key);
+        } else {
+          window.localStorage.setItem(key, value);
+        }
+      } catch {
+        // Best-effort rollback; keep restoring the remaining keys.
+      }
+    }
+    throw err instanceof GuestCartStorageError ? err : new GuestCartStorageError();
+  }
+}
+
+function writeStoredEntries(entries: GuestCartEntry[]) {
+  writeStorageKey(GUEST_CART_STORAGE_KEY, entries.length === 0 ? null : JSON.stringify(entries));
 }
 
 export function readStoredPendingSyncBatch(): PendingSyncBatch | null {
@@ -104,18 +188,10 @@ export function readStoredPendingSyncBatch(): PendingSyncBatch | null {
 }
 
 function writeStoredPendingSyncBatch(batch: PendingSyncBatch | null) {
-  if (!hasLocalStorage()) {
-    return;
-  }
-  try {
-    if (!batch || batch.entries.length === 0) {
-      window.localStorage.removeItem(GUEST_CART_SYNC_BATCH_KEY);
-    } else {
-      window.localStorage.setItem(GUEST_CART_SYNC_BATCH_KEY, JSON.stringify(batch));
-    }
-  } catch {
-    // Ignore storage quota / private mode failures; in-memory state still works.
-  }
+  writeStorageKey(
+    GUEST_CART_SYNC_BATCH_KEY,
+    !batch || batch.entries.length === 0 ? null : JSON.stringify(batch),
+  );
 }
 
 export function readStoredAckedSyncIds(): string[] {
@@ -136,18 +212,10 @@ export function readStoredAckedSyncIds(): string[] {
 }
 
 function writeStoredAckedSyncIds(ids: string[]) {
-  if (!hasLocalStorage()) {
-    return;
-  }
-  try {
-    if (ids.length === 0) {
-      window.localStorage.removeItem(GUEST_CART_ACKED_SYNC_IDS_KEY);
-    } else {
-      window.localStorage.setItem(GUEST_CART_ACKED_SYNC_IDS_KEY, JSON.stringify(ids.slice(-MAX_ACKED_SYNC_IDS)));
-    }
-  } catch {
-    // Ignore storage quota / private mode failures; in-memory state still works.
-  }
+  writeStorageKey(
+    GUEST_CART_ACKED_SYNC_IDS_KEY,
+    ids.length === 0 ? null : JSON.stringify(ids.slice(-MAX_ACKED_SYNC_IDS)),
+  );
 }
 
 function appendAckedSyncId(existing: string[], syncId: string): string[] {
@@ -394,7 +462,54 @@ function releaseLamportStorageLock(owner: string) {
   }
 }
 
-async function withInProcessLock<T>(task: () => Promise<T> | T): Promise<T> {
+interface LamportLease {
+  guard: GuestCartLockGuard;
+  stop(): void;
+}
+
+/**
+ * Keeps a fallback (localStorage) lock alive while its task runs and fences writes once it is lost.
+ *
+ * - Heartbeat: while the tab is alive, the lease on `GUEST_CART_SYNC_LOCK_KEY` is renewed every
+ *   `SYNC_LOCK_HEARTBEAT_MS`, so a long-running task never lets its TTL lapse.
+ * - Fencing: if the tab is frozen/throttled past the TTL, another tab may legitimately take the lock.
+ *   When the frozen task resumes, `guard.assertHeld()` re-reads the lock synchronously and throws
+ *   `GuestCartLockLostError` unless this owner still holds it with at least
+ *   `SYNC_LOCK_MIN_REMAINING_MS` left, so the stale task can never overwrite newer data.
+ */
+function startLamportLease(owner: string): LamportLease {
+  let lost = false;
+  const markLost = () => {
+    lost = true;
+    clearInterval(timer);
+  };
+  const timer = setInterval(() => {
+    if (lost) return;
+    const current = readValidLockRecord(GUEST_CART_SYNC_LOCK_KEY);
+    if (!current || current.owner !== owner || !writeLockRecord(GUEST_CART_SYNC_LOCK_KEY, owner)) {
+      markLost();
+    }
+  }, SYNC_LOCK_HEARTBEAT_MS);
+  return {
+    guard: {
+      assertHeld() {
+        if (lost) {
+          throw new GuestCartLockLostError();
+        }
+        const current = readLockRecord(GUEST_CART_SYNC_LOCK_KEY);
+        if (!current || current.owner !== owner || current.expiresAt - Date.now() < SYNC_LOCK_MIN_REMAINING_MS) {
+          markLost();
+          throw new GuestCartLockLostError();
+        }
+      },
+    },
+    stop() {
+      clearInterval(timer);
+    },
+  };
+}
+
+async function withInProcessLock<T>(task: (guard: GuestCartLockGuard) => Promise<T> | T): Promise<T> {
   const prev = inProcessFallbackChain;
   let release!: () => void;
   inProcessFallbackChain = new Promise<void>((resolve) => {
@@ -402,7 +517,7 @@ async function withInProcessLock<T>(task: () => Promise<T> | T): Promise<T> {
   });
   await prev;
   try {
-    return await task();
+    return await task(NOOP_LOCK_GUARD);
   } finally {
     release();
   }
@@ -415,16 +530,17 @@ async function withInProcessLock<T>(task: () => Promise<T> | T): Promise<T> {
  *
  * Uses the browser Web Locks API (`navigator.locks`) when available, and falls back to Lamport's
  * Fast Mutual Exclusion Algorithm over `localStorage` registers (with lease TTL recovery) when
- * Web Locks is unavailable (e.g. non-secure HTTP or JSDOM).
+ * Web Locks is unavailable (e.g. non-secure HTTP or JSDOM). The fallback lease is renewed while the
+ * task runs and writes are fenced through `guard.assertHeld()` (see `startLamportLease`).
  */
-export async function withGuestCartLock<T>(task: () => Promise<T> | T): Promise<T> {
+export async function withGuestCartLock<T>(task: (guard: GuestCartLockGuard) => Promise<T> | T): Promise<T> {
   const webLocks = getWebLocks();
   if (webLocks) {
     let taskEntered = false;
     try {
       return await webLocks.request(GUEST_CART_SYNC_LOCK_KEY, async () => {
         taskEntered = true;
-        return await task();
+        return await task(NOOP_LOCK_GUARD);
       });
     } catch (err) {
       if (taskEntered) {
@@ -447,11 +563,21 @@ export async function withGuestCartLock<T>(task: () => Promise<T> | T): Promise<
   if (status === 'timeout') {
     throw new Error('Không thể đồng bộ giỏ hàng do tab khác đang giữ khóa quá lâu. Vui lòng thử lại.');
   }
+  const lease = startLamportLease(owner);
   try {
-    return await task();
+    return await task(lease.guard);
   } finally {
+    lease.stop();
     releaseLamportStorageLock(owner);
   }
+}
+
+/** Maps storage / lock-lost failures of a guest mutation to a UI result; rethrows anything else. */
+function toMutationFailure(err: unknown): GuestMutationResult {
+  if (err instanceof GuestCartStorageError || err instanceof GuestCartLockLostError) {
+    return { ok: false, code: err.code, message: err.message };
+  }
+  throw err;
 }
 
 function mergeWarnings(existing: CartWarning[], incoming: CartWarning[]): CartWarning[] {
@@ -529,7 +655,7 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
     if (availableStock <= 0) {
       return { ok: false, code: 'CART_EXCEEDS_STOCK', availableStock: 0, message: 'Sản phẩm hiện đã hết hàng.' };
     }
-    return withGuestCartLock(() => {
+    return withGuestCartLock((guard) => {
       const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
       const existing = current.find((item) => item.variantId === variantId);
       if (!existing && current.length >= MAX_CART_ITEMS) {
@@ -560,7 +686,12 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
       const next = existing
         ? current.map((item) => (item.variantId === variantId ? { ...item, quantity: nextQuantity } : item))
         : [...current, { variantId, quantity }];
-      writeStoredEntries(next);
+      try {
+        guard.assertHeld();
+        writeStoredEntries(next);
+      } catch (err) {
+        return toMutationFailure(err);
+      }
       set({ entries: next, syncFailed: false, syncError: null });
       return { ok: true };
     });
@@ -581,43 +712,57 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
         message: `Chỉ còn ${availableStock} sản phẩm trong kho.`,
       };
     }
-    return withGuestCartLock(() => {
+    return withGuestCartLock((guard) => {
       const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
       if (!current.some((item) => item.variantId === variantId)) {
         set({ entries: current });
         return { ok: false, code: 'CART_ITEM_NOT_FOUND', message: 'Sản phẩm không còn trong giỏ hàng.' };
       }
       const next = current.map((item) => (item.variantId === variantId ? { ...item, quantity } : item));
-      writeStoredEntries(next);
+      try {
+        guard.assertHeld();
+        writeStoredEntries(next);
+      } catch (err) {
+        return toMutationFailure(err);
+      }
       set({ entries: next, syncFailed: false, syncError: null });
       return { ok: true };
     });
   },
 
   removeEntry: async (variantId) => {
-    await withGuestCartLock(() => {
+    await withGuestCartLock((guard) => {
       const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
       const next = current.filter((item) => item.variantId !== variantId);
-      writeStoredEntries(next);
+      guard.assertHeld();
       if (next.length === 0 && !get().syncing) {
-        writeStoredPendingSyncBatch(null);
+        commitStorageWrites([GUEST_CART_STORAGE_KEY, GUEST_CART_SYNC_BATCH_KEY], [
+          () => writeStoredEntries(next),
+          () => writeStoredPendingSyncBatch(null),
+        ]);
         set({ entries: next, pendingSyncBatch: null, syncFailed: false, syncError: null });
         return;
       }
+      writeStoredEntries(next);
       set({ entries: next });
     });
   },
 
   pruneVariants: async (variantIds, warnings = []) => {
     if (variantIds.length === 0) return;
-    await withGuestCartLock(() => {
+    await withGuestCartLock((guard) => {
       const drop = new Set(variantIds);
       const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
       const next = current.filter((item) => !drop.has(item.variantId));
       if (next.length === current.length) return;
-      writeStoredEntries(next);
+      guard.assertHeld();
       if (next.length === 0 && !get().syncing) {
-        writeStoredPendingSyncBatch(null);
+        commitStorageWrites([GUEST_CART_STORAGE_KEY, GUEST_CART_SYNC_BATCH_KEY], [
+          () => writeStoredEntries(next),
+          () => writeStoredPendingSyncBatch(null),
+        ]);
+      } else {
+        writeStoredEntries(next);
       }
       set((state) => ({
         entries: next,
@@ -628,10 +773,13 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
   },
 
   replaceEntries: async (entries) => {
-    await withGuestCartLock(() => {
+    await withGuestCartLock((guard) => {
       const normalized = normalizeEntries(entries);
-      writeStoredEntries(normalized);
-      writeStoredPendingSyncBatch(null);
+      guard.assertHeld();
+      commitStorageWrites([GUEST_CART_STORAGE_KEY, GUEST_CART_SYNC_BATCH_KEY], [
+        () => writeStoredEntries(normalized),
+        () => writeStoredPendingSyncBatch(null),
+      ]);
       set({ entries: normalized, pendingSyncBatch: null, syncing: false, syncFailed: false, syncError: null });
     });
   },
@@ -653,13 +801,14 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
     if (get().syncing) {
       return null;
     }
-    return withGuestCartLock(() => {
+    return withGuestCartLock((guard) => {
       if (get().syncing) {
         return null;
       }
       const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
       const storedBatch = hasLocalStorage() ? readStoredPendingSyncBatch() : get().pendingSyncBatch;
       const ackedIds = hasLocalStorage() ? readStoredAckedSyncIds() : get().ackedSyncIds;
+      guard.assertHeld();
       if (latestEntries.length === 0) {
         writeStoredPendingSyncBatch(null);
         set({
@@ -681,6 +830,8 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
             entries: latestEntries.map((item) => ({ variantId: item.variantId, quantity: item.quantity })),
           };
 
+      // Persist the batch before returning it: a syncId that never reached storage must not be sent,
+      // otherwise a retry would mint a new syncId and the server would add the same quantities twice.
       writeStoredPendingSyncBatch(batch);
       set({
         entries: latestEntries,
@@ -695,7 +846,7 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
   },
 
   acknowledgeSyncBatch: async (batch, warnings = []) => {
-    return withGuestCartLock(() => {
+    return withGuestCartLock((guard) => {
       // Re-read localStorage under the shared cross-tab lock so concurrent cross-tab edits,
       // batch creations, and acknowledgments observe a consistent snapshot.
       const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
@@ -723,9 +874,17 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
       const remaining = subtractAcknowledgedEntries(latestEntries, batch.entries);
       // Persist updated entries before recording ackedSyncIds and clearing pendingBatch, all inside
       // the shared cross-tab lock, so no tab can observe an acked syncId alongside stale entries.
-      writeStoredEntries(remaining);
-      writeStoredAckedSyncIds(nextAckedIds);
-      writeStoredPendingSyncBatch(null);
+      // All three keys commit together or roll back: on failure the batch stays pending under the
+      // same syncId, so a retry is deduplicated by the server instead of subtracting twice.
+      guard.assertHeld();
+      commitStorageWrites(
+        [GUEST_CART_STORAGE_KEY, GUEST_CART_ACKED_SYNC_IDS_KEY, GUEST_CART_SYNC_BATCH_KEY],
+        [
+          () => writeStoredEntries(remaining),
+          () => writeStoredAckedSyncIds(nextAckedIds),
+          () => writeStoredPendingSyncBatch(null),
+        ],
+      );
       set((state) => ({
         entries: remaining,
         pendingSyncBatch: null,
@@ -760,10 +919,16 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
   },
 
   clear: async () => {
-    await withGuestCartLock(() => {
-      writeStoredEntries([]);
-      writeStoredPendingSyncBatch(null);
-      writeStoredAckedSyncIds([]);
+    await withGuestCartLock((guard) => {
+      guard.assertHeld();
+      commitStorageWrites(
+        [GUEST_CART_STORAGE_KEY, GUEST_CART_SYNC_BATCH_KEY, GUEST_CART_ACKED_SYNC_IDS_KEY],
+        [
+          () => writeStoredEntries([]),
+          () => writeStoredPendingSyncBatch(null),
+          () => writeStoredAckedSyncIds([]),
+        ],
+      );
       set({
         entries: [],
         pendingSyncBatch: null,
