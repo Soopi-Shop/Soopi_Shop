@@ -71,12 +71,7 @@ class InventoryPostgresTest {
         pf.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
         service = (InventoryService) pf.getProxy();
 
-        jdbc.execute("""
-                TRUNCATE TABLE inventory_transactions, order_status_history, payments, order_items, orders,
-                               cart_items, carts, product_specifications, product_images, product_variants,
-                               products, category_attributes, brands, categories, addresses, vouchers, users
-                RESTART IDENTITY CASCADE
-                """);
+        jdbc.execute("TRUNCATE users, categories, brands RESTART IDENTITY CASCADE");
 
         staffId = jdbc.queryForObject("""
                 INSERT INTO users (clerk_user_id, email, full_name, role, status)
