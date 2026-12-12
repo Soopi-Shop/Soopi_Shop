@@ -40,10 +40,10 @@ after(async () => {
   dom?.window.close();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   requests = [];
   window.localStorage.clear();
-  guestStoreMod.useGuestCartStore.getState().clear();
+  await guestStoreMod.useGuestCartStore.getState().clear();
   guestStoreMod.useGuestCartStore.getState().clearPersistentWarnings();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
   root = createRoot(document.getElementById('root'));
@@ -197,18 +197,18 @@ test('parseCartError branches by backend error.code and reports currentInCart & 
   assert.match(forbidden.message, /Customer/);
 });
 
-test('guest cart store accumulates quantities, blocks exceeding stock, enforces max items and syncs from storage', () => {
+test('guest cart store accumulates quantities, blocks exceeding stock, enforces max items and syncs from storage', async () => {
   const store = guestStoreMod.useGuestCartStore;
-  assert.deepEqual(store.getState().addEntry(100, 2, 3), { ok: true });
+  assert.deepEqual(await store.getState().addEntry(100, 2, 3), { ok: true });
   assert.equal(guestStoreMod.guestCartTotalItems(store.getState().entries), 2);
 
-  const blocked = store.getState().addEntry(100, 2, 3);
+  const blocked = await store.getState().addEntry(100, 2, 3);
   assert.equal(blocked.ok, false);
   assert.equal(blocked.availableStock, 3);
   assert.match(blocked.message, /đang có 2 sản phẩm trong giỏ/);
   assert.equal(store.getState().entries[0].quantity, 2);
 
-  assert.equal(store.getState().setEntryQuantity(100, 3, 3).ok, true);
+  assert.equal((await store.getState().setEntryQuantity(100, 3, 3)).ok, true);
   assert.equal(store.getState().entries[0].quantity, 3);
 
   // Cross-tab storage sync updates in-memory state when another tab writes localStorage.
@@ -216,7 +216,7 @@ test('guest cart store accumulates quantities, blocks exceeding stock, enforces 
   store.getState().syncFromStorage();
   assert.deepEqual(store.getState().entries, [{ variantId: 202, quantity: 4 }]);
 
-  store.getState().removeEntry(202);
+  await store.getState().removeEntry(202);
   assert.equal(store.getState().entries.length, 0);
 });
 
@@ -352,7 +352,7 @@ test('isolates customer cart cache per currentUserId when switching accounts', a
 });
 
 test('prunes hidden/deleted items from guest localStorage while keeping user-facing warning', async () => {
-  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 999, quantity: 1 }]);
+  await guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 999, quantity: 1 }]);
   api.defaults.adapter = async (config) => {
     requests.push(config);
     return {
@@ -380,7 +380,7 @@ test('prunes hidden/deleted items from guest localStorage while keeping user-fac
 });
 
 test('MainLayout syncs guest cart before GET /cart and preserves sync warnings', async () => {
-  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 5 }]);
+  await guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 5 }]);
 
   await mount(
     h(Routes, null, h(Route, { path: '/', element: h(MainLayout) })),
@@ -429,7 +429,7 @@ test('MainLayout syncs guest cart before GET /cart and preserves sync warnings',
 });
 
 test('sync preserves SKU added by another tab while POST /cart/sync is in flight and syncs it next', async () => {
-  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  await guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
 
   let releaseFirstSync;
   const firstSyncStarted = new Promise((resolve) => {
@@ -521,7 +521,7 @@ test('sync preserves SKU added by another tab while POST /cart/sync is in flight
 });
 
 test('failed POST /cart/sync with successful empty GET /cart shows sync error alert and retries POST /cart/sync with same syncId', async () => {
-  guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  await guestStoreMod.useGuestCartStore.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
 
   let failSync = true;
   let serverCart = cartLib.EMPTY_CART;
@@ -568,7 +568,7 @@ test('failed POST /cart/sync with successful empty GET /cart shows sync error al
 
 test('two responses for the same syncId across tabs acknowledge only once and preserve newly added same-SKU units', async () => {
   const store = guestStoreMod.useGuestCartStore;
-  store.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  await store.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
 
   // Tab 1 starts batch S1 for 2 units; Tab 2 shares localStorage and sends the same batch S1.
   const batchS1 = await store.getState().beginSyncBatch();
@@ -624,7 +624,7 @@ test('tab B calling beginSyncBatch between tab A acknowledgeSyncBatch writes wai
   const tabB = guestStoreMod.createGuestCartStore();
   const tabC = guestStoreMod.createGuestCartStore();
 
-  tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  await tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
   tabB.getState().syncFromStorage();
   tabC.getState().syncFromStorage();
 
@@ -669,10 +669,10 @@ test('tab B calling beginSyncBatch between tab A acknowledgeSyncBatch writes wai
   let batchB;
   let batchC;
   try {
-    const ackAPromise = tabA.getState().acknowledgeSyncBatch(batchS1);
+    ackA = await tabA.getState().acknowledgeSyncBatch(batchS1);
     assert.ok(tabBPromise, 'Expected tab B to invoke beginSyncBatch between entries and acked writes');
     assert.ok(tabCPromise, 'Expected tab C to invoke beginSyncBatch between acked and pending-clear writes');
-    [ackA, batchB, batchC] = await Promise.all([ackAPromise, tabBPromise, tabCPromise]);
+    [batchB, batchC] = await Promise.all([tabBPromise, tabCPromise]);
   } finally {
     window.Storage.prototype.setItem = origSetItem;
     window.Storage.prototype.removeItem = origRemoveItem;
@@ -697,7 +697,7 @@ test('tab B calling beginSyncBatch or duplicate acknowledgeSyncBatch mid-ack pre
   const tabB = guestStoreMod.createGuestCartStore();
   const tabC = guestStoreMod.createGuestCartStore();
 
-  tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  await tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
   const batchS1 = await tabA.getState().beginSyncBatch();
   assert.ok(batchS1);
 
@@ -732,10 +732,10 @@ test('tab B calling beginSyncBatch or duplicate acknowledgeSyncBatch mid-ack pre
   let ackB;
   let batchC;
   try {
-    const ackAPromise = tabA.getState().acknowledgeSyncBatch(batchS1);
+    ackA = await tabA.getState().acknowledgeSyncBatch(batchS1);
     assert.ok(tabBDuplicateAckPromise);
     assert.ok(tabCBeginPromise);
-    [ackA, ackB, batchC] = await Promise.all([ackAPromise, tabBDuplicateAckPromise, tabCBeginPromise]);
+    [ackB, batchC] = await Promise.all([tabBDuplicateAckPromise, tabCBeginPromise]);
   } finally {
     window.Storage.prototype.setItem = origSetItem;
   }
@@ -785,7 +785,7 @@ test('Web Locks API serializes concurrent beginSyncBatch and mid-ack cross-tab i
 
   const origRemoveItem = window.Storage.prototype.removeItem;
   try {
-    tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+    await tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
     tabB.getState().syncFromStorage();
     tabC.getState().syncFromStorage();
 
@@ -828,9 +828,13 @@ test('Web Locks API serializes concurrent beginSyncBatch and mid-ack cross-tab i
 
 test('stale localStorage cross-tab sync lock from a crashed tab is recovered automatically', async () => {
   const tabA = guestStoreMod.createGuestCartStore();
-  tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  await tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
   window.localStorage.setItem(
     guestStoreMod.GUEST_CART_SYNC_LOCK_KEY,
+    JSON.stringify({ owner: 'crashed-tab', expiresAt: Date.now() - 1000 }),
+  );
+  window.localStorage.setItem(
+    `${guestStoreMod.GUEST_CART_SYNC_LOCK_REQ_PREFIX}crashed-tab`,
     JSON.stringify({ owner: 'crashed-tab', expiresAt: Date.now() - 1000 }),
   );
 
@@ -838,4 +842,179 @@ test('stale localStorage cross-tab sync lock from a crashed tab is recovered aut
   assert.ok(batch);
   assert.deepEqual(batch.entries, [{ variantId: 100, quantity: 2 }]);
   assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_LOCK_KEY), null);
+  assert.equal(window.localStorage.getItem(guestStoreMod.GUEST_CART_SYNC_LOCK_TURN_KEY), null);
+});
+
+test('tab B calling addEntry after tab A reads guest cart during acknowledgeSyncBatch waits on shared lock and preserves new SKU', async () => {
+  const tabA = guestStoreMod.createGuestCartStore();
+  const tabB = guestStoreMod.createGuestCartStore();
+
+  await tabA.getState().replaceEntries([{ variantId: 100, quantity: 2 }]);
+  tabB.getState().syncFromStorage();
+  const batchS1 = await tabA.getState().beginSyncBatch();
+  assert.ok(batchS1);
+
+  const events = [];
+  let tabBAddPromise = null;
+
+  const origGetItem = window.Storage.prototype.getItem;
+  const origRemoveItem = window.Storage.prototype.removeItem;
+  window.Storage.prototype.getItem = function patchedGetItem(key) {
+    const val = origGetItem.call(this, key);
+    // Trigger Tab B's addEntry immediately after Tab A reads guest cart entries inside acknowledgeSyncBatch
+    // and BEFORE Tab A writes the remaining entries.
+    if (key === guestStoreMod.GUEST_CART_STORAGE_KEY && !tabBAddPromise) {
+      events.push('tabA:read-entries');
+      events.push('tabB:add-called');
+      tabBAddPromise = tabB.getState().addEntry(202, 1, 5).then((res) => {
+        events.push('tabB:add-done');
+        return res;
+      });
+    }
+    return val;
+  };
+  window.Storage.prototype.removeItem = function patchedRemoveItem(key) {
+    origRemoveItem.call(this, key);
+    if (key === guestStoreMod.GUEST_CART_STORAGE_KEY) {
+      events.push('tabA:entries-written');
+    }
+  };
+
+  let ackA;
+  let addB;
+  try {
+    ackA = await tabA.getState().acknowledgeSyncBatch(batchS1).then((res) => {
+      events.push('tabA:ack-done');
+      return res;
+    });
+    assert.ok(tabBAddPromise, 'Expected tab B to invoke addEntry between tab A read and write');
+    addB = await tabBAddPromise;
+  } finally {
+    window.Storage.prototype.getItem = origGetItem;
+    window.Storage.prototype.removeItem = origRemoveItem;
+  }
+
+  assert.deepEqual(ackA, { applied: true, remaining: [] });
+  assert.deepEqual(addB, { ok: true });
+  assert.ok(events.indexOf('tabA:read-entries') < events.indexOf('tabB:add-called'));
+  assert.ok(events.indexOf('tabB:add-called') < events.indexOf('tabA:entries-written'));
+  assert.ok(events.indexOf('tabA:ack-done') < events.indexOf('tabB:add-done'));
+  assert.deepEqual(guestStoreMod.readStoredGuestEntries(), [{ variantId: 202, quantity: 1 }]);
+  assert.deepEqual(tabB.getState().entries, [{ variantId: 202, quantity: 1 }]);
+
+  // Also verify addEntry re-reads localStorage under lock so a tab with stale in-memory state
+  // cannot exceed stock when another tab already added units of the same SKU.
+  const tabC = guestStoreMod.createGuestCartStore();
+  assert.deepEqual(await tabA.getState().addEntry(300, 2, 3), { ok: true });
+  // tabC's in-memory entries have NOT received a storage event yet (still stale).
+  const blocked = await tabC.getState().addEntry(300, 2, 3);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'CART_EXCEEDS_STOCK');
+  assert.equal(blocked.currentInCart, 2);
+  assert.deepEqual(
+    guestStoreMod.readStoredGuestEntries(),
+    [{ variantId: 202, quantity: 1 }, { variantId: 300, quantity: 2 }],
+  );
+});
+
+test('Lamport localStorage lock enforces mutual exclusion when two tabs acquire from empty lock state simultaneously', async () => {
+  const listRemainingLockKeys = () => {
+    const keys = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (
+        k === guestStoreMod.GUEST_CART_SYNC_LOCK_KEY ||
+        k === guestStoreMod.GUEST_CART_SYNC_LOCK_TURN_KEY ||
+        (k && k.startsWith(guestStoreMod.GUEST_CART_SYNC_LOCK_REQ_PREFIX))
+      ) {
+        keys.push(k);
+      }
+    }
+    return keys;
+  };
+
+  assert.deepEqual(listRemainingLockKeys(), []);
+
+  let activeInCS = 0;
+  let maxActiveInCS = 0;
+  const events = [];
+  let releaseTabA;
+  const tabABarrier = new Promise((resolve) => { releaseTabA = resolve; });
+  let tabAPromise = null;
+  let tabCPromise = null;
+
+  const origGetItem = window.Storage.prototype.getItem;
+  let emptyLockReadCount = 0;
+  window.Storage.prototype.getItem = function patchedGetItem(key) {
+    const val = origGetItem.call(this, key);
+    if (key === guestStoreMod.GUEST_CART_SYNC_LOCK_KEY && val === null) {
+      emptyLockReadCount += 1;
+      if (emptyLockReadCount === 1) {
+        // Tab B just observed Y === null from an empty lock state.
+        // Before Tab B writes Y := B, Tab C ALSO reads Y === null and Tab A acquires & holds CS!
+        tabCPromise = guestStoreMod.withGuestCartLock(async () => {
+          activeInCS += 1;
+          maxActiveInCS = Math.max(maxActiveInCS, activeInCS);
+          events.push('C:enter');
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          events.push('C:exit');
+          activeInCS -= 1;
+          return 'C';
+        });
+      } else if (emptyLockReadCount === 2) {
+        // Tab C also observed Y === null. Now Tab A reads Y === null, confirms X === A, and enters CS!
+        tabAPromise = guestStoreMod.withGuestCartLock(async () => {
+          activeInCS += 1;
+          maxActiveInCS = Math.max(maxActiveInCS, activeInCS);
+          events.push('A:enter');
+          await tabABarrier;
+          events.push('A:exit');
+          activeInCS -= 1;
+          return 'A';
+        });
+      }
+    }
+    return val;
+  };
+
+  let tabBPromise;
+  try {
+    tabBPromise = guestStoreMod.withGuestCartLock(async () => {
+      activeInCS += 1;
+      maxActiveInCS = Math.max(maxActiveInCS, activeInCS);
+      events.push('B:enter');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      events.push('B:exit');
+      activeInCS -= 1;
+      return 'B';
+    });
+
+    assert.equal(emptyLockReadCount, 3, 'Expected all three tabs (B, C, A) to observe empty lock state');
+    assert.ok(tabAPromise);
+    assert.ok(tabCPromise);
+    // Give Tab B and Tab C time to attempt overwriting Y using their stale empty reads while Tab A holds CS.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(activeInCS, 1);
+    assert.equal(maxActiveInCS, 1);
+    assert.deepEqual(events, ['A:enter']);
+
+    // Release Tab A; Tab B and Tab C must now enter strictly one at a time.
+    releaseTabA();
+    const results = await Promise.all([tabAPromise, tabBPromise, tabCPromise]);
+    assert.deepEqual(results, ['A', 'B', 'C']);
+  } finally {
+    window.Storage.prototype.getItem = origGetItem;
+  }
+
+  assert.equal(activeInCS, 0);
+  assert.equal(maxActiveInCS, 1);
+  assert.equal(events.length, 6);
+  // Every enter must be immediately paired with its own exit (zero overlap).
+  assert.equal(events[0], 'A:enter');
+  assert.equal(events[1], 'A:exit');
+  assert.equal(events[2].split(':')[1], 'enter');
+  assert.equal(events[3], `${events[2].split(':')[0]}:exit`);
+  assert.equal(events[4].split(':')[1], 'enter');
+  assert.equal(events[5], `${events[4].split(':')[0]}:exit`);
+  assert.deepEqual(listRemainingLockKeys(), []);
 });

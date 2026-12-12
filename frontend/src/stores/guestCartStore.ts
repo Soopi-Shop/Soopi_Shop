@@ -6,6 +6,8 @@ export const GUEST_CART_STORAGE_KEY = 'soopi.guest_cart.v1';
 export const GUEST_CART_SYNC_BATCH_KEY = 'soopi.guest_cart_sync_batch.v1';
 export const GUEST_CART_ACKED_SYNC_IDS_KEY = 'soopi.guest_cart_acked_sync_ids.v1';
 export const GUEST_CART_SYNC_LOCK_KEY = 'soopi.guest_cart_sync_lock.v1';
+export const GUEST_CART_SYNC_LOCK_TURN_KEY = 'soopi.guest_cart_sync_lock_turn.v1';
+export const GUEST_CART_SYNC_LOCK_REQ_PREFIX = 'soopi.guest_cart_sync_lock_req.v1.';
 const MAX_ACKED_SYNC_IDS = 20;
 const SYNC_LOCK_TTL_MS = 5_000;
 const SYNC_LOCK_RETRY_MS = 10;
@@ -162,7 +164,7 @@ interface StorageLockRecord {
   expiresAt: number;
 }
 
-type LockAcquireStatus = 'acquired' | 'busy' | 'unavailable';
+type LamportAcquireStatus = 'acquired' | 'unavailable' | 'timeout';
 
 let lockOwnerSeq = 0;
 let inProcessFallbackChain: Promise<void> = Promise.resolve();
@@ -171,6 +173,10 @@ const localLockReleaseListeners = new Set<() => void>();
 function createLockOwner(): string {
   lockOwnerSeq += 1;
   return `${createSyncId()}-${lockOwnerSeq}`;
+}
+
+function reqKey(owner: string): string {
+  return `${GUEST_CART_SYNC_LOCK_REQ_PREFIX}${owner}`;
 }
 
 function getWebLocks(): WebLockManagerLike | null {
@@ -185,10 +191,10 @@ function getWebLocks(): WebLockManagerLike | null {
   return null;
 }
 
-function readStorageLock(): StorageLockRecord | null {
+function readLockRecord(key: string): StorageLockRecord | null {
   if (!hasLocalStorage()) return null;
   try {
-    const raw = window.localStorage.getItem(GUEST_CART_SYNC_LOCK_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { owner?: unknown; expiresAt?: unknown };
     if (
@@ -206,22 +212,33 @@ function readStorageLock(): StorageLockRecord | null {
   }
 }
 
-function tryAcquireStorageLock(owner: string): LockAcquireStatus {
-  if (!hasLocalStorage()) return 'unavailable';
-  const now = Date.now();
-  const existing = readStorageLock();
-  if (existing && existing.expiresAt > now && existing.owner !== owner) {
-    return 'busy';
+function readValidLockRecord(key: string): StorageLockRecord | null {
+  const record = readLockRecord(key);
+  if (!record || record.expiresAt <= Date.now()) {
+    return null;
   }
+  return record;
+}
+
+function writeLockRecord(key: string, owner: string): boolean {
+  if (!hasLocalStorage()) return false;
   try {
     window.localStorage.setItem(
-      GUEST_CART_SYNC_LOCK_KEY,
-      JSON.stringify({ owner, expiresAt: now + SYNC_LOCK_TTL_MS }),
+      key,
+      JSON.stringify({ owner, expiresAt: Date.now() + SYNC_LOCK_TTL_MS }),
     );
-    const confirmed = readStorageLock();
-    return confirmed !== null && confirmed.owner === owner ? 'acquired' : 'busy';
+    return true;
   } catch {
-    return 'unavailable';
+    return false;
+  }
+}
+
+function removeKeyQuietly(key: string) {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage removal errors; TTL guarantees recovery.
   }
 }
 
@@ -233,21 +250,31 @@ function notifyLocalLockReleased() {
   }
 }
 
-function releaseStorageLock(owner: string) {
-  if (!hasLocalStorage()) {
-    notifyLocalLockReleased();
-    return;
-  }
+function hasOtherActiveRequest(selfOwner: string): boolean {
+  if (!hasLocalStorage()) return false;
+  const selfKey = reqKey(selfOwner);
+  const now = Date.now();
   try {
-    const existing = readStorageLock();
-    if (existing && existing.owner === owner) {
-      window.localStorage.removeItem(GUEST_CART_SYNC_LOCK_KEY);
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(GUEST_CART_SYNC_LOCK_REQ_PREFIX) && key !== selfKey) {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) {
+      const record = readLockRecord(key);
+      if (record && record.expiresAt > now) {
+        return true;
+      }
+      if (record && record.expiresAt <= now) {
+        removeKeyQuietly(key);
+      }
     }
   } catch {
-    // Ignore storage removal errors; lock TTL guarantees eventual release.
-  } finally {
-    notifyLocalLockReleased();
+    return false;
   }
+  return false;
 }
 
 function waitForStorageLockRelease(delayMs: number): Promise<void> {
@@ -264,7 +291,12 @@ function waitForStorageLockRelease(delayMs: number): Promise<void> {
       resolve();
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === GUEST_CART_SYNC_LOCK_KEY) {
+      if (
+        event.key === null ||
+        event.key === GUEST_CART_SYNC_LOCK_KEY ||
+        event.key === GUEST_CART_SYNC_LOCK_TURN_KEY ||
+        event.key.startsWith(GUEST_CART_SYNC_LOCK_REQ_PREFIX)
+      ) {
         finish();
       }
     };
@@ -276,7 +308,93 @@ function waitForStorageLockRelease(delayMs: number): Promise<void> {
   });
 }
 
-async function withInProcessLock<T>(task: () => T): Promise<T> {
+/**
+ * Lamport's Fast Mutual Exclusion Algorithm over atomic single-key `localStorage` registers
+ * (`X` = `GUEST_CART_SYNC_LOCK_TURN_KEY`, `Y` = `GUEST_CART_SYNC_LOCK_KEY`, `b[i]` = `GUEST_CART_SYNC_LOCK_REQ_PREFIX + owner`).
+ * Guarantees mutual exclusion across tabs using only atomic read/write (no CAS required), even when
+ * two tabs simultaneously read an empty lock state and interleave arbitrarily.
+ */
+async function acquireLamportStorageLock(owner: string, deadline: number): Promise<LamportAcquireStatus> {
+  const myReqKey = reqKey(owner);
+  while (Date.now() < deadline) {
+    // Step 1: b[owner] := true
+    if (!writeLockRecord(myReqKey, owner)) {
+      return 'unavailable';
+    }
+    // Step 2: X := owner
+    if (!writeLockRecord(GUEST_CART_SYNC_LOCK_TURN_KEY, owner)) {
+      removeKeyQuietly(myReqKey);
+      notifyLocalLockReleased();
+      return 'unavailable';
+    }
+    // Step 3: if Y != 0, back off and wait until Y clears
+    const yBefore = readValidLockRecord(GUEST_CART_SYNC_LOCK_KEY);
+    if (yBefore !== null && yBefore.owner !== owner) {
+      removeKeyQuietly(myReqKey);
+      notifyLocalLockReleased();
+      await waitForStorageLockRelease(SYNC_LOCK_RETRY_MS);
+      continue;
+    }
+    // Step 4: Y := owner
+    if (!writeLockRecord(GUEST_CART_SYNC_LOCK_KEY, owner)) {
+      removeKeyQuietly(myReqKey);
+      notifyLocalLockReleased();
+      return 'unavailable';
+    }
+    // Step 5 (Fast path): if X == owner, no other tab wrote X after us -> exclusive lock acquired.
+    const xAfter = readValidLockRecord(GUEST_CART_SYNC_LOCK_TURN_KEY);
+    if (xAfter !== null && xAfter.owner === owner) {
+      return 'acquired';
+    }
+    // Step 6 (Slow path — contention detected): clear b[owner] and wait for all other active b[j].
+    removeKeyQuietly(myReqKey);
+    notifyLocalLockReleased();
+
+    while (Date.now() < deadline && hasOtherActiveRequest(owner)) {
+      await waitForStorageLockRelease(SYNC_LOCK_RETRY_MS);
+    }
+    if (hasOtherActiveRequest(owner)) {
+      return 'timeout';
+    }
+
+    // Step 7: if we still own Y after all competing b[j] cleared, refresh TTL and enter CS.
+    const yAfter = readValidLockRecord(GUEST_CART_SYNC_LOCK_KEY);
+    if (yAfter !== null && yAfter.owner === owner) {
+      writeLockRecord(GUEST_CART_SYNC_LOCK_KEY, owner);
+      return 'acquired';
+    }
+
+    // Another contender won Y (or already finished and cleared Y).
+    const yWait = readValidLockRecord(GUEST_CART_SYNC_LOCK_KEY);
+    if (yWait !== null && yWait.owner !== owner) {
+      await waitForStorageLockRelease(SYNC_LOCK_RETRY_MS);
+    }
+  }
+  return 'timeout';
+}
+
+function releaseLamportStorageLock(owner: string) {
+  try {
+    if (hasLocalStorage()) {
+      // Clear Y before clearing b[owner] so any slow-path tab waiting on b[owner] observes the final Y state.
+      const currentY = readLockRecord(GUEST_CART_SYNC_LOCK_KEY);
+      if (currentY && currentY.owner === owner) {
+        window.localStorage.removeItem(GUEST_CART_SYNC_LOCK_KEY);
+      }
+      window.localStorage.removeItem(reqKey(owner));
+      const currentX = readLockRecord(GUEST_CART_SYNC_LOCK_TURN_KEY);
+      if (currentX && currentX.owner === owner) {
+        window.localStorage.removeItem(GUEST_CART_SYNC_LOCK_TURN_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage removal errors; lock TTL guarantees eventual recovery.
+  } finally {
+    notifyLocalLockReleased();
+  }
+}
+
+async function withInProcessLock<T>(task: () => Promise<T> | T): Promise<T> {
   const prev = inProcessFallbackChain;
   let release!: () => void;
   inProcessFallbackChain = new Promise<void>((resolve) => {
@@ -284,66 +402,56 @@ async function withInProcessLock<T>(task: () => T): Promise<T> {
   });
   await prev;
   try {
-    return task();
+    return await task();
   } finally {
     release();
   }
 }
 
 /**
- * Serializes cross-tab guest cart sync batch creation (`beginSyncBatch`) and acknowledgment
- * (`acknowledgeSyncBatch`) under one shared lock so no tab can read intermediate localStorage
- * writes (e.g. an acked syncId paired with un-decremented entries) or generate duplicate syncIds.
+ * Serializes all cross-tab guest cart mutations (`addEntry`, `setEntryQuantity`, `removeEntry`,
+ * `pruneVariants`, `replaceEntries`, `clear`) and sync transitions (`beginSyncBatch`,
+ * `acknowledgeSyncBatch`) under one shared lock.
  *
- * Uses the browser Web Locks API (`navigator.locks`) when available and falls back to a
- * lease-based `localStorage` mutex (`GUEST_CART_SYNC_LOCK_KEY`) in non-secure / JSDOM environments.
+ * Uses the browser Web Locks API (`navigator.locks`) when available, and falls back to Lamport's
+ * Fast Mutual Exclusion Algorithm over `localStorage` registers (with lease TTL recovery) when
+ * Web Locks is unavailable (e.g. non-secure HTTP or JSDOM).
  */
-async function withCrossTabSyncLock<T>(task: () => T): Promise<T> {
+export async function withGuestCartLock<T>(task: () => Promise<T> | T): Promise<T> {
   const webLocks = getWebLocks();
   if (webLocks) {
     let taskEntered = false;
     try {
-      return await webLocks.request(GUEST_CART_SYNC_LOCK_KEY, () => {
+      return await webLocks.request(GUEST_CART_SYNC_LOCK_KEY, async () => {
         taskEntered = true;
-        return task();
+        return await task();
       });
     } catch (err) {
       if (taskEntered) {
         throw err;
       }
-      // Fall back to localStorage lock if Web Locks is unavailable in this context (e.g. SecurityError).
+      // Fall back to Lamport localStorage lock if Web Locks is unavailable in this context (e.g. SecurityError).
     }
+  }
+
+  if (!hasLocalStorage()) {
+    return withInProcessLock(task);
   }
 
   const owner = createLockOwner();
   const deadline = Date.now() + SYNC_LOCK_MAX_WAIT_MS;
-  while (Date.now() < deadline) {
-    const status = tryAcquireStorageLock(owner);
-    if (status === 'acquired') {
-      try {
-        return task();
-      } finally {
-        releaseStorageLock(owner);
-      }
-    }
-    if (status === 'unavailable') {
-      return withInProcessLock(task);
-    }
-    await waitForStorageLockRelease(SYNC_LOCK_RETRY_MS);
-  }
-
-  const finalStatus = tryAcquireStorageLock(owner);
-  if (finalStatus === 'acquired') {
-    try {
-      return task();
-    } finally {
-      releaseStorageLock(owner);
-    }
-  }
-  if (finalStatus === 'unavailable') {
+  const status = await acquireLamportStorageLock(owner, deadline);
+  if (status === 'unavailable') {
     return withInProcessLock(task);
   }
-  throw new Error('Không thể đồng bộ giỏ hàng do tab khác đang giữ khóa quá lâu. Vui lòng thử lại.');
+  if (status === 'timeout') {
+    throw new Error('Không thể đồng bộ giỏ hàng do tab khác đang giữ khóa quá lâu. Vui lòng thử lại.');
+  }
+  try {
+    return await task();
+  } finally {
+    releaseLamportStorageLock(owner);
+  }
 }
 
 function mergeWarnings(existing: CartWarning[], incoming: CartWarning[]): CartWarning[] {
@@ -390,11 +498,11 @@ interface GuestCartState {
   syncFailed: boolean;
   syncError: ParsedCartError | null;
   persistentWarnings: CartWarning[];
-  addEntry: (variantId: number, quantity: number, availableStock: number) => GuestMutationResult;
-  setEntryQuantity: (variantId: number, quantity: number, availableStock?: number) => GuestMutationResult;
-  removeEntry: (variantId: number) => void;
-  pruneVariants: (variantIds: number[], warnings?: CartWarning[]) => void;
-  replaceEntries: (entries: GuestCartEntry[]) => void;
+  addEntry: (variantId: number, quantity: number, availableStock: number) => Promise<GuestMutationResult>;
+  setEntryQuantity: (variantId: number, quantity: number, availableStock?: number) => Promise<GuestMutationResult>;
+  removeEntry: (variantId: number) => Promise<void>;
+  pruneVariants: (variantIds: number[], warnings?: CartWarning[]) => Promise<void>;
+  replaceEntries: (entries: GuestCartEntry[]) => Promise<void>;
   syncFromStorage: () => void;
   beginSyncBatch: () => Promise<PendingSyncBatch | null>;
   acknowledgeSyncBatch: (batch: PendingSyncBatch, warnings?: CartWarning[]) => Promise<AcknowledgeSyncResult>;
@@ -402,7 +510,7 @@ interface GuestCartState {
   setSyncState: (syncing: boolean, syncFailed?: boolean) => void;
   setPersistentWarnings: (warnings: CartWarning[]) => void;
   clearPersistentWarnings: () => void;
-  clear: () => void;
+  clear: () => Promise<void>;
 }
 
 export const createGuestCartStore = () => create<GuestCartState>((set, get) => ({
@@ -414,47 +522,51 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
   syncError: null,
   persistentWarnings: [],
 
-  addEntry: (variantId, quantity, availableStock) => {
+  addEntry: async (variantId, quantity, availableStock) => {
     if (!Number.isInteger(variantId) || variantId <= 0 || !Number.isInteger(quantity) || quantity <= 0) {
       return { ok: false, code: 'VALIDATION_ERROR', message: 'Số lượng phải là số nguyên lớn hơn 0.' };
     }
     if (availableStock <= 0) {
       return { ok: false, code: 'CART_EXCEEDS_STOCK', availableStock: 0, message: 'Sản phẩm hiện đã hết hàng.' };
     }
-    const current = get().entries;
-    const existing = current.find((item) => item.variantId === variantId);
-    if (!existing && current.length >= MAX_CART_ITEMS) {
-      return {
-        ok: false,
-        code: 'CART_LIMIT_EXCEEDED',
-        message: `Giỏ hàng chỉ chứa tối đa ${MAX_CART_ITEMS} loại sản phẩm.`,
-      };
-    }
-    const existingQty = existing?.quantity ?? 0;
-    const nextQuantity = existingQty + quantity;
-    if (nextQuantity > availableStock) {
-      const message = existingQty >= availableStock
-        ? `Bạn đã có tối đa ${availableStock} sản phẩm này trong giỏ (kho chỉ còn ${availableStock}).`
-        : existingQty > 0
-          ? `Bạn đang có ${existingQty} sản phẩm trong giỏ; kho chỉ còn tối đa ${availableStock} sản phẩm.`
-          : `Chỉ còn ${availableStock} sản phẩm trong kho.`;
-      return {
-        ok: false,
-        code: 'CART_EXCEEDS_STOCK',
-        availableStock,
-        currentInCart: existingQty,
-        message,
-      };
-    }
-    const next = existing
-      ? current.map((item) => (item.variantId === variantId ? { ...item, quantity: nextQuantity } : item))
-      : [...current, { variantId, quantity }];
-    writeStoredEntries(next);
-    set({ entries: next, syncFailed: false, syncError: null });
-    return { ok: true };
+    return withGuestCartLock(() => {
+      const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+      const existing = current.find((item) => item.variantId === variantId);
+      if (!existing && current.length >= MAX_CART_ITEMS) {
+        set({ entries: current });
+        return {
+          ok: false,
+          code: 'CART_LIMIT_EXCEEDED',
+          message: `Giỏ hàng chỉ chứa tối đa ${MAX_CART_ITEMS} loại sản phẩm.`,
+        };
+      }
+      const existingQty = existing?.quantity ?? 0;
+      const nextQuantity = existingQty + quantity;
+      if (nextQuantity > availableStock) {
+        set({ entries: current });
+        const message = existingQty >= availableStock
+          ? `Bạn đã có tối đa ${availableStock} sản phẩm này trong giỏ (kho chỉ còn ${availableStock}).`
+          : existingQty > 0
+            ? `Bạn đang có ${existingQty} sản phẩm trong giỏ; kho chỉ còn tối đa ${availableStock} sản phẩm.`
+            : `Chỉ còn ${availableStock} sản phẩm trong kho.`;
+        return {
+          ok: false,
+          code: 'CART_EXCEEDS_STOCK',
+          availableStock,
+          currentInCart: existingQty,
+          message,
+        };
+      }
+      const next = existing
+        ? current.map((item) => (item.variantId === variantId ? { ...item, quantity: nextQuantity } : item))
+        : [...current, { variantId, quantity }];
+      writeStoredEntries(next);
+      set({ entries: next, syncFailed: false, syncError: null });
+      return { ok: true };
+    });
   },
 
-  setEntryQuantity: (variantId, quantity, availableStock) => {
+  setEntryQuantity: async (variantId, quantity, availableStock) => {
     if (!Number.isInteger(quantity) || quantity <= 0) {
       return { ok: false, code: 'VALIDATION_ERROR', message: 'Số lượng phải là số nguyên lớn hơn 0.' };
     }
@@ -469,49 +581,59 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
         message: `Chỉ còn ${availableStock} sản phẩm trong kho.`,
       };
     }
-    const current = get().entries;
-    if (!current.some((item) => item.variantId === variantId)) {
-      return { ok: false, code: 'CART_ITEM_NOT_FOUND', message: 'Sản phẩm không còn trong giỏ hàng.' };
-    }
-    const next = current.map((item) => (item.variantId === variantId ? { ...item, quantity } : item));
-    writeStoredEntries(next);
-    set({ entries: next, syncFailed: false, syncError: null });
-    return { ok: true };
+    return withGuestCartLock(() => {
+      const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+      if (!current.some((item) => item.variantId === variantId)) {
+        set({ entries: current });
+        return { ok: false, code: 'CART_ITEM_NOT_FOUND', message: 'Sản phẩm không còn trong giỏ hàng.' };
+      }
+      const next = current.map((item) => (item.variantId === variantId ? { ...item, quantity } : item));
+      writeStoredEntries(next);
+      set({ entries: next, syncFailed: false, syncError: null });
+      return { ok: true };
+    });
   },
 
-  removeEntry: (variantId) => {
-    const next = get().entries.filter((item) => item.variantId !== variantId);
-    writeStoredEntries(next);
-    if (next.length === 0 && !get().syncing) {
-      writeStoredPendingSyncBatch(null);
-      set({ entries: next, pendingSyncBatch: null, syncFailed: false, syncError: null });
-      return;
-    }
-    set({ entries: next });
+  removeEntry: async (variantId) => {
+    await withGuestCartLock(() => {
+      const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+      const next = current.filter((item) => item.variantId !== variantId);
+      writeStoredEntries(next);
+      if (next.length === 0 && !get().syncing) {
+        writeStoredPendingSyncBatch(null);
+        set({ entries: next, pendingSyncBatch: null, syncFailed: false, syncError: null });
+        return;
+      }
+      set({ entries: next });
+    });
   },
 
-  pruneVariants: (variantIds, warnings = []) => {
+  pruneVariants: async (variantIds, warnings = []) => {
     if (variantIds.length === 0) return;
-    const drop = new Set(variantIds);
-    const current = get().entries;
-    const next = current.filter((item) => !drop.has(item.variantId));
-    if (next.length === current.length) return;
-    writeStoredEntries(next);
-    if (next.length === 0 && !get().syncing) {
-      writeStoredPendingSyncBatch(null);
-    }
-    set((state) => ({
-      entries: next,
-      pendingSyncBatch: next.length === 0 && !state.syncing ? null : state.pendingSyncBatch,
-      persistentWarnings: warnings.length > 0 ? mergeWarnings(state.persistentWarnings, warnings) : state.persistentWarnings,
-    }));
+    await withGuestCartLock(() => {
+      const drop = new Set(variantIds);
+      const current = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
+      const next = current.filter((item) => !drop.has(item.variantId));
+      if (next.length === current.length) return;
+      writeStoredEntries(next);
+      if (next.length === 0 && !get().syncing) {
+        writeStoredPendingSyncBatch(null);
+      }
+      set((state) => ({
+        entries: next,
+        pendingSyncBatch: next.length === 0 && !state.syncing ? null : state.pendingSyncBatch,
+        persistentWarnings: warnings.length > 0 ? mergeWarnings(state.persistentWarnings, warnings) : state.persistentWarnings,
+      }));
+    });
   },
 
-  replaceEntries: (entries) => {
-    const normalized = normalizeEntries(entries);
-    writeStoredEntries(normalized);
-    writeStoredPendingSyncBatch(null);
-    set({ entries: normalized, pendingSyncBatch: null, syncing: false, syncFailed: false, syncError: null });
+  replaceEntries: async (entries) => {
+    await withGuestCartLock(() => {
+      const normalized = normalizeEntries(entries);
+      writeStoredEntries(normalized);
+      writeStoredPendingSyncBatch(null);
+      set({ entries: normalized, pendingSyncBatch: null, syncing: false, syncFailed: false, syncError: null });
+    });
   },
 
   syncFromStorage: () => {
@@ -531,7 +653,7 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
     if (get().syncing) {
       return null;
     }
-    return withCrossTabSyncLock(() => {
+    return withGuestCartLock(() => {
       if (get().syncing) {
         return null;
       }
@@ -573,7 +695,7 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
   },
 
   acknowledgeSyncBatch: async (batch, warnings = []) => {
-    return withCrossTabSyncLock(() => {
+    return withGuestCartLock(() => {
       // Re-read localStorage under the shared cross-tab lock so concurrent cross-tab edits,
       // batch creations, and acknowledgments observe a consistent snapshot.
       const latestEntries = hasLocalStorage() ? readStoredGuestEntries() : get().entries;
@@ -637,17 +759,19 @@ export const createGuestCartStore = () => create<GuestCartState>((set, get) => (
     set({ persistentWarnings: [] });
   },
 
-  clear: () => {
-    writeStoredEntries([]);
-    writeStoredPendingSyncBatch(null);
-    writeStoredAckedSyncIds([]);
-    set({
-      entries: [],
-      pendingSyncBatch: null,
-      ackedSyncIds: [],
-      syncing: false,
-      syncFailed: false,
-      syncError: null,
+  clear: async () => {
+    await withGuestCartLock(() => {
+      writeStoredEntries([]);
+      writeStoredPendingSyncBatch(null);
+      writeStoredAckedSyncIds([]);
+      set({
+        entries: [],
+        pendingSyncBatch: null,
+        ackedSyncIds: [],
+        syncing: false,
+        syncFailed: false,
+        syncError: null,
+      });
     });
   },
 }));

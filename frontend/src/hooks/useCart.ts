@@ -195,12 +195,12 @@ export function useCart() {
     if (deadIds.length > 0) {
       const deadSet = new Set(deadIds);
       const removalWarnings = guestQuery.data.warnings.filter((w) => deadSet.has(w.variantId));
-      pruneGuestVariants(deadIds, removalWarnings.length > 0 ? removalWarnings : [{
+      void pruneGuestVariants(deadIds, removalWarnings.length > 0 ? removalWarnings : [{
         variantId: deadIds[0],
         code: 'CART_ITEM_INACTIVE',
         message: 'Một số sản phẩm trong giỏ tạm đã ngừng kinh doanh hoặc không còn tồn tại và đã được gỡ khỏi giỏ.',
         availableStock: 0,
-      }]);
+      }]).catch(() => {});
     }
   }, [isLoaded, isSignedIn, guestQuery.data, guestQuery.isPlaceholderData, guestEntries, pruneGuestVariants]);
 
@@ -288,20 +288,29 @@ export function useCart() {
         inFlightRef.current = false;
       }
     }
-    const stock = knownStock ?? cart.items.find((item) => item.variantId === variantId)?.availableStock ?? 0;
-    const result = addGuestEntry(variantId, quantity, stock);
-    if (!result.ok) {
-      const error: ParsedCartError = {
-        code: result.code ?? 'VALIDATION_ERROR',
-        message: result.message ?? 'Không thể thêm sản phẩm vào giỏ hàng.',
-        availableStock: result.availableStock ?? null,
-        currentInCart: result.currentInCart ?? null,
-      };
-      setActionError(error);
-      return { ok: false, error };
+    inFlightRef.current = true;
+    try {
+      const stock = knownStock ?? cart.items.find((item) => item.variantId === variantId)?.availableStock ?? 0;
+      const result = await addGuestEntry(variantId, quantity, stock);
+      if (!result.ok) {
+        const error: ParsedCartError = {
+          code: result.code ?? 'VALIDATION_ERROR',
+          message: result.message ?? 'Không thể thêm sản phẩm vào giỏ hàng.',
+          availableStock: result.availableStock ?? null,
+          currentInCart: result.currentInCart ?? null,
+        };
+        setActionError(error);
+        return { ok: false, error };
+      }
+      setDismissedWarnings(false);
+      return { ok: true };
+    } catch (err) {
+      const parsed = parseCartError(err);
+      setActionError(parsed);
+      return { ok: false, error: parsed };
+    } finally {
+      inFlightRef.current = false;
     }
-    setDismissedWarnings(false);
-    return { ok: true };
   }
 
   async function changeQuantity(cartItemId: number, variantId: number, quantity: number, knownStock?: number): Promise<CartActionOutcome> {
@@ -334,18 +343,27 @@ export function useCart() {
         inFlightRef.current = false;
       }
     }
-    const result = setGuestQuantity(variantId, quantity, knownStock);
-    if (!result.ok) {
-      const error: ParsedCartError = {
-        code: result.code ?? 'VALIDATION_ERROR',
-        message: result.message ?? 'Không thể cập nhật số lượng.',
-        availableStock: result.availableStock ?? null,
-      };
-      setActionError(error);
-      return { ok: false, error };
+    inFlightRef.current = true;
+    try {
+      const result = await setGuestQuantity(variantId, quantity, knownStock);
+      if (!result.ok) {
+        const error: ParsedCartError = {
+          code: result.code ?? 'VALIDATION_ERROR',
+          message: result.message ?? 'Không thể cập nhật số lượng.',
+          availableStock: result.availableStock ?? null,
+        };
+        setActionError(error);
+        return { ok: false, error };
+      }
+      setDismissedWarnings(false);
+      return { ok: true };
+    } catch (err) {
+      const parsed = parseCartError(err);
+      setActionError(parsed);
+      return { ok: false, error: parsed };
+    } finally {
+      inFlightRef.current = false;
     }
-    setDismissedWarnings(false);
-    return { ok: true };
   }
 
   async function removeItem(cartItemId: number, variantId: number): Promise<CartActionOutcome> {
@@ -370,8 +388,17 @@ export function useCart() {
         inFlightRef.current = false;
       }
     }
-    removeGuestEntry(variantId);
-    return { ok: true };
+    inFlightRef.current = true;
+    try {
+      await removeGuestEntry(variantId);
+      return { ok: true };
+    } catch (err) {
+      const parsed = parseCartError(err);
+      setActionError(parsed);
+      return { ok: false, error: parsed };
+    } finally {
+      inFlightRef.current = false;
+    }
   }
 
   const warnings = useMemo<CartWarning[]>(() => {
