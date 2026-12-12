@@ -106,6 +106,27 @@ class InventoryServiceTest {
     }
 
     @Test
+    void stockInDoesNotReopenProductWhenVariantIsInactive() {
+        LockedVariant locked = new LockedVariant(
+                12L, 102L, "Inactive Variant Product", "OUT_OF_STOCK", "CPU", "AMD",
+                "AMD-OFF", "Tray", 0, 5, false, new BigDecimal("5000000"));
+        when(repository.lockVariantForUpdate(12L)).thenReturn(Optional.of(locked));
+        when(repository.insertTransaction(eq(12L), isNull(), eq("STOCK_IN"), eq(0), eq(5), eq(5), eq("Nhập kho bổ sung"), eq(7L)))
+                .thenReturn(504L);
+        when(repository.findSkuById(12L)).thenReturn(Optional.of(new InventorySkuItem(
+                12L, 102L, "Inactive Variant Product", "OUT_OF_STOCK", "CPU", "AMD",
+                "AMD-OFF", "Tray", 5, 5, false, true, false, new BigDecimal("5000000"), OffsetDateTime.now())));
+        when(repository.findTransactionById(504L)).thenReturn(Optional.of(new InventoryTransactionView(
+                504L, 12L, "AMD-OFF", "Inactive Variant Product", "Tray", null,
+                "STOCK_IN", 0, 5, 5, "Nhập kho bổ sung", 7L, "Staff One", "staff@soopi.vn", OffsetDateTime.now())));
+
+        StockMutationResult result = service.stockIn("staff_1", new StockInRequest(12L, 5, null));
+
+        assertFalse(result.productReopened());
+        verify(repository, never()).reopenProductIfOutOfStock(anyLong());
+    }
+
+    @Test
     void adjustStockRejectsNegativeResultAndZeroChangeAndBlankReason() {
         BusinessException zeroEx = assertThrows(BusinessException.class,
                 () -> service.adjustStock("staff_1", new StockAdjustmentRequest(10L, 0, "Kiểm kê")));
@@ -147,5 +168,44 @@ class InventoryServiceTest {
         assertEquals(3, result.sku().stockQuantity());
         assertEquals(-2, result.transaction().quantityChange());
         verify(repository).updateVariantStock(10L, 3);
+        verify(repository, never()).markProductOutOfStockIfNoActiveStock(anyLong());
+    }
+
+    @Test
+    void adjustStockToZeroMarksProductOutOfStockAndPositiveAdjustReopens() {
+        LockedVariant activeToZero = new LockedVariant(
+                10L, 100L, "AMD Ryzen 7 7800X3D", "ACTIVE", "CPU", "AMD",
+                "AMD-7800X3D", "Box", 2, 5, true, new BigDecimal("9900000"));
+        when(repository.lockVariantForUpdate(10L)).thenReturn(Optional.of(activeToZero));
+        when(repository.insertTransaction(eq(10L), isNull(), eq("ADJUSTMENT"), eq(2), eq(-2), eq(0), eq("Hỏng toàn bộ"), eq(7L)))
+                .thenReturn(505L);
+        when(repository.findSkuById(10L)).thenReturn(Optional.of(new InventorySkuItem(
+                10L, 100L, "AMD Ryzen 7 7800X3D", "OUT_OF_STOCK", "CPU", "AMD",
+                "AMD-7800X3D", "Box", 0, 5, true, true, true, new BigDecimal("9900000"), OffsetDateTime.now())));
+        when(repository.findTransactionById(505L)).thenReturn(Optional.of(new InventoryTransactionView(
+                505L, 10L, "AMD-7800X3D", "AMD Ryzen 7 7800X3D", "Box", null,
+                "ADJUSTMENT", 2, -2, 0, "Hỏng toàn bộ", 7L, "Staff One", "staff@soopi.vn", OffsetDateTime.now())));
+
+        StockMutationResult zeroRes = service.adjustStock("staff_1", new StockAdjustmentRequest(10L, -2, "Hỏng toàn bộ"));
+        assertEquals(0, zeroRes.sku().stockQuantity());
+        verify(repository).markProductOutOfStockIfNoActiveStock(100L);
+
+        LockedVariant oosToPositive = new LockedVariant(
+                10L, 100L, "AMD Ryzen 7 7800X3D", "OUT_OF_STOCK", "CPU", "AMD",
+                "AMD-7800X3D", "Box", 0, 5, true, new BigDecimal("9900000"));
+        when(repository.lockVariantForUpdate(10L)).thenReturn(Optional.of(oosToPositive));
+        when(repository.reopenProductIfOutOfStock(100L)).thenReturn(true);
+        when(repository.insertTransaction(eq(10L), isNull(), eq("ADJUSTMENT"), eq(0), eq(3), eq(3), eq("Tìm thấy hàng tồn"), eq(7L)))
+                .thenReturn(506L);
+        when(repository.findSkuById(10L)).thenReturn(Optional.of(new InventorySkuItem(
+                10L, 100L, "AMD Ryzen 7 7800X3D", "ACTIVE", "CPU", "AMD",
+                "AMD-7800X3D", "Box", 3, 5, true, true, false, new BigDecimal("9900000"), OffsetDateTime.now())));
+        when(repository.findTransactionById(506L)).thenReturn(Optional.of(new InventoryTransactionView(
+                506L, 10L, "AMD-7800X3D", "AMD Ryzen 7 7800X3D", "Box", null,
+                "ADJUSTMENT", 0, 3, 3, "Tìm thấy hàng tồn", 7L, "Staff One", "staff@soopi.vn", OffsetDateTime.now())));
+
+        StockMutationResult reopenRes = service.adjustStock("staff_1", new StockAdjustmentRequest(10L, 3, "Tìm thấy hàng tồn"));
+        assertTrue(reopenRes.productReopened());
+        verify(repository).reopenProductIfOutOfStock(100L);
     }
 }

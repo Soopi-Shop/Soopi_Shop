@@ -46,9 +46,11 @@ public class InventoryService {
         validatePagination(page, size);
         StockStatusFilter filter = parseStockFilter(stockFilterRaw);
 
-        List<InventorySkuItem> items = repository.findSkus(query, filter, activeOnly, page, size);
-        long total = repository.countSkus(query, filter, activeOnly);
-        StockSummaryCounts summary = repository.countSummary(query, activeOnly);
+        StockSummaryCounts summary = repository.countSkuMetrics(query, filter, activeOnly);
+        long total = summary.filteredCount();
+        List<InventorySkuItem> items = total == 0
+                ? List.of()
+                : repository.findSkus(query, filter, activeOnly, page, size);
         long totalPages = total == 0 ? 0 : (total + size - 1) / size;
 
         return new InventorySkuPage(
@@ -83,7 +85,7 @@ public class InventoryService {
 
         repository.updateVariantStock(locked.variantId(), after);
         boolean productReopened = false;
-        if (after > 0 && "OUT_OF_STOCK".equals(locked.productStatus())) {
+        if (after > 0 && locked.active() && "OUT_OF_STOCK".equals(locked.productStatus())) {
             productReopened = repository.reopenProductIfOutOfStock(locked.productId());
         }
 
@@ -144,6 +146,13 @@ public class InventoryService {
 
         repository.updateVariantStock(locked.variantId(), after);
 
+        boolean productReopened = false;
+        if (after > 0 && locked.active() && "OUT_OF_STOCK".equals(locked.productStatus())) {
+            productReopened = repository.reopenProductIfOutOfStock(locked.productId());
+        } else if (after == 0 && "ACTIVE".equals(locked.productStatus())) {
+            repository.markProductOutOfStockIfNoActiveStock(locked.productId());
+        }
+
         long txId = repository.insertTransaction(
                 locked.variantId(),
                 null,
@@ -160,7 +169,7 @@ public class InventoryService {
         InventoryTransactionView tx = repository.findTransactionById(txId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.SYS_INTERNAL_ERROR));
 
-        return new StockMutationResult(updatedSku, tx, false);
+        return new StockMutationResult(updatedSku, tx, productReopened);
     }
 
     @Transactional(readOnly = true)

@@ -156,8 +156,8 @@ export function AdminInventory() {
   function handleStockInSubmit(e: FormEvent) {
     e.preventDefault();
     const qty = Number(stockInQty);
-    if (!Number.isInteger(qty) || qty < 1) {
-      setModalError('Số lượng nhập kho phải là số nguyên >= 1.');
+    if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
+      setModalError('Số lượng nhập kho phải là số nguyên từ 1 đến 100.000.');
       return;
     }
     setModalError(null);
@@ -168,8 +168,8 @@ export function AdminInventory() {
     e.preventDefault();
     if (!adjustTarget) return;
     const delta = Number(adjustChange);
-    if (!Number.isInteger(delta) || delta === 0) {
-      setModalError('Số lượng điều chỉnh phải là số nguyên khác 0.');
+    if (!Number.isInteger(delta) || delta === 0 || delta < -100000 || delta > 100000) {
+      setModalError('Số lượng điều chỉnh phải là số nguyên trong khoảng -100.000 đến 100.000 và khác 0.');
       return;
     }
     if (adjustTarget.stockQuantity + delta < 0) {
@@ -601,6 +601,8 @@ export function AdminInventory() {
               </label>
               <input
                 type="number"
+                min={-100000}
+                max={100000}
                 value={adjustChange}
                 onChange={(e) => setAdjustChange(e.target.value)}
                 className="w-full rounded border border-gray-300 px-3 py-1.5 text-sm"

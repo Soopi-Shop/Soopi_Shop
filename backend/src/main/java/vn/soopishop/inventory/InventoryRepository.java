@@ -40,7 +40,7 @@ public class InventoryRepository {
     ) {
     }
 
-    public record StockSummaryCounts(long lowStockCount, long outOfStockCount) {
+    public record StockSummaryCounts(long filteredCount, long lowStockCount, long outOfStockCount) {
     }
 
     public List<InventorySkuItem> findSkus(String query, StockStatusFilter filter, Boolean activeOnly,
@@ -81,38 +81,25 @@ public class InventoryRepository {
                 .list();
     }
 
-    public long countSkus(String query, StockStatusFilter filter, Boolean activeOnly) {
+    public StockSummaryCounts countSkuMetrics(String query, StockStatusFilter filter, Boolean activeOnly) {
         Map<String, Object> params = new LinkedHashMap<>();
-        String where = buildSkuWhere(query, filter, activeOnly, params);
+        String baseWhere = buildSkuBaseWhere(query, activeOnly, params);
+        String filterPredicate = stockFilterPredicate(filter);
 
         return jdbc.sql("""
-                SELECT COUNT(*)
+                SELECT COUNT(*) FILTER (WHERE\s""" + filterPredicate + """
+                )::bigint AS filtered_count,
+                       COUNT(*) FILTER (WHERE v.stock_quantity <= v.low_stock_threshold)::bigint AS low_stock_count,
+                       COUNT(*) FILTER (WHERE v.stock_quantity = 0)::bigint AS out_of_stock_count
                 FROM product_variants v
                 JOIN products p ON p.id = v.product_id
                 JOIN categories c ON c.id = p.category_id
                 JOIN brands b ON b.id = p.brand_id
                 WHERE 1=1
-                """ + where)
-                .params(params)
-                .query(Long.class)
-                .single();
-    }
-
-    public StockSummaryCounts countSummary(String query, Boolean activeOnly) {
-        Map<String, Object> params = new LinkedHashMap<>();
-        String where = buildSkuWhere(query, StockStatusFilter.ALL, activeOnly, params);
-
-        return jdbc.sql("""
-                SELECT COALESCE(SUM(CASE WHEN v.stock_quantity <= v.low_stock_threshold THEN 1 ELSE 0 END), 0)::bigint AS low_stock_count,
-                       COALESCE(SUM(CASE WHEN v.stock_quantity = 0 THEN 1 ELSE 0 END), 0)::bigint AS out_of_stock_count
-                FROM product_variants v
-                JOIN products p ON p.id = v.product_id
-                JOIN categories c ON c.id = p.category_id
-                JOIN brands b ON b.id = p.brand_id
-                WHERE 1=1
-                """ + where)
+                """ + baseWhere)
                 .params(params)
                 .query((rs, i) -> new StockSummaryCounts(
+                        rs.getLong("filtered_count"),
                         rs.getLong("low_stock_count"),
                         rs.getLong("out_of_stock_count")))
                 .single();
@@ -201,6 +188,26 @@ public class InventoryRepository {
                     updated_at = NOW()
                 WHERE id = :productId
                   AND status = 'OUT_OF_STOCK'
+                """)
+                .param("productId", productId)
+                .update();
+        return updated > 0;
+    }
+
+    public boolean markProductOutOfStockIfNoActiveStock(long productId) {
+        int updated = jdbc.sql("""
+                UPDATE products
+                SET status = 'OUT_OF_STOCK',
+                    updated_at = NOW()
+                WHERE id = :productId
+                  AND status = 'ACTIVE'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM product_variants v
+                      WHERE v.product_id = :productId
+                        AND v.is_active = TRUE
+                        AND v.stock_quantity > 0
+                  )
                 """)
                 .param("productId", productId)
                 .update();
@@ -310,26 +317,39 @@ public class InventoryRepository {
                 .single();
     }
 
-    private static String buildSkuWhere(String query, StockStatusFilter filter, Boolean activeOnly,
-                                        Map<String, Object> params) {
+    private static String buildSkuBaseWhere(String query, Boolean activeOnly,
+                                            Map<String, Object> params) {
         StringBuilder sb = new StringBuilder();
         if (query != null && !query.isBlank()) {
-            params.put("pattern", "%" + query.trim() + "%");
-            sb.append("  AND (v.sku ILIKE :pattern OR p.name ILIKE :pattern OR v.variant_name ILIKE :pattern)\n");
+            params.put("pattern", escapeLikePattern(query));
+            sb.append("  AND (v.sku ILIKE :pattern ESCAPE '\\' OR p.name ILIKE :pattern ESCAPE '\\' OR v.variant_name ILIKE :pattern ESCAPE '\\')\n");
         }
         if (Boolean.TRUE.equals(activeOnly)) {
             sb.append("  AND v.is_active AND p.status <> 'INACTIVE' AND c.is_active AND b.is_active\n");
         }
-        if (filter != null) {
-            switch (filter) {
-                case LOW_STOCK -> sb.append("  AND v.stock_quantity <= v.low_stock_threshold\n");
-                case OUT_OF_STOCK -> sb.append("  AND v.stock_quantity = 0\n");
-                case IN_STOCK -> sb.append("  AND v.stock_quantity > v.low_stock_threshold\n");
-                case ALL -> {
-                }
-            }
+        return sb.toString();
+    }
+
+    private static String buildSkuWhere(String query, StockStatusFilter filter, Boolean activeOnly,
+                                        Map<String, Object> params) {
+        StringBuilder sb = new StringBuilder(buildSkuBaseWhere(query, activeOnly, params));
+        String filterPredicate = stockFilterPredicate(filter);
+        if (!"TRUE".equals(filterPredicate)) {
+            sb.append("  AND ").append(filterPredicate).append('\n');
         }
         return sb.toString();
+    }
+
+    private static String stockFilterPredicate(StockStatusFilter filter) {
+        if (filter == null) {
+            return "TRUE";
+        }
+        return switch (filter) {
+            case LOW_STOCK -> "v.stock_quantity <= v.low_stock_threshold";
+            case OUT_OF_STOCK -> "v.stock_quantity = 0";
+            case IN_STOCK -> "v.stock_quantity > v.low_stock_threshold";
+            case ALL -> "TRUE";
+        };
     }
 
     private static String buildTxWhere(Long variantId, String query, String transactionType,
@@ -340,14 +360,22 @@ public class InventoryRepository {
             sb.append("  AND it.variant_id = :variantId\n");
         }
         if (query != null && !query.isBlank()) {
-            params.put("pattern", "%" + query.trim() + "%");
-            sb.append("  AND (v.sku ILIKE :pattern OR p.name ILIKE :pattern OR v.variant_name ILIKE :pattern OR COALESCE(it.note, '') ILIKE :pattern)\n");
+            params.put("pattern", escapeLikePattern(query));
+            sb.append("  AND (v.sku ILIKE :pattern ESCAPE '\\' OR p.name ILIKE :pattern ESCAPE '\\' OR v.variant_name ILIKE :pattern ESCAPE '\\' OR COALESCE(it.note, '') ILIKE :pattern ESCAPE '\\')\n");
         }
         if (transactionType != null && !transactionType.isBlank()) {
             params.put("transactionType", transactionType.trim());
             sb.append("  AND it.transaction_type = :transactionType\n");
         }
         return sb.toString();
+    }
+
+    static String escapeLikePattern(String raw) {
+        String escaped = raw.trim()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     private static InventorySkuItem mapSkuItem(ResultSet rs) throws SQLException {

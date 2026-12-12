@@ -45,7 +45,7 @@ public class InventoryController {
         return ApiResponse.ok(
                 "Lấy danh sách tồn kho thành công",
                 result,
-                PageMeta.of(result.page(), result.size(), result.totalElements(), "stockQuantity,asc")
+                PageMeta.of(result.page(), result.size(), result.totalElements(), "outOfStock,desc;lowStock,desc;stockQuantity,asc")
         );
     }
 

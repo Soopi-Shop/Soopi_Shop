@@ -134,6 +134,10 @@ class InventoryPostgresTest {
         InventorySkuPage oos = service.listSkus("user_staff", "", "OUT_OF_STOCK", null, 0, 20);
         assertEquals(1, oos.totalElements());
         assertEquals("AMD-7600-BOX", oos.items().getFirst().sku());
+
+        // Verify SQL LIKE wildcard '_' is escaped properly (must not match '-' in 'AMD-7600-BOX')
+        InventorySkuPage wildcardMiss = service.listSkus("user_staff", "7600_BOX", "ALL", null, 0, 20);
+        assertEquals(0, wildcardMiss.totalElements());
     }
 
     @Test
