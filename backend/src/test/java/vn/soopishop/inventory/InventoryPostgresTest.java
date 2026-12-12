@@ -27,6 +27,7 @@ import vn.soopishop.user.UserAccountService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -52,6 +53,7 @@ class InventoryPostgresTest {
     long oosVariantId;
     long lowVariantId;
     long healthyVariantId;
+    long activeProdId;
 
     @BeforeAll
     static void migrate() {
@@ -91,7 +93,7 @@ class InventoryPostgresTest {
                 INSERT INTO products (category_id, brand_id, name, slug, status)
                 VALUES (?, ?, 'Ryzen 5 7600', 'ryzen-5-7600', 'OUT_OF_STOCK') RETURNING id
                 """, Long.class, catId, brandId);
-        long activeProdId = jdbc.queryForObject("""
+        activeProdId = jdbc.queryForObject("""
                 INSERT INTO products (category_id, brand_id, name, slug, status)
                 VALUES (?, ?, 'Ryzen 7 7800X3D', 'ryzen-7-7800x3d', 'ACTIVE') RETURNING id
                 """, Long.class, catId, brandId);
@@ -195,6 +197,32 @@ class InventoryPostgresTest {
             assertEquals(2, succeeded);
             Integer finalStock = jdbc.queryForObject("SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, healthyVariantId);
             assertEquals(2, finalStock);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentAdjustZeroAndStockInOnSiblingSkusKeepProductActive() throws Exception {
+        // Bring healthyVariantId to 0 first so only lowVariantId has stock on activeProdId
+        service.adjustStock("user_staff", new StockAdjustmentRequest(healthyVariantId, -10, "Chuẩn bị kiểm kê"));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            Future<StockMutationResult> f1 = pool.submit(() -> {
+                barrier.await();
+                return service.adjustStock("user_staff", new StockAdjustmentRequest(lowVariantId, -5, "SKU A về 0"));
+            });
+            Future<StockMutationResult> f2 = pool.submit(() -> {
+                barrier.await();
+                return service.stockIn("user_staff", new StockInRequest(healthyVariantId, 6, "Nhập lại SKU B"));
+            });
+            f1.get();
+            f2.get();
+
+            String productStatus = jdbc.queryForObject("SELECT status FROM products WHERE id = ?", String.class, activeProdId);
+            assertEquals("ACTIVE", productStatus);
         } finally {
             pool.shutdownNow();
         }

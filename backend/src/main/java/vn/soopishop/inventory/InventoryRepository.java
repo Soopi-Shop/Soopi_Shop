@@ -124,7 +124,7 @@ public class InventoryRepository {
                 JOIN categories c ON c.id = p.category_id
                 JOIN brands b ON b.id = p.brand_id
                 WHERE v.id = :variantId
-                FOR UPDATE OF v
+                FOR UPDATE OF p, v
                 """)
                 .param("variantId", variantId)
                 .query((rs, i) -> new LockedVariant(

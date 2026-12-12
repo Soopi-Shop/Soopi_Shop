@@ -7,7 +7,7 @@ Tham chiếu: Schedule A25 · WBS 1.4.4.2 · BF-07 · FR-INV-01, FR-INV-02, FR-I
 - Phân hệ quản trị kho hàng dành cho **`STAFF`** và **`ADMIN`** (RBAC Matrix BF-07); chặn Guest (`401`), `CUSTOMER` (`403 AUTH_FORBIDDEN`) và tài khoản bị khóa (`403 AUTH_ACCOUNT_LOCKED`).
 - Sử dụng trực tiếp các bảng `product_variants`, `products`, `categories`, `brands`, `inventory_transactions`, `users` từ schema Flyway hiện có (không cần migration mới).
 - **Quy tắc bất biến Không Âm Kho (`BR-INV-01`, `QM-QUAL-04`):**
-  - Mọi biến động tồn kho (`STOCK_IN`, `ADJUSTMENT`) đều khóa dòng biến thể bằng `SELECT ... FOR UPDATE OF v` bên trong giao dịch ACID (`@Transactional`).
+  - Mọi biến động tồn kho (`STOCK_IN`, `ADJUSTMENT`) đều khóa dòng sản phẩm cha và biến thể bằng `SELECT ... FOR UPDATE OF p, v` bên trong giao dịch ACID (`@Transactional`), đảm bảo tuần tự hóa các thao tác đồng thời trên nhiều SKU cùng sản phẩm và tránh lệch `products.status`.
   - Backend kiểm tra `stock_quantity + quantity_change >= 0` trước khi cập nhật, kết hợp ràng buộc cấp DB `CHECK (stock_quantity >= 0)` và `chk_inventory_math (quantity_before + quantity_change = quantity_after)`.
 - **Quy tắc truy vết 100% (`BR-INV-02`, `FR-INV-04`):**
   - Tuyệt đối không cập nhật trực tiếp `product_variants.stock_quantity` mà không ghi đồng thời bản ghi tương ứng vào `inventory_transactions` (`variant_id`, `order_id`, `transaction_type`, `quantity_before`, `quantity_change`, `quantity_after`, `note`, `performed_by`, `created_at`).
@@ -16,8 +16,8 @@ Tham chiếu: Schedule A25 · WBS 1.4.4.2 · BF-07 · FR-INV-01, FR-INV-02, FR-I
 - **Điều chỉnh kiểm kê (`FR-INV-03`):**
   - Cho phép điều chỉnh tăng/giảm (`quantityChange != 0`), bắt buộc nhập lý do (`reason` không rỗng) để kiểm soát thất thoát.
 - **Giao diện Frontend (`/admin/inventory`):**
-  - Truy cập bởi `STAFF` và `ADMIN` thông qua guard `RequireStaffOrAdmin` và liên kết **Kho hàng** trong `AdminLayout`.
-  - Gồm thẻ thống kê nhanh (Tổng SKU, Sắp hết hàng `<= ngưỡng`, Hết hàng `= 0`), tab **Tồn kho SKU** (tìm kiếm, lọc `ALL` / `LOW_STOCK` / `OUT_OF_STOCK` / `IN_STOCK`, modal Nhập kho & Kiểm kê có xem trước tồn sau điều chỉnh) và tab **Nhật ký biến động kho**.
+  - Truy cập bởi `STAFF` và `ADMIN` thông qua guard `RequireStaffOrAdmin` và liên kết **Kho hàng** trong `AdminLayout` (nhãn sidebar `Vận hành (Kho & Đơn)` phản ánh quyền vận hành Kho/Đơn của Staff theo BF-07/BF-08, trong khi Dashboard & Voucher vẫn giữ chế độ chỉ xem theo `N1-42`).
+  - Gồm thẻ thống kê nhanh (Tổng SKU, Sắp hết hàng `<= ngưỡng`, Hết hàng `= 0`), tab **Tồn kho SKU** (tìm kiếm, lọc `ALL` / `LOW_STOCK` (`stock_quantity <= low_stock_threshold`, bao gồm cả `0` để không sót SKU cạn hàng) / `OUT_OF_STOCK` (`= 0`) / `IN_STOCK`, modal Nhập kho & Kiểm kê có xem trước tồn sau điều chỉnh) và tab **Nhật ký biến động kho**.
 
 ## API
 
