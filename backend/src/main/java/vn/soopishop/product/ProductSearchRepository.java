@@ -452,4 +452,111 @@ public class ProductSearchRepository {
 
         return new ReviewPage(items, total);
     }
+
+    public record CompareProductRow(long id, String name, String slug, long categoryId, String categoryName,
+                                    long brandId, String brandName, String conditionType, int warrantyMonths,
+                                    BigDecimal avgRating, int reviewCount, String primaryImageUrl,
+                                    List<VariantItem> variants, List<CompareSpecRow> specifications) {}
+
+    public record CompareSpecRow(long id, long productId, Long variantId, long specAttributeId, String code,
+                                 String name, String unit, int displayOrder, String valueText,
+                                 BigDecimal valueNumber) {}
+
+    public record CompareLookupResult(Status status, List<CompareProductRow> rows) {
+        public enum Status { OK, NOT_FOUND, DIFFERENT_CATEGORY }
+    }
+
+    public CompareLookupResult findProductsForComparison(List<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return new CompareLookupResult(CompareLookupResult.Status.NOT_FOUND, List.of());
+        }
+        List<ProductHeader> headers = jdbc.sql("""
+                SELECT p.id, p.name, p.slug, p.description, p.warranty_months, p.condition_type, p.status,
+                       p.avg_rating, p.review_count, c.id AS category_id, c.name AS category_name,
+                       b.id AS brand_id, b.name AS brand_name
+                FROM products p
+                JOIN categories c ON c.id = p.category_id AND c.is_active
+                JOIN brands b ON b.id = p.brand_id AND b.is_active
+                WHERE p.id IN (:ids)
+                  AND p.status <> 'INACTIVE'
+                  AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.is_active)
+                """).param("ids", productIds).query((rs, i) -> new ProductHeader(
+                rs.getLong("id"), rs.getString("name"), rs.getString("slug"), rs.getString("description"),
+                rs.getInt("warranty_months"), rs.getString("condition_type"), rs.getString("status"),
+                rs.getBigDecimal("avg_rating"), rs.getInt("review_count"),
+                rs.getLong("category_id"), rs.getString("category_name"),
+                rs.getLong("brand_id"), rs.getString("brand_name")
+        )).list();
+
+        if (headers.size() != productIds.size()) {
+            return new CompareLookupResult(CompareLookupResult.Status.NOT_FOUND, List.of());
+        }
+        long firstCategoryId = headers.get(0).categoryId();
+        if (!headers.stream().allMatch(h -> h.categoryId() == firstCategoryId)) {
+            return new CompareLookupResult(CompareLookupResult.Status.DIFFERENT_CATEGORY, List.of());
+        }
+
+        record VariantWithProduct(long productId, VariantItem variant) {}
+        Map<Long, List<VariantItem>> variantsByProduct = jdbc.sql("""
+                SELECT product_id, id, sku, variant_name, list_price, sale_price, stock_quantity, low_stock_threshold, is_active
+                FROM product_variants
+                WHERE product_id IN (:ids) AND is_active = TRUE
+                ORDER BY (stock_quantity > 0) DESC, sale_price ASC, id ASC
+                """).param("ids", productIds).query((rs, i) -> new VariantWithProduct(
+                rs.getLong("product_id"),
+                new VariantItem(
+                        rs.getLong("id"), rs.getString("sku"), rs.getString("variant_name"),
+                        rs.getBigDecimal("list_price"), rs.getBigDecimal("sale_price"),
+                        rs.getInt("stock_quantity"), rs.getInt("low_stock_threshold"), rs.getBoolean("is_active")
+                ))).list().stream().collect(java.util.stream.Collectors.groupingBy(
+                VariantWithProduct::productId,
+                java.util.stream.Collectors.mapping(VariantWithProduct::variant, java.util.stream.Collectors.toList())));
+
+        record PrimaryImg(long productId, String url) {}
+        Map<Long, String> imageByProduct = new java.util.LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT DISTINCT ON (product_id) product_id, image_url
+                FROM product_images
+                WHERE product_id IN (:ids)
+                  AND (variant_id IS NULL OR EXISTS (
+                      SELECT 1 FROM product_variants v WHERE v.id = variant_id AND v.is_active))
+                ORDER BY product_id, is_primary DESC, sort_order ASC, id ASC
+                """).param("ids", productIds).query((rs, i) -> new PrimaryImg(
+                rs.getLong("product_id"), rs.getString("image_url")
+        )).list().forEach(img -> imageByProduct.put(img.productId(), img.url()));
+
+        Map<Long, List<CompareSpecRow>> specsByProduct = jdbc.sql("""
+                SELECT ps.id, ps.product_id, ps.variant_id, ps.spec_attribute_id, csa.code, csa.name,
+                       csa.unit, csa.display_order, ps.value_text, ps.value_number
+                FROM product_specifications ps
+                JOIN category_spec_attributes csa ON csa.id = ps.spec_attribute_id
+                WHERE ps.product_id IN (:ids)
+                  AND (ps.variant_id IS NULL OR EXISTS (
+                      SELECT 1 FROM product_variants v WHERE v.id = ps.variant_id AND v.is_active))
+                ORDER BY csa.display_order ASC, ps.id ASC
+                """).param("ids", productIds).query((rs, i) -> new CompareSpecRow(
+                rs.getLong("id"), rs.getLong("product_id"), rs.getObject("variant_id", Long.class),
+                rs.getLong("spec_attribute_id"), rs.getString("code"), rs.getString("name"),
+                rs.getString("unit"), rs.getInt("display_order"),
+                rs.getString("value_text"), rs.getBigDecimal("value_number")
+        )).list().stream().collect(java.util.stream.Collectors.groupingBy(CompareSpecRow::productId));
+
+        Map<Long, ProductHeader> byId = new java.util.LinkedHashMap<>();
+        headers.forEach(h -> byId.put(h.id(), h));
+
+        List<CompareProductRow> result = new ArrayList<>();
+        for (Long id : productIds) {
+            ProductHeader h = byId.get(id);
+            if (h != null) {
+                result.add(new CompareProductRow(
+                        h.id(), h.name(), h.slug(), h.categoryId(), h.categoryName(),
+                        h.brandId(), h.brandName(), h.conditionType(), h.warrantyMonths(),
+                        h.avgRating(), h.reviewCount(), imageByProduct.get(h.id()),
+                        variantsByProduct.getOrDefault(h.id(), List.of()),
+                        specsByProduct.getOrDefault(h.id(), List.of())
+                ));
+            }
+        }
+        return new CompareLookupResult(CompareLookupResult.Status.OK, result);
+    }
 }

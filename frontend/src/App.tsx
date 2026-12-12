@@ -14,6 +14,7 @@ import { AdminUsers } from './pages/AdminUsers';
 import { AdminVouchers } from './pages/AdminVouchers';
 
 const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
+const ProductCompare = lazy(() => import('./pages/ProductCompare').then(m => ({ default: m.ProductCompare })));
 
 function App() {
   return (
@@ -28,6 +29,14 @@ function App() {
             element={
               <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
                 <ProductDetail />
+              </Suspense>
+            }
+          />
+          <Route
+            path="compare"
+            element={
+              <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
+                <ProductCompare />
               </Suspense>
             }
           />

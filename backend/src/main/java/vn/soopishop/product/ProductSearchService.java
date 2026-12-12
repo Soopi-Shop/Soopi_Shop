@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -140,6 +141,11 @@ public class ProductSearchService {
     }
 
     @Transactional(readOnly = true)
+    public java.util.Optional<ProductDetailItem> findProductDetail(String idOrSlug) {
+        return repository.findProductDetail(idOrSlug);
+    }
+
+    @Transactional(readOnly = true)
     public ProductDetailItem getProductDetail(String idOrSlug) {
         return repository.findProductDetail(idOrSlug)
                 .orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
@@ -158,5 +164,108 @@ public class ProductSearchService {
         ReviewPage reviews = repository.findProductReviews(productId, page, size);
         return new ReviewResult(new ReviewList(reviews.items()),
                 PageMeta.of(page, size, reviews.totalElements(), "createdAt,desc"));
+    }
+
+    @Transactional(readOnly = true)
+    public CompareResult compareProducts(List<String> ids, List<String> productIds) {
+        if (ids != null && !ids.isEmpty() && productIds != null && !productIds.isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Chỉ được truyền một trong hai tham số ids hoặc productIds",
+                    Map.of("field", "ids,productIds"));
+        }
+        String field = productIds != null && !productIds.isEmpty() ? "productIds" : "ids";
+        List<String> raw = "productIds".equals(field) ? productIds : ids;
+        if (raw == null || raw.isEmpty()) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", Map.of("field", field));
+        }
+        List<Long> parsed = new ArrayList<>(raw.size());
+        LinkedHashSet<Long> distinct = new LinkedHashSet<>();
+        for (String token : raw) {
+            if (token == null || token.isBlank() || !token.trim().matches("\\d+")) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "Danh sách mã sản phẩm không hợp lệ", Map.of("field", field));
+            }
+            try {
+                long id = Long.parseLong(token.trim());
+                if (id <= 0) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "Mã sản phẩm phải là số nguyên dương", Map.of("field", field));
+                }
+                parsed.add(id);
+                distinct.add(id);
+            } catch (NumberFormatException ex) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "Mã sản phẩm không hợp lệ", Map.of("field", field));
+            }
+        }
+        if (distinct.size() > 4) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Chỉ được so sánh tối đa 4 sản phẩm", Map.of("field", field));
+        }
+        return compareByIds(List.copyOf(distinct), field);
+    }
+
+    @Transactional(readOnly = true)
+    public CompareResult compareProducts(List<Long> ids) {
+        return compareByIds(ids, "ids");
+    }
+
+    private CompareResult compareByIds(List<Long> ids, String field) {
+        if (ids == null) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", Map.of("field", field));
+        }
+        if (ids.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Mã sản phẩm phải là số nguyên dương", Map.of("field", field));
+        }
+        List<Long> distinctIds = ids.stream().distinct().toList();
+        if (distinctIds.size() > 4) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Chỉ được so sánh tối đa 4 sản phẩm", Map.of("field", field));
+        }
+        if (distinctIds.size() < 2) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                    "Vui lòng chọn từ 2 đến 4 sản phẩm khác nhau để so sánh", Map.of("field", field));
+        }
+
+        CompareLookupResult lookup = repository.findProductsForComparison(distinctIds);
+        if (lookup.status() == CompareLookupResult.Status.NOT_FOUND) {
+            throw new BusinessException(ErrorCode.CATALOG_NOT_FOUND);
+        }
+        if (lookup.status() == CompareLookupResult.Status.DIFFERENT_CATEGORY) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY,
+                    "Chỉ có thể so sánh các sản phẩm cùng danh mục", Map.of("field", field));
+        }
+        List<CompareProductRow> rows = lookup.rows();
+
+        long categoryId = rows.get(0).categoryId();
+        String categoryName = rows.get(0).categoryName();
+
+        Map<Long, CompareAttributeRow> attributeMap = new LinkedHashMap<>();
+        List<CompareProductItem> products = new ArrayList<>(rows.size());
+        for (CompareProductRow row : rows) {
+            boolean inStock = row.variants().stream().anyMatch(v -> v.stockQuantity() > 0);
+            List<SpecificationItem> specs = new ArrayList<>(row.specifications().size());
+            for (CompareSpecRow spec : row.specifications()) {
+                attributeMap.putIfAbsent(spec.specAttributeId(), new CompareAttributeRow(
+                        spec.specAttributeId(), spec.code(), spec.name(), spec.unit(), spec.displayOrder()));
+                specs.add(new SpecificationItem(
+                        spec.id(), spec.variantId(), spec.specAttributeId(), spec.name(), spec.code(),
+                        spec.unit(), spec.valueText(), spec.valueNumber()));
+            }
+            products.add(new CompareProductItem(
+                    row.id(), row.name(), row.slug(), row.brandId(), row.brandName(),
+                    row.conditionType(), row.warrantyMonths(), row.avgRating(), row.reviewCount(),
+                    row.primaryImageUrl(), inStock, row.variants(), specs));
+        }
+
+        List<CompareAttributeRow> attributes = attributeMap.values().stream()
+                .sorted(Comparator.comparingInt(CompareAttributeRow::displayOrder)
+                        .thenComparingLong(CompareAttributeRow::specAttributeId))
+                .toList();
+
+        return new CompareResult(categoryId, categoryName, products, attributes);
     }
 }
