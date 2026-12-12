@@ -141,6 +141,11 @@ public class ProductSearchService {
     }
 
     @Transactional(readOnly = true)
+    public java.util.Optional<ProductDetailItem> findProductDetail(String idOrSlug) {
+        return repository.findProductDetail(idOrSlug);
+    }
+
+    @Transactional(readOnly = true)
     public ProductDetailItem getProductDetail(String idOrSlug) {
         return repository.findProductDetail(idOrSlug)
                 .orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));

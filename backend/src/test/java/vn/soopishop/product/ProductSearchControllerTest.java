@@ -218,4 +218,18 @@ class ProductSearchControllerTest {
                 .andExpect(jsonPath("$.error.code").value("CAT_COMPARE_INVALID_COUNT"))
                 .andExpect(jsonPath("$.error.metadata.field").value("ids"));
     }
+
+    @Test void compareSlugProductDetailIsStillAccessible() throws Exception {
+        var detail = new ProductDetailItem(
+                42L, "Compare Product", "compare", "Mô tả", 12,
+                "NEW_FULLBOX", "ACTIVE", new BigDecimal("5.00"), 1, 1L, "CPU", 2L, "AMD",
+                List.of(), List.of(), List.of());
+        when(service.findProductDetail("compare")).thenReturn(java.util.Optional.of(detail));
+
+        mvc.perform(get("/api/v1/products/compare"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.slug").value("compare"));
+        verify(service, never()).compareProducts(any(), any());
+    }
 }

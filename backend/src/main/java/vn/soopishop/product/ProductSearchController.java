@@ -39,9 +39,17 @@ public class ProductSearchController {
     }
 
     @GetMapping("/products/compare")
-    public ApiResponse<CompareResult> compare(
+    public ApiResponse<?> compare(
             @RequestParam(required = false) List<String> ids,
-            @RequestParam(required = false) List<String> productIds) {
+            @RequestParam(required = false) List<String> productIds,
+            @RequestParam MultiValueMap<String, String> allParams) {
+        if (allParams.containsKey("ids") || allParams.containsKey("productIds")) {
+            return ApiResponse.ok("So sánh sản phẩm thành công", service.compareProducts(ids, productIds));
+        }
+        var detail = service.findProductDetail("compare");
+        if (detail.isPresent()) {
+            return ApiResponse.ok("Lấy chi tiết sản phẩm thành công", detail.get());
+        }
         return ApiResponse.ok("So sánh sản phẩm thành công", service.compareProducts(ids, productIds));
     }
 

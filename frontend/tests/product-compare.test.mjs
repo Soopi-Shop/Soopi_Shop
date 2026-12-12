@@ -157,6 +157,25 @@ test('compareStore allows 2-4 same-category items and blocks different category 
   assert.equal(compareStore.getCompareSnapshot().items.length, 3);
 });
 
+test('replaceCompareItems replaces stored category A with incoming category B', () => {
+  compareStore.toggleCompareItem(item(1, 10, 'RAM'));
+  compareStore.toggleCompareItem(item(2, 10, 'RAM'));
+
+  compareStore.replaceCompareItems([item(3, 20, 'Case'), item(4, 20, 'Case')]);
+  const snapshot = compareStore.getCompareSnapshot().items;
+  assert.deepEqual(snapshot.map(i => i.id), [3, 4]);
+  assert.deepEqual(snapshot.map(i => i.categoryId), [20, 20]);
+  assert.equal(window.localStorage.getItem('soopi_compare_lock'), null);
+});
+
+test('concurrent-style toggleCompareItem calls preserve both same-category items and release lock', () => {
+  assert.equal(compareStore.toggleCompareItem(item(10, 1, 'CPU')).ok, true);
+  assert.equal(compareStore.toggleCompareItem(item(11, 1, 'CPU')).ok, true);
+  const stored = JSON.parse(window.localStorage.getItem('soopi_compare_items'));
+  assert.deepEqual(stored.map(i => i.id), [10, 11]);
+  assert.equal(window.localStorage.getItem('soopi_compare_lock'), null);
+});
+
 test('fetchCompareProducts calls public /products/compare endpoint without auth', async () => {
   api.defaults.adapter = async config => {
     requests.push(config);
