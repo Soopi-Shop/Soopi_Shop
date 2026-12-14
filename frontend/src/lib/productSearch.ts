@@ -23,6 +23,69 @@ export interface ProductSummary {
 }
 export interface PageMeta { page: number; size: number; totalElements: number; totalPages: number; sort: string }
 export interface ProductPage { items: ProductSummary[]; meta: PageMeta }
+
+export interface VariantItem {
+  id: number;
+  sku: string;
+  variantName: string;
+  listPrice: number;
+  salePrice: number;
+  stockQuantity: number;
+  lowStockThreshold: number;
+  active: boolean;
+}
+
+export interface ImageItem {
+  id: number;
+  variantId: number | null;
+  imageUrl: string;
+  primaryImage: boolean;
+  sortOrder: number;
+}
+
+export interface SpecificationItem {
+  id: number;
+  variantId: number | null;
+  specAttributeId: number;
+  attributeName: string;
+  attributeCode: string;
+  unit: string | null;
+  valueText: string;
+  valueNumber: number | null;
+}
+
+export interface ProductDetailItem {
+  id: number;
+  name: string;
+  slug: string;
+  description: string | null;
+  warrantyMonths: number;
+  conditionType: string;
+  status: string;
+  avgRating: number;
+  reviewCount: number;
+  categoryId: number;
+  categoryName: string;
+  brandId: number;
+  brandName: string;
+  variants: VariantItem[];
+  images: ImageItem[];
+  specifications: SpecificationItem[];
+}
+
+export interface ReviewItem {
+  id: number;
+  reviewerName: string;
+  rating: number;
+  comment: string | null;
+  verifiedPurchase: boolean;
+  createdAt: string;
+}
+
+export interface ReviewPage {
+  items: ReviewItem[];
+  meta: PageMeta;
+}
 export interface CategoryItem { id: number; parentId: number | null; name: string; slug: string; description: string | null }
 export interface BrandItem { id: number; name: string; slug: string; logoUrl: string | null; productCount: number }
 export interface SpecOption { value: string; label: string; productCount: number }
@@ -158,6 +221,25 @@ export async function fetchSpecAttributes(categoryId: number, signal?: AbortSign
   return (await api.get<{ data: SpecAttribute[] }>(`/categories/${categoryId}/spec-attributes`, {
     signal, notifyOnError: false,
   })).data.data;
+}
+
+export async function fetchProductDetail(idOrSlug: string, signal?: AbortSignal): Promise<ProductDetailItem> {
+  return (await api.get<{ data: ProductDetailItem }>(`/products/${encodeURIComponent(idOrSlug)}`, {
+    signal, notifyOnError: false,
+  })).data.data;
+}
+
+export async function fetchProductReviews(
+  idOrSlug: string,
+  page = 0,
+  size = 10,
+  signal?: AbortSignal,
+): Promise<ReviewPage> {
+  const response = await api.get<{ data: { items: ReviewItem[] }; meta: PageMeta }>(
+    `/products/${encodeURIComponent(idOrSlug)}/reviews`,
+    { params: { page, size }, signal, notifyOnError: false },
+  );
+  return { items: response.data.data.items, meta: response.data.meta };
 }
 
 const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 });

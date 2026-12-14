@@ -26,4 +26,23 @@ public final class ProductSearchDtos {
     public record SpecAttributeItem(long id, String code, String name, String unit, String dataType,
                                     int displayOrder, BigDecimal minValue, BigDecimal maxValue,
                                     List<SpecOption> options) {}
+
+    public record VariantItem(long id, String sku, String variantName, BigDecimal listPrice, BigDecimal salePrice,
+                              int stockQuantity, int lowStockThreshold, boolean active) {}
+
+    public record ImageItem(long id, Long variantId, String imageUrl, boolean primaryImage, int sortOrder) {}
+
+    public record SpecificationItem(long id, Long variantId, long specAttributeId, String attributeName,
+                                    String attributeCode, String unit, String valueText, BigDecimal valueNumber) {}
+
+    public record ProductDetailItem(long id, String name, String slug, String description, int warrantyMonths,
+                                    String conditionType, String status, BigDecimal avgRating, int reviewCount,
+                                    long categoryId, String categoryName, long brandId, String brandName,
+                                    List<VariantItem> variants, List<ImageItem> images,
+                                    List<SpecificationItem> specifications) {}
+
+    public record ReviewItem(long id, String reviewerName, int rating, String comment,
+                             boolean verifiedPurchase, OffsetDateTime createdAt) {}
+
+    public record ReviewList(List<ReviewItem> items) {}
 }
