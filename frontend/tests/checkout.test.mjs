@@ -103,3 +103,99 @@ test('checkout renders saved addresses, inline address option, totals and paymen
   assert.match(html, /2\.000\.000<!-- --> ₫/);
   assert.match(html, /Đặt mua/);
 });
+
+test('submitting checkout order invalidates cart cache and shows order confirmation', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { act } = await import('react');
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173/checkout' });
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevHTMLElement = globalThis.HTMLElement;
+  const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
+
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.HTMLElement = dom.window.HTMLElement;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  let root;
+  try {
+    const { createRoot } = await import('react-dom/client');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const contextData = {
+      addresses: [{
+        id: 4, recipientName: 'Nguyễn An', recipientPhone: '0900000000',
+        province: 'Hồ Chí Minh', district: 'Quận 1', ward: 'Phường 1',
+        streetAddress: '1 Đường A', isDefault: true,
+      }],
+      items: [{
+        productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
+        listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
+      }],
+      subtotal: 2000000,
+    };
+    client.setQueryData(['checkout-context', 12], contextData);
+    client.setQueryData(['cart', 12], {
+      items: [{ id: 1, variantId: 2, quantity: 2 }],
+      totalItems: 2,
+    });
+
+    api.defaults.adapter = async config => {
+      requests.push(config);
+      if (config.url === '/checkout/context') {
+        return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: contextData } };
+      }
+      if (config.url === '/checkout/orders') {
+        return {
+          config,
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          data: {
+            success: true,
+            data: {
+              order: {
+                id: 8, orderCode: 'ORD-8', status: 'PENDING', paymentStatus: 'UNPAID', finalTotal: 2000000,
+              },
+              paymentAttempt: {
+                paymentId: 9, transactionRef: 'txn', provider: 'COD', status: 'PENDING', redirectUrl: null,
+              },
+            },
+          },
+        };
+      }
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+    };
+
+    const auth = {
+      isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, currentUserId: 12,
+      profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+    };
+
+    root = createRoot(dom.window.document.getElementById('root'));
+    await act(async () => {
+      root.render(h(AuthContext.Provider, { value: auth },
+        h(QueryClientProvider, { client },
+          h(MemoryRouter, null, h(Checkout)))));
+    });
+
+    const form = dom.window.document.querySelector('form');
+    assert.ok(form);
+    await act(async () => {
+      form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise(resolve => setTimeout(resolve, 25));
+    });
+
+    assert.match(dom.window.document.body.textContent ?? '', /Đã tạo đơn hàng ORD-8/);
+    assert.equal(client.getQueryState(['cart', 12])?.isInvalidated, true);
+  } finally {
+    if (root) {
+      await act(async () => { root.unmount(); });
+    }
+    dom.window.close();
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.HTMLElement = prevHTMLElement;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+  }
+});

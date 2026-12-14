@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
+import { cartQueryKey } from '../hooks/useCart';
 import {
   checkoutError, completeMockPayment, createCheckoutOrder, createCodPaymentAttempt,
   fetchCheckoutContext, previewCheckout,
@@ -26,6 +27,7 @@ const emptyAddress: InlineAddress = {
 
 export function Checkout() {
   const { getToken, isLoaded, isSignedIn, currentUserId, profileError } = useAuthContext();
+  const queryClient = useQueryClient();
   const [addressId, setAddressId] = useState<number | null>(null);
   const [useNewAddress, setUseNewAddress] = useState(false);
   const [newAddress, setNewAddress] = useState<InlineAddress>(emptyAddress);
@@ -53,6 +55,7 @@ export function Checkout() {
   const order = useMutation({
     mutationFn: (request: CheckoutRequest) => createCheckoutOrder(getToken, request, idempotencyKey),
     onSuccess: result => {
+      void queryClient.invalidateQueries({ queryKey: cartQueryKey(currentUserId ?? undefined) });
       if (result.paymentAttempt?.redirectUrl) {
         window.location.assign(result.paymentAttempt.redirectUrl);
       }
@@ -93,7 +96,8 @@ export function Checkout() {
       <button type="button" className={buttonClass} onClick={() => { void context.refetch(); }}>Thử lại</button>
     </div>;
   }
-  if (context.data.items.length === 0) {
+  const orderResult = order.data;
+  if (!orderResult && context.data.items.length === 0) {
     return <section className="mx-auto max-w-3xl space-y-4 rounded-lg bg-white p-6 text-gray-900">
       <h1 className="text-2xl font-bold">Thanh toán</h1>
       <p>Giỏ hàng đang trống.</p>
@@ -101,7 +105,6 @@ export function Checkout() {
     </section>;
   }
 
-  const orderResult = order.data;
   const paymentAttempt = orderResult?.paymentAttempt;
   const activePaymentAttempt = codFallback ?? paymentAttempt;
   const subtotal = pricePreview?.subtotal ?? context.data.subtotal;
