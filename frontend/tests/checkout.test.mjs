@@ -199,3 +199,110 @@ test('submitting checkout order invalidates cart cache and shows order confirmat
     globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
   }
 });
+
+test('checkout reuses Idempotency-Key on identical retry and rotates it after payload edits', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { act } = await import('react');
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173/checkout' });
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevHTMLElement = globalThis.HTMLElement;
+  const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
+
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.HTMLElement = dom.window.HTMLElement;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  let root;
+  try {
+    const { createRoot } = await import('react-dom/client');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const contextData = {
+      addresses: [{
+        id: 4, recipientName: 'Nguyễn An', recipientPhone: '0900000000',
+        province: 'Hồ Chí Minh', district: 'Quận 1', ward: 'Phường 1',
+        streetAddress: '1 Đường A', isDefault: true,
+      }],
+      items: [{
+        productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
+        listPrice: 1200000, unitPrice: 1000000, quantity: 1, lineSubtotal: 1000000,
+      }],
+      subtotal: 1000000,
+    };
+    client.setQueryData(['checkout-context', 12], contextData);
+
+    const submittedKeys = [];
+    api.defaults.adapter = async config => {
+      requests.push(config);
+      if (config.url === '/checkout/context') {
+        return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: contextData } };
+      }
+      if (config.url === '/checkout/orders') {
+        submittedKeys.push(config.headers.get('Idempotency-Key'));
+        const err = new Error('Simulated failure');
+        err.isAxiosError = true;
+        err.response = { status: 503, data: { error: { code: 'PAYMENT_PROVIDER_UNAVAILABLE', message: 'Gateway down' } } };
+        throw err;
+      }
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+    };
+
+    const auth = {
+      isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, role: 'CUSTOMER', currentUserId: 12,
+      profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+    };
+
+    root = createRoot(dom.window.document.getElementById('root'));
+    await act(async () => {
+      root.render(h(AuthContext.Provider, { value: auth },
+        h(QueryClientProvider, { client },
+          h(MemoryRouter, null, h(Checkout)))));
+    });
+
+    const submitForm = async () => {
+      const form = dom.window.document.querySelector('form');
+      assert.ok(form);
+      await act(async () => {
+        form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        await new Promise(resolve => setTimeout(resolve, 25));
+      });
+    };
+
+    await submitForm();
+    await submitForm();
+    assert.equal(submittedKeys.length, 2);
+    assert.equal(submittedKeys[0], submittedKeys[1]);
+
+    const sandboxRadio = dom.window.document.querySelector('input[type="radio"][value="SANDBOX"]');
+    assert.ok(sandboxRadio);
+    await act(async () => { sandboxRadio.click(); });
+    await submitForm();
+
+    assert.equal(submittedKeys.length, 3);
+    assert.notEqual(submittedKeys[2], submittedKeys[1]);
+  } finally {
+    if (root) {
+      await act(async () => { root.unmount(); });
+    }
+    dom.window.close();
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.HTMLElement = prevHTMLElement;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+  }
+});
+
+test('checkout blocks non-customer accounts without calling /checkout/context', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const auth = {
+    isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: true, role: 'ADMIN', currentUserId: 1,
+    profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+  };
+  const html = renderToString(h(AuthContext.Provider, { value: auth },
+    h(QueryClientProvider, { client },
+      h(MemoryRouter, null, h(Checkout)))));
+
+  assert.match(html, /Chỉ tài khoản khách hàng \(Customer\) mới có thể thực hiện thanh toán/);
+  assert.equal(requests.length, 0);
+});

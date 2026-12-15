@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -25,8 +25,13 @@ const emptyAddress: InlineAddress = {
   streetAddress: '',
 };
 
+function newIdempotencyKey() {
+  return globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function Checkout() {
-  const { getToken, isLoaded, isSignedIn, currentUserId, profileError } = useAuthContext();
+  const { getToken, isLoaded, isSignedIn, role, currentUserId, profileError } = useAuthContext();
   const queryClient = useQueryClient();
   const [addressId, setAddressId] = useState<number | null>(null);
   const [useNewAddress, setUseNewAddress] = useState(false);
@@ -37,13 +42,15 @@ export function Checkout() {
   const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);
   const [mockResult, setMockResult] = useState<'SUCCESS' | 'FAILED' | null>(null);
   const [codFallback, setCodFallback] = useState<PaymentAttempt | null>(null);
-  const [idempotencyKey] = useState(() => globalThis.crypto?.randomUUID?.()
-    ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const lastAttemptRef = useRef<{ signature: string; key: string } | null>(null);
+
+  const isNonCustomerSignedIn = isLoaded && isSignedIn && role != null && role !== 'CUSTOMER';
+  const canLoadContext = isLoaded && isSignedIn && !profileError && (role === undefined || role === 'CUSTOMER');
 
   const context = useQuery({
     queryKey: ['checkout-context', currentUserId],
     queryFn: ({ signal }) => fetchCheckoutContext(getToken, signal),
-    enabled: isLoaded && isSignedIn && !profileError,
+    enabled: canLoadContext,
     retry: false,
   });
 
@@ -53,7 +60,8 @@ export function Checkout() {
   });
 
   const order = useMutation({
-    mutationFn: (request: CheckoutRequest) => createCheckoutOrder(getToken, request, idempotencyKey),
+    mutationFn: ({ request, key }: { request: CheckoutRequest; key: string }) =>
+      createCheckoutOrder(getToken, request, key),
     onSuccess: result => {
       void queryClient.invalidateQueries({ queryKey: cartQueryKey(currentUserId ?? undefined) });
       if (result.paymentAttempt?.redirectUrl) {
@@ -75,18 +83,33 @@ export function Checkout() {
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (order.isPending) return;
     const request: CheckoutRequest = {
       paymentMethod,
       voucherCode: voucherCode.trim() || undefined,
       note: note.trim() || undefined,
       ...(addressFormVisible ? { newAddress } : selectedAddressId !== null ? { addressId: selectedAddressId } : {}),
     };
-    order.mutate(request);
+    const signature = JSON.stringify(request);
+    const key = lastAttemptRef.current?.signature === signature
+      ? lastAttemptRef.current.key
+      : newIdempotencyKey();
+    lastAttemptRef.current = { signature, key };
+    order.mutate({ request, key });
   };
 
   if (!isLoaded) return <p role="status">Đang kiểm tra phiên đăng nhập...</p>;
   if (!isSignedIn) {
     return <p role="status">Vui lòng đăng nhập bằng nút trên thanh điều hướng trước khi thanh toán.</p>;
+  }
+  if (isNonCustomerSignedIn) {
+    return <section className="mx-auto max-w-3xl space-y-4 rounded-lg bg-white p-6 text-gray-900">
+      <h1 className="text-2xl font-bold">Thanh toán</h1>
+      <p role="alert" className="rounded border border-amber-200 bg-amber-50 p-4 text-amber-900">
+        Chỉ tài khoản khách hàng (Customer) mới có thể thực hiện thanh toán.
+      </p>
+      <Link className="underline" to="/products">Về trang sản phẩm</Link>
+    </section>;
   }
   if (profileError) return <p role="alert">{profileError}</p>;
   if (context.isPending) return <p role="status">Đang tải giỏ hàng và địa chỉ giao hàng...</p>;
