@@ -11,6 +11,10 @@ import vn.soopishop.order.CheckoutDtos.CheckoutRequest;
 import vn.soopishop.order.CheckoutDtos.NewAddress;
 import vn.soopishop.order.CheckoutDtos.PaymentMethod;
 import vn.soopishop.order.CheckoutDtos.PricePreview;
+import vn.soopishop.payment.PaymentDtos.CreatePaymentRequest;
+import vn.soopishop.payment.PaymentDtos.PaymentAttemptResponse;
+import vn.soopishop.payment.PaymentDtos.Provider;
+import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
@@ -24,14 +28,18 @@ import java.util.Optional;
 @Service
 public class CheckoutService {
 
+    public record PlacedOrder(long orderId, PaymentAttemptResponse paymentAttempt) {}
+
     private static final BigDecimal ZERO = new BigDecimal("0.00");
 
     private final CheckoutRepository checkout;
     private final UserAccountService accounts;
+    private final PaymentService payments;
 
-    public CheckoutService(CheckoutRepository checkout, UserAccountService accounts) {
+    public CheckoutService(CheckoutRepository checkout, UserAccountService accounts, PaymentService payments) {
         this.checkout = checkout;
         this.accounts = accounts;
+        this.payments = payments;
     }
 
     @Transactional(readOnly = true)
@@ -44,7 +52,7 @@ public class CheckoutService {
                 subtotal(lines));
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public PricePreview preview(String clerkUserId, String voucherCode) {
         User customer = customer(clerkUserId);
         List<CheckoutRepository.CartLineRow> lines = checkout.findCartLines(customer.getId());
@@ -65,11 +73,17 @@ public class CheckoutService {
     @Transactional
     public long createOrder(String clerkUserId, CheckoutRequest request,
                             String idempotencyKey, String requestHash) {
+        return placeOrder(clerkUserId, request, idempotencyKey, requestHash, "127.0.0.1").orderId();
+    }
+
+    @Transactional
+    public PlacedOrder placeOrder(String clerkUserId, CheckoutRequest request,
+                                  String idempotencyKey, String requestHash, String clientIp) {
         User customer = customer(clerkUserId);
         Optional<CheckoutRepository.IdempotentOrder> existing =
                 checkout.findOrderByIdempotencyKey(customer.getId(), idempotencyKey);
         if (existing.isPresent()) {
-            return existingOrderId(existing.get(), requestHash);
+            return new PlacedOrder(existingOrderId(existing.get(), requestHash), null);
         }
         Shipping shipping = shipping(customer.getId(), request.addressId(), request.newAddress());
 
@@ -118,11 +132,15 @@ public class CheckoutService {
             throw invalidVoucher("Voucher vừa hết lượt sử dụng, vui lòng chọn mã khác.");
         }
         checkout.addInitialOrderHistory(orderId, customer.getId());
+        PaymentAttemptResponse paymentAttempt = null;
         if (request.paymentMethod() == PaymentMethod.COD) {
             checkout.createCodPayment(orderId, amounts.finalTotal());
+        } else if (request.paymentMethod() == PaymentMethod.SANDBOX) {
+            paymentAttempt = payments.createAttempt(clerkUserId, orderId,
+                    new CreatePaymentRequest(Provider.VNPAY_SANDBOX), clientIp);
         }
         checkout.clearCart(cartId);
-        return orderId;
+        return new PlacedOrder(orderId, paymentAttempt);
     }
 
     private long existingOrderId(CheckoutRepository.IdempotentOrder existing, String requestHash) {

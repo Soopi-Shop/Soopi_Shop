@@ -12,9 +12,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import vn.soopishop.common.BusinessException;
+import vn.soopishop.common.ErrorCode;
 import vn.soopishop.order.CheckoutDtos.CheckoutRequest;
 import vn.soopishop.order.CheckoutDtos.NewAddress;
 import vn.soopishop.order.CheckoutDtos.PaymentMethod;
+import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
@@ -27,6 +29,9 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -40,6 +45,7 @@ class CheckoutServicePostgresTest {
 
     private JdbcTemplate jdbc;
     private UserAccountService accounts;
+    private PaymentService payments;
     private CheckoutService service;
     private TransactionTemplate transactions;
     private long userId;
@@ -58,7 +64,8 @@ class CheckoutServicePostgresTest {
         jdbc = new JdbcTemplate(source);
         jdbc.execute("TRUNCATE users, categories, brands RESTART IDENTITY CASCADE");
         accounts = mock(UserAccountService.class);
-        service = new CheckoutService(new CheckoutRepository(jdbc), accounts);
+        payments = mock(PaymentService.class);
+        service = new CheckoutService(new CheckoutRepository(jdbc), accounts, payments);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
 
         userId = user("clerk-customer-1", "customer1@example.com");
@@ -217,6 +224,34 @@ class CheckoutServicePostgresTest {
 
         assertEquals("CHECKOUT_IDEMPOTENCY_KEY_REUSED", error.code().name());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+    }
+
+    @Test
+    void unavailableSandboxPaymentRollsBackOrderStockVoucherAndCart() {
+        long voucherId = jdbc.queryForObject("""
+                INSERT INTO vouchers
+                  (code, name, discount_type, discount_value, min_order_value, usage_limit,
+                   start_at, end_at, applicable_category_id)
+                VALUES ('ROLLBACK10', 'Ten percent', 'PERCENT', 10, 100, 5,
+                        NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', ?)
+                RETURNING id
+                """, Long.class, categoryId);
+        when(payments.createAttempt(anyString(), anyLong(), any(), anyString()))
+                .thenThrow(new BusinessException(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> transactions.execute(status -> service.placeOrder("clerk-customer-1",
+                        request("ROLLBACK10", PaymentMethod.SANDBOX), "sandbox-unavailable-key",
+                        "g".repeat(64), "127.0.0.1")));
+
+        assertEquals("PAYMENT_PROVIDER_UNAVAILABLE", error.code().name());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+        assertEquals(4, jdbc.queryForObject(
+                "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT used_count FROM vouchers WHERE id = ?", Integer.class, voucherId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM cart_items WHERE cart_id = ?", Integer.class, cartId));
     }
 
     private CheckoutRequest request(String voucherCode, PaymentMethod method) {

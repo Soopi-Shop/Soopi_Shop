@@ -67,8 +67,13 @@ public class CheckoutController {
                         .map(orderId -> checkoutResponse(auth, orderId, request, servletRequest))
                         .orElse(null),
                 requestHash -> {
-                    long orderId = checkout.createOrder(auth.getName(), request, idempotencyKey, requestHash);
-                    return checkoutResponse(auth, orderId, request, servletRequest);
+                    CheckoutService.PlacedOrder placed = checkout.placeOrder(
+                            auth.getName(), request, idempotencyKey, requestHash, servletRequest.getRemoteAddr());
+                    if (placed.paymentAttempt() != null || request.paymentMethod() != CheckoutDtos.PaymentMethod.SANDBOX) {
+                        return new CheckoutResponse(orders.customerOrder(auth.getName(), placed.orderId()),
+                                placed.paymentAttempt());
+                    }
+                    return checkoutResponse(auth, placed.orderId(), request, servletRequest);
                 });
         return ApiResponse.ok("Đặt hàng thành công", result);
     }

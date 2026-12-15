@@ -6,6 +6,7 @@ import vn.soopishop.common.BusinessException;
 import vn.soopishop.order.CheckoutDtos.CheckoutRequest;
 import vn.soopishop.order.CheckoutDtos.NewAddress;
 import vn.soopishop.order.CheckoutDtos.PaymentMethod;
+import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
@@ -29,13 +30,15 @@ class CheckoutServiceTest {
 
     private CheckoutRepository checkout;
     private UserAccountService accounts;
+    private PaymentService payments;
     private CheckoutService service;
 
     @BeforeEach
     void setUp() {
         checkout = mock(CheckoutRepository.class);
         accounts = mock(UserAccountService.class);
-        service = new CheckoutService(checkout, accounts);
+        payments = mock(PaymentService.class);
+        service = new CheckoutService(checkout, accounts, payments);
         when(accounts.loadOrProvision("clerk-customer")).thenReturn(customer(10L));
     }
 

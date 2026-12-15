@@ -202,7 +202,7 @@ public class CheckoutRepository {
                 WHERE %s = ?
                 ORDER BY pv.id, ci.id
                 """.formatted(lock ? "c.id" : "c.user_id")
-                + (lock ? " FOR UPDATE OF ci, pv, p" : "");
+                + (lock ? " FOR UPDATE OF ci, pv FOR SHARE OF p" : "");
     }
 
     private CartLineRow cartLineRow(ResultSet rs, int rowNum) throws SQLException {
