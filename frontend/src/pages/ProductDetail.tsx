@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
+import { useAuthContext } from '../hooks/useAuthContext';
 import { getApiErrorMessage } from '../lib/apiFeedback';
 import { toggleCompareItem, useCompare } from '../lib/compareStore';
 import { fetchProductDetail, fetchProductReviews, formatPrice } from '../lib/productSearch';
 import type { ImageItem, ProductDetailItem, SpecificationItem, VariantItem } from '../lib/productSearch';
+import { createProductReview, fetchReviewEligibility } from '../lib/reviews';
 
 const CONDITION_LABELS: Record<string, string> = {
   NEW_FULLBOX: 'Mới Fullbox',
@@ -107,7 +109,199 @@ function SpecificationsTable({
   );
 }
 
-function ReviewsSection({ productIdOrSlug }: { productIdOrSlug: string }) {
+function ReviewComposer({ productId, productIdOrSlug }: { productId: number; productIdOrSlug: string }) {
+  const { isSignedIn, role, currentUserId, getToken } = useAuthContext();
+  const queryClient = useQueryClient();
+  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
+  const [rating, setRating] = useState<number>(5);
+  const [comment, setComment] = useState('');
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isCustomer = isSignedIn && role === 'CUSTOMER';
+  const userScope = currentUserId ?? 'anon';
+
+  const eligibilityQuery = useQuery({
+    queryKey: ['reviews', 'eligibility', userScope, productId],
+    queryFn: ({ signal }) => fetchReviewEligibility(getToken, productId, signal),
+    enabled: isCustomer,
+    retry: false,
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: (orderId: number) =>
+      createProductReview(getToken, productId, {
+        orderId,
+        rating,
+        comment: comment.trim() || null,
+      }),
+    onMutate: () => {
+      setSuccessMsg(null);
+      setErrorMsg(null);
+    },
+    onSuccess: () => {
+      setComment('');
+      setRating(5);
+      setSelectedOrderId(null);
+      setSuccessMsg('Cảm ơn bạn! Đánh giá của bạn đã được ghi nhận và hiển thị.');
+      queryClient.invalidateQueries({ queryKey: ['catalog', 'product-reviews', productIdOrSlug] });
+      queryClient.invalidateQueries({ queryKey: ['catalog', 'product-detail'] });
+      queryClient.invalidateQueries({ queryKey: ['reviews', 'eligibility', userScope, productId] });
+    },
+    onError: (err) => {
+      setErrorMsg(getApiErrorMessage(err));
+    },
+  });
+
+  if (!isSignedIn) {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
+        Vui lòng đăng nhập tài khoản khách hàng đã mua sản phẩm để gửi đánh giá.
+      </div>
+    );
+  }
+
+  if (role && role !== 'CUSTOMER') {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
+        Chỉ tài khoản khách hàng mới có thể gửi đánh giá sản phẩm.
+      </div>
+    );
+  }
+
+  if (!isCustomer || eligibilityQuery.isPending) {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-500">
+        Đang kiểm tra điều kiện đánh giá sản phẩm...
+      </div>
+    );
+  }
+
+  if (eligibilityQuery.isError) {
+    return (
+      <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        {getApiErrorMessage(eligibilityQuery.error)}
+      </div>
+    );
+  }
+
+  const eligibility = eligibilityQuery.data;
+  if (!eligibility || !eligibility.canReview) {
+    return (
+      <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
+        {successMsg && (
+          <p role="status" className="font-medium text-green-700">
+            {successMsg}
+          </p>
+        )}
+        <p>
+          {eligibility?.alreadyReviewedAll
+            ? 'Bạn đã đánh giá sản phẩm này cho tất cả đơn hàng đã hoàn tất.'
+            : 'Chỉ khách hàng có đơn hàng đã hoàn tất chứa sản phẩm này mới có thể gửi đánh giá.'}
+        </p>
+      </div>
+    );
+  }
+
+  const activeOrderId =
+    eligibility.eligibleOrders.find(o => o.orderId === selectedOrderId)?.orderId
+    ?? eligibility.eligibleOrders[0]?.orderId;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOrderId) return;
+    submitMutation.mutate(activeOrderId);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="m-0! text-base! font-semibold! text-gray-900!">Viết đánh giá của bạn</h3>
+        <span className="rounded bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">
+          Đã mua hàng tại Soopi Shop
+        </span>
+      </div>
+
+      {eligibility.eligibleOrders.length > 1 ? (
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium text-gray-700">Chọn đơn hàng đã hoàn tất</span>
+          <select
+            aria-label="Chọn đơn hàng đã hoàn tất"
+            value={activeOrderId}
+            onChange={(e) => setSelectedOrderId(Number(e.target.value))}
+            className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+          >
+            {eligibility.eligibleOrders.map((order) => (
+              <option key={order.orderId} value={order.orderId}>
+                {order.orderCode} ({new Date(order.orderedAt).toLocaleDateString('vi-VN')})
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p className="text-xs text-gray-600">
+          Đơn hàng xác thực: <strong className="font-mono text-gray-900">{eligibility.eligibleOrders[0]?.orderCode}</strong>
+        </p>
+      )}
+
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium text-gray-700">Đánh giá của bạn</legend>
+        <div className="flex items-center gap-1.5">
+          {[1, 2, 3, 4, 5].map((star) => (
+            <button
+              key={star}
+              type="button"
+              onClick={() => setRating(star)}
+              aria-label={`${star} sao`}
+              aria-pressed={rating === star}
+              className={`rounded border px-2.5 py-1 text-sm font-medium transition ${
+                star <= rating
+                  ? 'border-amber-400 bg-amber-50 text-amber-600'
+                  : 'border-gray-300 bg-white text-gray-400 hover:border-gray-400'
+              }`}
+            >
+              ★ {star}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <label className="block space-y-1 text-sm">
+        <span className="font-medium text-gray-700">Nhận xét trải nghiệm (không bắt buộc)</span>
+        <textarea
+          rows={3}
+          maxLength={2000}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Chia sẻ cảm nhận thực tế về chất lượng, hiệu năng và đóng gói sản phẩm..."
+          className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+        />
+        <span className="block text-right text-xs text-gray-500">{comment.length}/2000 ký tự</span>
+      </label>
+
+      {successMsg && (
+        <p role="status" className="rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+          {successMsg}
+        </p>
+      )}
+      {errorMsg && (
+        <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {errorMsg}
+        </p>
+      )}
+
+      <button
+        type="submit"
+        disabled={submitMutation.isPending}
+        className="rounded border border-gray-900 bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+      >
+        {submitMutation.isPending ? 'Đang gửi...' : 'Gửi đánh giá'}
+      </button>
+    </form>
+  );
+}
+
+function ReviewsSection({ productId, productIdOrSlug }: { productId: number; productIdOrSlug: string }) {
   const [page, setPage] = useState(0);
   const reviewsQuery = useQuery({
     queryKey: ['catalog', 'product-reviews', productIdOrSlug, page],
@@ -115,67 +309,73 @@ function ReviewsSection({ productIdOrSlug }: { productIdOrSlug: string }) {
     retry: false,
   });
 
-  if (reviewsQuery.isPending) {
-    return <p className="text-sm text-gray-500">Đang tải đánh giá...</p>;
-  }
-  if (reviewsQuery.isError) {
-    return <p className="text-sm text-red-700">{getApiErrorMessage(reviewsQuery.error)}</p>;
-  }
-
   const data = reviewsQuery.data;
-  if (!data || data.items.length === 0) {
-    return <p className="text-sm text-gray-500">Chưa có đánh giá nào cho sản phẩm này.</p>;
-  }
 
   return (
     <div className="space-y-4">
-      <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white">
-        {data.items.map(review => (
-          <li key={review.id} className="space-y-1.5 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-gray-900">{review.reviewerName}</span>
-                {review.verifiedPurchase && (
-                  <span className="rounded bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">
-                    Đã mua hàng
-                  </span>
-                )}
-              </div>
-              <time className="text-xs text-gray-500" dateTime={review.createdAt}>
-                {new Date(review.createdAt).toLocaleDateString('vi-VN')}
-              </time>
-            </div>
-            <p className="text-sm font-medium text-amber-600" aria-label={`${review.rating} trên 5 sao`}>
-              {'★'.repeat(review.rating)}
-              <span className="text-gray-300">{'★'.repeat(Math.max(0, 5 - review.rating))}</span>
-            </p>
-            {review.comment && <p className="text-sm text-gray-700">{review.comment}</p>}
-          </li>
-        ))}
-      </ul>
+      <ReviewComposer productId={productId} productIdOrSlug={productIdOrSlug} />
 
-      {data.meta.totalPages > 1 && (
-        <nav aria-label="Phân trang đánh giá" className="flex items-center justify-between">
-          <button
-            type="button"
-            disabled={page <= 0}
-            onClick={() => setPage(p => Math.max(0, p - 1))}
-            className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50"
-          >
-            Trang trước
-          </button>
-          <span className="text-sm text-gray-600">
-            Trang {page + 1} / {data.meta.totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={page + 1 >= data.meta.totalPages}
-            onClick={() => setPage(p => p + 1)}
-            className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50"
-          >
-            Trang sau
-          </button>
-        </nav>
+      {reviewsQuery.isPending && (
+        <p className="text-sm text-gray-500">Đang tải đánh giá...</p>
+      )}
+      {reviewsQuery.isError && (
+        <p className="text-sm text-red-700">{getApiErrorMessage(reviewsQuery.error)}</p>
+      )}
+      {!reviewsQuery.isPending && !reviewsQuery.isError && (!data || data.items.length === 0) && (
+        <p className="text-sm text-gray-500">Chưa có đánh giá nào cho sản phẩm này.</p>
+      )}
+
+      {data && data.items.length > 0 && (
+        <>
+          <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white">
+            {data.items.map(review => (
+              <li key={review.id} className="space-y-1.5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-gray-900">{review.reviewerName}</span>
+                    {review.verifiedPurchase && (
+                      <span className="rounded bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">
+                        Đã mua hàng tại Soopi Shop
+                      </span>
+                    )}
+                  </div>
+                  <time className="text-xs text-gray-500" dateTime={review.createdAt}>
+                    {new Date(review.createdAt).toLocaleDateString('vi-VN')}
+                  </time>
+                </div>
+                <p className="text-sm font-medium text-amber-600" aria-label={`${review.rating} trên 5 sao`}>
+                  {'★'.repeat(review.rating)}
+                  <span className="text-gray-300">{'★'.repeat(Math.max(0, 5 - review.rating))}</span>
+                </p>
+                {review.comment && <p className="text-sm text-gray-700">{review.comment}</p>}
+              </li>
+            ))}
+          </ul>
+
+          {data.meta.totalPages > 1 && (
+            <nav aria-label="Phân trang đánh giá" className="flex items-center justify-between">
+              <button
+                type="button"
+                disabled={page <= 0}
+                onClick={() => setPage(p => Math.max(0, p - 1))}
+                className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50"
+              >
+                Trang trước
+              </button>
+              <span className="text-sm text-gray-600">
+                Trang {page + 1} / {data.meta.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page + 1 >= data.meta.totalPages}
+                onClick={() => setPage(p => p + 1)}
+                className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 disabled:opacity-50"
+              >
+                Trang sau
+              </button>
+            </nav>
+          )}
+        </>
       )}
     </div>
   );
@@ -356,7 +556,7 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
         <h2 id="reviews-heading" className="m-0! text-xl! font-bold! text-gray-900!">
           Đánh giá từ khách hàng ({product.reviewCount})
         </h2>
-        <ReviewsSection productIdOrSlug={product.slug} />
+        <ReviewsSection productId={product.id} productIdOrSlug={product.slug} />
       </section>
     </article>
   );

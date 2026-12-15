@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { getApiErrorMessage } from '../lib/apiFeedback';
 import { toggleCompareItem, useCompare } from '../lib/compareStore';
+import { AddToCartButton } from '../components/AddToCartButton';
 import {
   SORT_OPTIONS, fetchBrands, fetchCategories, fetchSpecAttributes, formatPrice,
   hasActiveFilters, parseFilters, searchProducts, toQuery, toggle,
@@ -354,6 +355,7 @@ function ProductCard({ product }: { product: ProductSummary }) {
               {inCompare ? '✓ Đang so sánh' : '+ So sánh'}
             </button>
           </div>
+          <AddToCartButton productId={product.id} inStock={product.inStock} />
         </div>
       </div>
     </li>

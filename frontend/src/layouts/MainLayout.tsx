@@ -1,11 +1,40 @@
 import { Link, Outlet } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
+import { useCustomerCartCount, useGuestCartSync, useHasQueryClient } from '../hooks/useCart';
+import { guestCartTotalItems, useGuestCartStore } from '../stores/guestCartStore';
 import { AuthActions } from '../components/AuthActions';
 import { AuthStatus } from '../components/AuthStatus';
 import { CompareBar } from '../components/CompareBar';
 
+function CartCountBadge() {
+  const { isLoaded, isSignedIn, role } = useAuthContext();
+  const hasQueryClient = useHasQueryClient();
+  const guestCount = useGuestCartStore((s) => guestCartTotalItems(s.entries));
+
+  if (isSignedIn && role !== 'CUSTOMER') return null;
+  if (hasQueryClient && isLoaded && isSignedIn && role === 'CUSTOMER') {
+    return <CustomerCartBadge />;
+  }
+  return guestCount > 0 ? <Badge count={guestCount} /> : null;
+}
+
+function CustomerCartBadge() {
+  const count = useCustomerCartCount();
+  return count > 0 ? <Badge count={count} /> : null;
+}
+
+function Badge({ count }: { count: number }) {
+  return (
+    <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white" aria-label={`${count} sản phẩm trong giỏ`}>
+      {count}
+    </span>
+  );
+}
+
 export const MainLayout = () => {
-  const { isConfigured, isAdmin, isStaffOrAdmin } = useAuthContext();
+  const { isConfigured, isAdmin, isStaffOrAdmin, isSignedIn, role } = useAuthContext();
+  useGuestCartSync();
+  const showCartLink = !isSignedIn || role === 'CUSTOMER';
   const canAccessPanel = Boolean(isStaffOrAdmin || isAdmin);
 
   return (
@@ -16,6 +45,12 @@ export const MainLayout = () => {
           <Link to="/" className="rounded px-3 py-2">Trang chủ</Link>
           <Link to="/products" className="rounded px-3 py-2">Sản phẩm</Link>
           <Link to="/compare" className="rounded px-3 py-2">So sánh</Link>
+          {showCartLink && (
+            <Link to="/cart" className="inline-flex items-center gap-1.5 rounded px-3 py-2">
+              <span>Giỏ hàng</span>
+              <CartCountBadge />
+            </Link>
+          )}
           {canAccessPanel && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
           {isConfigured && <AuthActions />}
         </nav>
