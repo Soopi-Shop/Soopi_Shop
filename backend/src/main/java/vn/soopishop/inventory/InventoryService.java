@@ -188,6 +188,9 @@ public class InventoryService {
 
     private User operator(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.ADMIN && user.getRole() != User.Role.STAFF) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }

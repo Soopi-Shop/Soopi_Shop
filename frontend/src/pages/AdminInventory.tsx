@@ -155,6 +155,7 @@ export function AdminInventory() {
 
   function handleStockInSubmit(e: FormEvent) {
     e.preventDefault();
+    if (stockInMutation.isPending) return;
     const qty = Number(stockInQty);
     if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
       setModalError('Số lượng nhập kho phải là số nguyên từ 1 đến 100.000.');
@@ -166,7 +167,7 @@ export function AdminInventory() {
 
   function handleAdjustSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!adjustTarget) return;
+    if (adjustMutation.isPending || !adjustTarget) return;
     const delta = Number(adjustChange);
     if (!Number.isInteger(delta) || delta === 0 || delta < -100000 || delta > 100000) {
       setModalError('Số lượng điều chỉnh phải là số nguyên trong khoảng -100.000 đến 100.000 và khác 0.');
