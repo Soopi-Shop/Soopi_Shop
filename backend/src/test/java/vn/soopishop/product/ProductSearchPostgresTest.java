@@ -450,11 +450,29 @@ class ProductSearchPostgresTest {
         var nonPositive = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, 0L)));
         assertEquals(ErrorCode.VALIDATION_ERROR, nonPositive.code());
 
-        // Missing or hidden (INACTIVE / no active variants) -> 404 CATALOG_NOT_FOUND
+        // Missing or hidden (INACTIVE / no active variants / hidden category or brand) -> 404 CATALOG_NOT_FOUND
         long hiddenProd = product(cpu, amd, "hidden-cmp", "INACTIVE", "2026-11-20");
         variant(hiddenProd, "HID-SKU", "1000000", "1000000", 5, true);
         var notFound = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, hiddenProd)));
         assertEquals(ErrorCode.CATALOG_NOT_FOUND, notFound.code());
+
+        long noActiveVarProd = product(cpu, amd, "no-active-var-cmp", "ACTIVE", "2026-11-20");
+        variant(noActiveVarProd, "NAV-SKU", "1000000", "1000000", 5, false);
+        var noActiveVarEx = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, noActiveVarProd)));
+        assertEquals(ErrorCode.CATALOG_NOT_FOUND, noActiveVarEx.code());
+
+        long hiddenCat = category("HiddenCmpCat", "hidden-cmp-cat", null, false);
+        long hiddenCatProd = product(hiddenCat, amd, "hidden-cat-cmp", "ACTIVE", "2026-11-20");
+        variant(hiddenCatProd, "HCAT-SKU", "1000000", "1000000", 5, true);
+        var hiddenCatEx = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, hiddenCatProd)));
+        assertEquals(ErrorCode.CATALOG_NOT_FOUND, hiddenCatEx.code());
+
+        long hiddenBrand = brand("HiddenCmpBrand", false);
+        long hiddenBrandProd = product(cpu, hiddenBrand, "hidden-brand-cmp", "ACTIVE", "2026-11-20");
+        variant(hiddenBrandProd, "HBRD-SKU", "1000000", "1000000", 5, true);
+        var hiddenBrandEx = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, hiddenBrandProd)));
+        assertEquals(ErrorCode.CATALOG_NOT_FOUND, hiddenBrandEx.code());
+
         var missingId = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, 999999L)));
         assertEquals(ErrorCode.CATALOG_NOT_FOUND, missingId.code());
     }

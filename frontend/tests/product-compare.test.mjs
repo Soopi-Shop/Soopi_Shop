@@ -50,7 +50,7 @@ beforeEach(async () => {
   document.getElementById('root').innerHTML = '';
   requests = [];
   window.localStorage.clear();
-  compareStore.clearCompareItems();
+  await compareStore.clearCompareItems();
   api.defaults.adapter = async config => {
     requests.push(config);
     return { config, data: { success: true, data: {} }, status: 200, statusText: 'OK', headers: {} };
@@ -135,44 +135,66 @@ const comparePayload = () => ({
   ],
 });
 
-test('compareStore allows 2-4 same-category items and blocks different category or > 4 items', () => {
-  assert.equal(compareStore.toggleCompareItem(item(1, 10, 'RAM')).ok, true);
-  assert.equal(compareStore.toggleCompareItem(item(2, 10, 'RAM')).ok, true);
+test('compareStore allows 2-4 same-category items and blocks different category or > 4 items', async () => {
+  assert.equal((await compareStore.toggleCompareItem(item(1, 10, 'RAM'))).ok, true);
+  assert.equal((await compareStore.toggleCompareItem(item(2, 10, 'RAM'))).ok, true);
 
-  const diff = compareStore.toggleCompareItem(item(3, 20, 'Case'));
+  const diff = await compareStore.toggleCompareItem(item(3, 20, 'Case'));
   assert.equal(diff.ok, false);
   assert.match(diff.error, /cùng danh mục/);
   assert.match(diff.error, /RAM/);
   assert.match(diff.error, /Case/);
   assert.equal(compareStore.getCompareSnapshot().items.length, 2);
 
-  assert.equal(compareStore.toggleCompareItem(item(4, 10, 'RAM')).ok, true);
-  assert.equal(compareStore.toggleCompareItem(item(5, 10, 'RAM')).ok, true);
-  const fifth = compareStore.toggleCompareItem(item(6, 10, 'RAM'));
+  assert.equal((await compareStore.toggleCompareItem(item(4, 10, 'RAM'))).ok, true);
+  assert.equal((await compareStore.toggleCompareItem(item(5, 10, 'RAM'))).ok, true);
+  const fifth = await compareStore.toggleCompareItem(item(6, 10, 'RAM'));
   assert.equal(fifth.ok, false);
   assert.match(fifth.error, /tối đa 4/);
   assert.equal(compareStore.getCompareSnapshot().items.length, 4);
 
-  compareStore.removeCompareItem(2);
+  await compareStore.removeCompareItem(2);
   assert.equal(compareStore.getCompareSnapshot().items.length, 3);
 });
 
-test('replaceCompareItems replaces stored category A with incoming category B', () => {
-  compareStore.toggleCompareItem(item(1, 10, 'RAM'));
-  compareStore.toggleCompareItem(item(2, 10, 'RAM'));
+test('replaceCompareItems replaces stored category A with incoming category B', async () => {
+  await compareStore.toggleCompareItem(item(1, 10, 'RAM'));
+  await compareStore.toggleCompareItem(item(2, 10, 'RAM'));
 
-  compareStore.replaceCompareItems([item(3, 20, 'Case'), item(4, 20, 'Case')]);
+  await compareStore.replaceCompareItems([item(3, 20, 'Case'), item(4, 20, 'Case')]);
   const snapshot = compareStore.getCompareSnapshot().items;
   assert.deepEqual(snapshot.map(i => i.id), [3, 4]);
   assert.deepEqual(snapshot.map(i => i.categoryId), [20, 20]);
   assert.equal(window.localStorage.getItem('soopi_compare_lock'), null);
 });
 
-test('concurrent-style toggleCompareItem calls preserve both same-category items and release lock', () => {
-  assert.equal(compareStore.toggleCompareItem(item(10, 1, 'CPU')).ok, true);
-  assert.equal(compareStore.toggleCompareItem(item(11, 1, 'CPU')).ok, true);
-  const stored = JSON.parse(window.localStorage.getItem('soopi_compare_items'));
+test('concurrent toggleCompareItem calls and cross-tab lock contention preserve both items', async () => {
+  const results = await Promise.all([
+    compareStore.toggleCompareItem(item(10, 1, 'CPU')),
+    compareStore.toggleCompareItem(item(11, 1, 'CPU')),
+  ]);
+  assert.deepEqual(results.map(r => r.ok), [true, true]);
+  let stored = JSON.parse(window.localStorage.getItem('soopi_compare_items'));
   assert.deepEqual(stored.map(i => i.id), [10, 11]);
+  assert.equal(window.localStorage.getItem('soopi_compare_lock'), null);
+
+  // Simulate another tab holding the Lamport lock while writing item 20, then releasing.
+  await compareStore.clearCompareItems();
+  const otherOwner = 'other-tab-owner';
+  window.localStorage.setItem(
+    'soopi_compare_lock',
+    JSON.stringify({ owner: otherOwner, expiresAt: Date.now() + 2000 }),
+  );
+  const pendingAdd = compareStore.toggleCompareItem(item(21, 1, 'CPU'));
+  await new Promise(r => setTimeout(r, 30));
+  // Our call must still be waiting while the other tab holds the lock.
+  assert.equal(window.localStorage.getItem('soopi_compare_items'), JSON.stringify([]));
+  window.localStorage.setItem('soopi_compare_items', JSON.stringify([item(20, 1, 'CPU')]));
+  window.localStorage.removeItem('soopi_compare_lock');
+
+  assert.equal((await pendingAdd).ok, true);
+  stored = JSON.parse(window.localStorage.getItem('soopi_compare_items'));
+  assert.deepEqual(stored.map(i => i.id), [20, 21]);
   assert.equal(window.localStorage.getItem('soopi_compare_lock'), null);
 });
 
@@ -231,13 +253,14 @@ test('ProductCompare interactive flows: diff toggle, SKU switch, and remove', as
   // Remove 1 product -> drops to < 2 prompt
   const removeBtn = rootEl.querySelector('button[aria-label*="Xóa Intel Core i7-14700K"]');
   await act(async () => { removeBtn.click(); });
+  await flush();
   assert.match(rootEl.textContent, /Chọn sản phẩm để so sánh/);
 });
 
 test('ProductCompare handles invalid URL params and API errors with retry/clear actions', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  compareStore.toggleCompareItem(item(1, 1, 'CPU'));
-  compareStore.toggleCompareItem(item(2, 1, 'CPU'));
+  await compareStore.toggleCompareItem(item(1, 1, 'CPU'));
+  await compareStore.toggleCompareItem(item(2, 1, 'CPU'));
 
   await mount(
     h(QueryClientProvider, { client },
@@ -267,8 +290,8 @@ test('ProductCompare handles invalid URL params and API errors with retry/clear 
 });
 
 test('CompareBar renders category mismatch alert', async () => {
-  compareStore.toggleCompareItem(item(1, 10, 'RAM'));
-  compareStore.toggleCompareItem(item(2, 20, 'Case'));
+  await compareStore.toggleCompareItem(item(1, 10, 'RAM'));
+  await compareStore.toggleCompareItem(item(2, 20, 'Case'));
 
   await mount(
     h(MemoryRouter, { initialEntries: ['/products'] }, h(CompareBar)),

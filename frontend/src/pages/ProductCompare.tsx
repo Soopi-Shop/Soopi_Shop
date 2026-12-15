@@ -99,7 +99,7 @@ function stockBadge(variant: VariantItem | null) {
   return { text: `Còn hàng (${variant.stockQuantity})`, className: 'text-green-700 font-medium' };
 }
 
-/** N1-33 / FR-CAT-04: Side-by-side comparison table for 2–4 same-category products with quick add-to-cart. */
+/** N1-33 / FR-CAT-04: Side-by-side comparison table for 2–4 same-category products. */
 export function ProductCompare() {
   const [params, setParams] = useSearchParams();
   const { items: storedItems } = useCompare();
