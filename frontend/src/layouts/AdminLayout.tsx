@@ -28,19 +28,21 @@ export const AdminLayout = () => {
             <div className="font-bold">{isStaff ? 'Staff Panel' : 'Admin Panel'}</div>
             {isStaff && (
               <p className="mt-1 inline-block rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-800">
-                Chế độ chỉ xem (Read-only)
+                Vận hành (Kho &amp; Đơn)
               </p>
             )}
           </div>
           <Link to="/" className="block rounded p-2">Về cửa hàng</Link>
           <Link to="/admin/dashboard" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Dashboard</Link>
           <Link to="/admin/orders" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Orders</Link>
+          <Link to="/admin/inventory" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Kho hàng</Link>
           {isAdmin && (
             <>
               <Link to="/admin/products" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Products</Link>
               <Link to="/admin/categories" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Danh mục &amp; thông số</Link>
               <Link to="/admin/brands" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Thương hiệu</Link>
               <Link to="/admin/vouchers" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Voucher</Link>
+              <Link to="/admin/reviews" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Đánh giá</Link>
               <Link to="/admin/users" onClick={() => setIsOpen(false)} className="block p-2 hover:bg-gray-100 rounded">Tài khoản</Link>
             </>
           )}

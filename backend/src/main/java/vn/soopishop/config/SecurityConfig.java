@@ -45,6 +45,7 @@ public class SecurityConfig {
                         // Signature-verified inside the controller (Svix / HMAC), not by JWT.
                         .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/clerk", "/api/v1/payments/webhook/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/payments/vnpay/ipn", "/api/v1/payments/vnpay/return").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/products/*/reviews/eligibility").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories/**", "/api/v1/brands/**", "/api/v1/products/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/cart/quote").permitAll()
                         .anyRequest().authenticated())
