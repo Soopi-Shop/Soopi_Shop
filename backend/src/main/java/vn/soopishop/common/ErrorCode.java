@@ -33,6 +33,9 @@ public enum ErrorCode {
     VOUCHER_USAGE_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "Mã giảm giá đã hết lượt sử dụng"),
     VOUCHER_MIN_ORDER_NOT_MET(HttpStatus.UNPROCESSABLE_ENTITY, "Đơn hàng chưa đạt giá trị tối thiểu để áp dụng mã giảm giá"),
     VOUCHER_CATEGORY_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "Mã giảm giá không áp dụng cho danh mục sản phẩm trong giỏ hàng"),
+    REV_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy đánh giá"),
+    REV_NOT_VERIFIED_PURCHASE(HttpStatus.FORBIDDEN, "Bạn chỉ có thể đánh giá sản phẩm từ đơn hàng đã hoàn tất"),
+    REV_ALREADY_REVIEWED(HttpStatus.CONFLICT, "Bạn đã đánh giá sản phẩm này cho đơn hàng này rồi"),
     // Not in catalog v1.2 yet (proposed for v1.3): unknown route, so it does not fall into SYS_INTERNAL_ERROR.
     SYS_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy đường dẫn yêu cầu"),
     SYS_METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Phương thức HTTP không được hỗ trợ cho đường dẫn này"),
