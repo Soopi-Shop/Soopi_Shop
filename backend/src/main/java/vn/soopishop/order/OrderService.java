@@ -4,6 +4,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.order.OrderDtos.AdminOrderPage;
+import vn.soopishop.order.OrderDtos.AdminOrderSummary;
 import vn.soopishop.order.OrderDtos.OrderDetail;
 import vn.soopishop.order.OrderDtos.OrderItemResponse;
 import vn.soopishop.order.OrderDtos.OrderPage;
@@ -54,6 +56,28 @@ public class OrderService {
                 .orElseThrow(OrderService::orderNotFound));
     }
 
+    @Transactional(readOnly = true)
+    public AdminOrderPage adminOrders(String clerkUserId, String statusFilter, String query, int page, int size) {
+        operator(clerkUserId);
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Tham số phân trang không hợp lệ", null);
+        }
+        String status = parseStatus(statusFilter);
+        String cleanQuery = query == null || query.isBlank() ? null : query.trim();
+        long offset = (long) page * size;
+        long total = orders.countAdminOrders(status, cleanQuery);
+        List<AdminOrderSummary> items = total == 0 ? List.of() : orders.findAdminOrders(status, cleanQuery, size, offset);
+        int pages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
+        return new AdminOrderPage(items, page, size, total, pages);
+    }
+
+    @Transactional(readOnly = true)
+    public OrderDetail adminOrder(String clerkUserId, long orderId) {
+        operator(clerkUserId);
+        return detail(orders.findById(orderId, null, false)
+                .orElseThrow(OrderService::orderNotFound));
+    }
+
     @Transactional
     public OrderDetail cancelCustomerOrder(String clerkUserId, long orderId, String reason) {
         User actor = customer(clerkUserId);
@@ -82,6 +106,10 @@ public class OrderService {
         if (nextStatus == Status.CANCELLED) {
             cancel(order, actor.getId(), validateReason(note));
         } else {
+            if (nextStatus == Status.COMPLETED && "COD".equals(order.paymentMethod())
+                    && "UNPAID".equals(order.paymentStatus())) {
+                orders.markCodPaymentCollected(order.id());
+            }
             orders.updateStatus(order.id(), current.name(), nextStatus.name(), null);
             orders.addHistory(order.id(), current.name(), nextStatus.name(), actor.getId(), cleanNote(note));
         }
@@ -135,14 +163,15 @@ public class OrderService {
             }
         }
 
-        Map<Long, Integer> beforeByVariant = new LinkedHashMap<>();
+        Map<Long, OrderRepository.VariantLockRow> lockedByVariant = new LinkedHashMap<>();
         quantitiesByVariant.keySet().forEach(variantId ->
-                beforeByVariant.put(variantId, orders.lockVariantStock(variantId)));
+                lockedByVariant.put(variantId, orders.lockVariantAndProduct(variantId)));
 
         orders.updateStatus(order.id(), current.name(), Status.CANCELLED.name(), reason);
         orders.addHistory(order.id(), current.name(), Status.CANCELLED.name(), actorId, reason);
         for (Map.Entry<Long, Integer> item : quantitiesByVariant.entrySet()) {
-            int before = beforeByVariant.get(item.getKey());
+            OrderRepository.VariantLockRow locked = lockedByVariant.get(item.getKey());
+            int before = locked.stockQuantity();
             int after;
             try {
                 after = Math.addExact(before, item.getValue());
@@ -151,20 +180,29 @@ public class OrderService {
             }
             orders.updateStock(item.getKey(), after);
             orders.addInventoryTransaction(item.getKey(), order.id(), before, item.getValue(), after, actorId, reason);
+            if (after > 0 && locked.active() && "OUT_OF_STOCK".equals(locked.productStatus())) {
+                orders.reopenProductIfOutOfStock(locked.productId());
+            }
         }
 
         Long voucherId = order.voucherId();
         if (voucherId != null) {
             orders.restoreVoucherUsage(voucherId);
         }
+        orders.markPendingPaymentsFailed(order.id());
         if ("PAID".equals(order.paymentStatus())) {
             orders.markPaidPaymentsRefunded(order.id());
             orders.markOrderPaymentRefunded(order.id());
+        } else if ("UNPAID".equals(order.paymentStatus())) {
+            orders.markOrderPaymentFailed(order.id());
         }
     }
 
     private User customer(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.CUSTOMER) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }
@@ -173,6 +211,9 @@ public class OrderService {
 
     private User operator(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.STAFF && user.getRole() != User.Role.ADMIN) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }
