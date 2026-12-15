@@ -142,6 +142,7 @@ test('ProductDetail renders gallery, price, SKU variants, stock, specs table, an
   assert.match(html, /AM5/);
   assert.match(html, /120 W/);
   assert.match(html, /Nguyễn Văn A/);
-  assert.match(html, /Đã mua hàng/);
+  assert.match(html, /Đã mua hàng tại Soopi Shop/);
+  assert.match(html, /Thêm vào giỏ/);
   assert.match(html, /Chạy mát, FPS cao\./);
 });
