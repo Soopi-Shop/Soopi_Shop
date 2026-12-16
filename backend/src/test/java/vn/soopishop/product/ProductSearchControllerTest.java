@@ -166,4 +166,70 @@ class ProductSearchControllerTest {
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.error.metadata.field").value("page"));
     }
+
+    @Test void guestCompareReturnsProductsAndUnifiedAttributes() throws Exception {
+        var compareResult = new CompareResult(
+                1L, "CPU",
+                List.of(
+                        new CompareProductItem(1L, "Ryzen 7 7800X3D", "ryzen-7-7800x3d", 2L, "AMD", "NEW_FULLBOX", 36,
+                                new BigDecimal("4.90"), 12, null, true,
+                                List.of(new VariantItem(10L, "AMD-7800X3D", "Box", new BigDecimal("10990000"),
+                                        new BigDecimal("9890000"), 5, 2, true)),
+                                List.of(new SpecificationItem(0L, null, 5L, "Socket", "socket", null, "AM5", null))),
+                        new CompareProductItem(2L, "Core i7-14700K", "core-i7-14700k", 3L, "Intel", "NEW_FULLBOX", 36,
+                                new BigDecimal("4.80"), 8, null, true,
+                                List.of(new VariantItem(20L, "INTEL-14700K", "Box", new BigDecimal("11200000"),
+                                        new BigDecimal("10490000"), 3, 2, true)),
+                                List.of(new SpecificationItem(0L, null, 5L, "Socket", "socket", null, "LGA1700", null)))
+                ),
+                List.of(new CompareAttributeRow(5L, "socket", "Socket", null, 1))
+        );
+        when(service.compareProducts(List.of("1", "2"), null)).thenReturn(compareResult);
+
+        mvc.perform(get("/api/v1/products/compare").param("ids", "1,2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.categoryName").value("CPU"))
+                .andExpect(jsonPath("$.data.products.length()").value(2))
+                .andExpect(jsonPath("$.data.attributes[0].code").value("socket"));
+        verifyNoInteractions(decoder);
+    }
+
+    @Test void compareDifferentCategoryReturnsUnprocessableEntity() throws Exception {
+        when(service.compareProducts(List.of("1", "3"), null))
+                .thenThrow(new BusinessException(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY,
+                        "Chỉ có thể so sánh các sản phẩm cùng danh mục", java.util.Map.of("field", "ids")));
+
+        mvc.perform(get("/api/v1/products/compare").param("ids", "1,3"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("CAT_COMPARE_DIFFERENT_CATEGORY"))
+                .andExpect(jsonPath("$.error.metadata.field").value("ids"));
+    }
+
+    @Test void compareWithoutIdsReturnsInvalidCount() throws Exception {
+        when(service.compareProducts(null, null))
+                .thenThrow(new BusinessException(ErrorCode.CAT_COMPARE_INVALID_COUNT,
+                        "Vui lòng chọn từ 2 đến 4 sản phẩm để so sánh", java.util.Map.of("field", "ids")));
+
+        mvc.perform(get("/api/v1/products/compare"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("CAT_COMPARE_INVALID_COUNT"))
+                .andExpect(jsonPath("$.error.metadata.field").value("ids"));
+    }
+
+    @Test void compareSlugProductDetailIsStillAccessible() throws Exception {
+        var detail = new ProductDetailItem(
+                42L, "Compare Product", "compare", "Mô tả", 12,
+                "NEW_FULLBOX", "ACTIVE", new BigDecimal("5.00"), 1, 1L, "CPU", 2L, "AMD",
+                List.of(), List.of(), List.of());
+        when(service.findProductDetail("compare")).thenReturn(java.util.Optional.of(detail));
+
+        mvc.perform(get("/api/v1/products/compare"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.slug").value("compare"));
+        verify(service, never()).compareProducts(any(), any());
+    }
 }

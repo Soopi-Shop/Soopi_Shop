@@ -86,6 +86,37 @@ export interface ReviewPage {
   items: ReviewItem[];
   meta: PageMeta;
 }
+
+export interface CompareProductItem {
+  id: number;
+  name: string;
+  slug: string;
+  brandId: number;
+  brandName: string;
+  conditionType: string;
+  warrantyMonths: number;
+  avgRating: number;
+  reviewCount: number;
+  primaryImageUrl: string | null;
+  inStock: boolean;
+  variants: VariantItem[];
+  specifications: SpecificationItem[];
+}
+
+export interface CompareAttributeRow {
+  specAttributeId: number;
+  code: string;
+  name: string;
+  unit: string | null;
+  displayOrder: number;
+}
+
+export interface CompareResult {
+  categoryId: number;
+  categoryName: string;
+  products: CompareProductItem[];
+  attributes: CompareAttributeRow[];
+}
 export interface CategoryItem { id: number; parentId: number | null; name: string; slug: string; description: string | null }
 export interface BrandItem { id: number; name: string; slug: string; logoUrl: string | null; productCount: number }
 export interface SpecOption { value: string; label: string; productCount: number }
@@ -240,6 +271,14 @@ export async function fetchProductReviews(
     { params: { page, size }, signal, notifyOnError: false },
   );
   return { items: response.data.data.items, meta: response.data.meta };
+}
+
+export async function fetchCompareProducts(ids: number[], signal?: AbortSignal): Promise<CompareResult> {
+  return (await api.get<{ data: CompareResult }>('/products/compare', {
+    params: { ids: ids.join(',') },
+    signal,
+    notifyOnError: false,
+  })).data.data;
 }
 
 const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 });

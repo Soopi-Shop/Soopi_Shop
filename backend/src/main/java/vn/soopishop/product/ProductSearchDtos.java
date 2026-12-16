@@ -45,4 +45,14 @@ public final class ProductSearchDtos {
                              boolean verifiedPurchase, OffsetDateTime createdAt) {}
 
     public record ReviewList(List<ReviewItem> items) {}
+
+    public record CompareProductItem(long id, String name, String slug, long brandId, String brandName,
+                                     String conditionType, int warrantyMonths, BigDecimal avgRating, int reviewCount,
+                                     String primaryImageUrl, boolean inStock, List<VariantItem> variants,
+                                     List<SpecificationItem> specifications) {}
+
+    public record CompareAttributeRow(long specAttributeId, String code, String name, String unit, int displayOrder) {}
+
+    public record CompareResult(long categoryId, String categoryName, List<CompareProductItem> products,
+                                List<CompareAttributeRow> attributes) {}
 }

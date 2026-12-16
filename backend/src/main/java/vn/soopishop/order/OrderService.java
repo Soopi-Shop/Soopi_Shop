@@ -12,6 +12,7 @@ import vn.soopishop.order.OrderDtos.OrderPage;
 import vn.soopishop.order.OrderDtos.OrderSummary;
 import vn.soopishop.order.OrderDtos.Status;
 import vn.soopishop.order.OrderDtos.StatusHistoryResponse;
+import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
@@ -37,10 +38,12 @@ public class OrderService {
 
     private final OrderRepository orders;
     private final UserAccountService accounts;
+    private final PaymentService payments;
 
-    public OrderService(OrderRepository orders, UserAccountService accounts) {
+    public OrderService(OrderRepository orders, UserAccountService accounts, PaymentService payments) {
         this.orders = orders;
         this.accounts = accounts;
+        this.payments = payments;
     }
 
     @Transactional(readOnly = true)
@@ -107,8 +110,8 @@ public class OrderService {
             cancel(order, actor.getId(), validateReason(note));
         } else {
             if (nextStatus == Status.COMPLETED && "COD".equals(order.paymentMethod())
-                    && "UNPAID".equals(order.paymentStatus())) {
-                orders.markCodPaymentCollected(order.id());
+                    && !"PAID".equals(order.paymentStatus())) {
+                payments.confirmCodCollection(order.id());
             }
             orders.updateStatus(order.id(), current.name(), nextStatus.name(), null);
             orders.addHistory(order.id(), current.name(), nextStatus.name(), actor.getId(), cleanNote(note));
@@ -152,6 +155,7 @@ public class OrderService {
             throw new BusinessException(ErrorCode.ORDER_CANCELLATION_NOT_ALLOWED);
         }
 
+        payments.failPendingAttempts(order.id());
         List<OrderRepository.ItemRow> items = orders.findItems(order.id());
         Map<Long, Integer> quantitiesByVariant = new LinkedHashMap<>();
         for (OrderRepository.ItemRow item : items.stream()
@@ -189,7 +193,6 @@ public class OrderService {
         if (voucherId != null) {
             orders.restoreVoucherUsage(voucherId);
         }
-        orders.markPendingPaymentsFailed(order.id());
         if ("PAID".equals(order.paymentStatus())) {
             orders.markPaidPaymentsRefunded(order.id());
             orders.markOrderPaymentRefunded(order.id());

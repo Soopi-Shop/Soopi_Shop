@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthActions } from '../components/AuthActions';
+import { VoucherApplyBox } from '../components/VoucherApplyBox';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { useCart } from '../hooks/useCart';
 import { isSafeImageUrl, parsePositiveInt } from '../lib/cart';
 import type { CartItem } from '../lib/cart';
 import { formatPrice } from '../lib/productSearch';
+import type { ApplyVoucherResponse } from '../lib/vouchers';
 
 const btn = 'rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -45,6 +47,14 @@ export function Cart() {
   const hasUnsyncedGuestItems = isCustomer && syncFailed && pendingGuestCount > 0;
 
   const [itemNotice, setItemNotice] = useState<{ variantId: number; message: string; availableStock: number | null } | null>(null);
+  const [appliedVoucher, setAppliedVoucher] = useState<{ signature: string; result: ApplyVoucherResponse } | null>(null);
+
+  const cartSignature = `${cart.subtotalAmount}|${cart.items
+    .map((item) => `${item.variantId}:${item.quantity}:${item.salePrice}:${item.available}`)
+    .join(',')}`;
+  const activeVoucher = isCustomer && !cart.hasUnavailableItems && appliedVoucher?.signature === cartSignature
+    ? appliedVoucher.result
+    : null;
 
   async function handleUpdateQuantity(item: CartItem, nextQty: number) {
     setItemNotice(null);
@@ -210,14 +220,38 @@ export function Cart() {
                 </div>
               )}
 
+              {activeVoucher && (
+                <>
+                  <div className="flex items-center justify-between text-green-700">
+                    <dt>{`Giảm giá voucher (${activeVoucher.voucher.code})`}</dt>
+                    <dd className="font-medium">-{formatPrice(activeVoucher.voucherDiscount)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-gray-600">Phí giao hàng tạm tính</dt>
+                    <dd className="font-medium text-gray-900">{formatPrice(activeVoucher.shippingFee)}</dd>
+                  </div>
+                </>
+              )}
+
               <div className="flex items-center justify-between border-t border-gray-200 pt-3 text-base">
                 <dt className="font-semibold text-gray-900">Tạm tính</dt>
-                <dd className="text-lg font-bold text-red-700">{formatPrice(cart.subtotalAmount)}</dd>
+                <dd className="text-lg font-bold text-red-700">
+                  {formatPrice(activeVoucher ? activeVoucher.finalTotal : cart.subtotalAmount)}
+                </dd>
               </div>
             </dl>
 
+            {isCustomer && !cart.hasUnavailableItems && (
+              <VoucherApplyBox
+                key={cartSignature}
+                applied={activeVoucher}
+                onApplied={(result) => setAppliedVoucher({ signature: cartSignature, result })}
+                onCleared={() => setAppliedVoucher(null)}
+              />
+            )}
+
             <p className="text-xs text-gray-500">
-              Giá và tổng tiền được xác thực tự động từ hệ thống. Mã giảm giá (Voucher) và phí vận chuyển sẽ được tính tiếp ở bước Thanh toán.
+              Giá và tổng tiền được xác thực tự động từ hệ thống. Phí vận chuyển và mã giảm giá sẽ được xác nhận lần cuối ở bước Thanh toán.
             </p>
 
             {cart.hasUnavailableItems && (
@@ -242,6 +276,7 @@ export function Cart() {
             ) : (
               <Link
                 to="/checkout"
+                state={activeVoucher ? { voucherCode: activeVoucher.voucher.code } : undefined}
                 className="block w-full rounded bg-gray-900 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-gray-800"
               >
                 Tiến hành đặt hàng

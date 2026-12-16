@@ -4,6 +4,7 @@ import { useCustomerCartCount, useGuestCartSync, useHasQueryClient } from '../ho
 import { guestCartTotalItems, useGuestCartStore } from '../stores/guestCartStore';
 import { AuthActions } from '../components/AuthActions';
 import { AuthStatus } from '../components/AuthStatus';
+import { CompareBar } from '../components/CompareBar';
 
 function CartCountBadge() {
   const { isLoaded, isSignedIn, role } = useAuthContext();
@@ -43,6 +44,7 @@ export const MainLayout = () => {
         <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-3">
           <Link to="/" className="rounded px-3 py-2">Trang chủ</Link>
           <Link to="/products" className="rounded px-3 py-2">Sản phẩm</Link>
+          <Link to="/compare" className="rounded px-3 py-2">So sánh</Link>
           {showCartLink && (
             <Link to="/cart" className="inline-flex items-center gap-1.5 rounded px-3 py-2">
               <span>Giỏ hàng</span>
@@ -60,6 +62,7 @@ export const MainLayout = () => {
         <AuthStatus />
         <Outlet />
       </main>
+      <CompareBar />
       <footer className="border-t p-4 text-center" aria-label="Footer">
         &copy; 2026 Soopi Shop
       </footer>

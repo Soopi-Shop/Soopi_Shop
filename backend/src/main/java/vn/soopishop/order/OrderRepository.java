@@ -229,31 +229,10 @@ public class OrderRepository {
                 """, orderId);
     }
 
-    public void markPendingPaymentsFailed(long orderId) {
-        jdbc.update("UPDATE payments SET status = 'FAILED' WHERE order_id = ? AND status = 'PENDING'", orderId);
-    }
-
     public void markOrderPaymentFailed(long orderId) {
         jdbc.update("""
                 UPDATE orders SET payment_status = 'FAILED', updated_at = NOW()
                 WHERE id = ? AND payment_status = 'UNPAID'
-                """, orderId);
-    }
-
-    public void markCodPaymentCollected(long orderId) {
-        jdbc.update("""
-                UPDATE payments
-                SET status = 'SUCCESS', paid_at = NOW()
-                WHERE id = (
-                    SELECT id FROM payments
-                    WHERE order_id = ? AND provider = 'COD' AND status = 'PENDING'
-                    ORDER BY id DESC
-                    LIMIT 1
-                )
-                """, orderId);
-        jdbc.update("""
-                UPDATE orders SET payment_status = 'PAID', updated_at = NOW()
-                WHERE id = ? AND payment_method = 'COD' AND payment_status = 'UNPAID'
                 """, orderId);
     }
 
