@@ -287,59 +287,83 @@ if (typeof window !== 'undefined') {
   });
 }
 
+function toLockErrorMessage(err: unknown): string {
+  return err instanceof Error && err.message
+    ? err.message
+    : 'Không thể đồng bộ danh sách so sánh giữa các tab. Vui lòng thử lại.';
+}
+
 export async function toggleCompareItem(item: CompareItem): Promise<{ ok: boolean; error?: string }> {
-  return withCompareLock(() => {
-    const currentItems = readStorage();
-    const existing = currentItems.some(i => i.id === item.id);
-    if (existing) {
-      emit({ items: currentItems.filter(i => i.id !== item.id), error: null });
+  try {
+    return await withCompareLock(() => {
+      const currentItems = readStorage();
+      const existing = currentItems.some(i => i.id === item.id);
+      if (existing) {
+        emit({ items: currentItems.filter(i => i.id !== item.id), error: null });
+        return { ok: true };
+      }
+      if (currentItems.length > 0 && currentItems[0].categoryId !== item.categoryId) {
+        const error = `Chỉ có thể so sánh các sản phẩm cùng danh mục (đang chọn: ${currentItems[0].categoryName}, vừa chọn: ${item.categoryName}).`;
+        emit({ items: currentItems, error }, false);
+        return { ok: false, error };
+      }
+      if (currentItems.length >= MAX_COMPARE_ITEMS) {
+        const error = `Chỉ có thể so sánh tối đa ${MAX_COMPARE_ITEMS} sản phẩm cùng lúc.`;
+        emit({ items: currentItems, error }, false);
+        return { ok: false, error };
+      }
+      emit({ items: [...currentItems, item], error: null });
       return { ok: true };
-    }
-    if (currentItems.length > 0 && currentItems[0].categoryId !== item.categoryId) {
-      const error = `Chỉ có thể so sánh các sản phẩm cùng danh mục (đang chọn: ${currentItems[0].categoryName}, vừa chọn: ${item.categoryName}).`;
-      emit({ items: currentItems, error }, false);
-      return { ok: false, error };
-    }
-    if (currentItems.length >= MAX_COMPARE_ITEMS) {
-      const error = `Chỉ có thể so sánh tối đa ${MAX_COMPARE_ITEMS} sản phẩm cùng lúc.`;
-      emit({ items: currentItems, error }, false);
-      return { ok: false, error };
-    }
-    emit({ items: [...currentItems, item], error: null });
-    return { ok: true };
-  });
+    });
+  } catch (err) {
+    const error = toLockErrorMessage(err);
+    emit({ items: state.items, error }, false);
+    return { ok: false, error };
+  }
 }
 
 export async function removeCompareItem(productId: number): Promise<void> {
-  await withCompareLock(() => {
-    const currentItems = readStorage();
-    emit({ items: currentItems.filter(i => i.id !== productId), error: null });
-  });
+  try {
+    await withCompareLock(() => {
+      const currentItems = readStorage();
+      emit({ items: currentItems.filter(i => i.id !== productId), error: null });
+    });
+  } catch (err) {
+    emit({ items: state.items, error: toLockErrorMessage(err) }, false);
+  }
 }
 
 export async function clearCompareItems(): Promise<void> {
-  await withCompareLock(() => {
-    emit({ items: [], error: null });
-  });
+  try {
+    await withCompareLock(() => {
+      emit({ items: [], error: null });
+    });
+  } catch (err) {
+    emit({ items: state.items, error: toLockErrorMessage(err) }, false);
+  }
 }
 
 export async function replaceCompareItems(items: CompareItem[]): Promise<void> {
-  await withCompareLock(() => {
-    let categoryId: number | null = null;
-    const seenIds = new Set<number>();
-    const next: CompareItem[] = [];
-    for (const item of items) {
-      if (!item || !Number.isSafeInteger(item.id) || item.id <= 0
-        || !Number.isSafeInteger(item.categoryId) || item.categoryId <= 0
-        || seenIds.has(item.id)) continue;
-      if (categoryId === null) categoryId = item.categoryId;
-      if (item.categoryId !== categoryId) continue;
-      seenIds.add(item.id);
-      next.push(item);
-      if (next.length >= MAX_COMPARE_ITEMS) break;
-    }
-    emit({ items: next, error: null });
-  });
+  try {
+    await withCompareLock(() => {
+      let categoryId: number | null = null;
+      const seenIds = new Set<number>();
+      const next: CompareItem[] = [];
+      for (const item of items) {
+        if (!item || !Number.isSafeInteger(item.id) || item.id <= 0
+          || !Number.isSafeInteger(item.categoryId) || item.categoryId <= 0
+          || seenIds.has(item.id)) continue;
+        if (categoryId === null) categoryId = item.categoryId;
+        if (item.categoryId !== categoryId) continue;
+        seenIds.add(item.id);
+        next.push(item);
+        if (next.length >= MAX_COMPARE_ITEMS) break;
+      }
+      emit({ items: next, error: null });
+    });
+  } catch (err) {
+    emit({ items: state.items, error: toLockErrorMessage(err) }, false);
+  }
 }
 
 export function dismissCompareError() {

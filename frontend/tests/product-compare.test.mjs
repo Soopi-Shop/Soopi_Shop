@@ -198,6 +198,27 @@ test('concurrent toggleCompareItem calls and cross-tab lock contention preserve 
   assert.equal(window.localStorage.getItem('soopi_compare_lock'), null);
 });
 
+test('compareStore emits error and returns { ok: false } when lock acquisition fails (blocked storage)', async () => {
+  const originalSetItem = window.Storage.prototype.setItem;
+  window.Storage.prototype.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
+  try {
+    const res = await compareStore.toggleCompareItem(item(30, 1, 'CPU'));
+    assert.equal(res.ok, false);
+    assert.match(res.error, /Không thể đồng bộ danh sách so sánh/);
+    assert.equal(compareStore.getCompareSnapshot().error, res.error);
+
+    // Other mutations should also handle lock failure gracefully without rejecting
+    await compareStore.removeCompareItem(30);
+    await compareStore.clearCompareItems();
+    await compareStore.replaceCompareItems([item(31, 1, 'CPU')]);
+    assert.match(compareStore.getCompareSnapshot().error, /Không thể đồng bộ danh sách so sánh/);
+  } finally {
+    window.Storage.prototype.setItem = originalSetItem;
+  }
+});
+
 test('fetchCompareProducts calls public /products/compare endpoint without auth', async () => {
   api.defaults.adapter = async config => {
     requests.push(config);
