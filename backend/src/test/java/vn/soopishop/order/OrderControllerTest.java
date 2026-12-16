@@ -63,6 +63,11 @@ class OrderControllerTest {
 
         mvc.perform(get("/api/v1/admin/orders").header("Authorization", "Bearer customer"))
                 .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/orders/10").header("Authorization", "Bearer customer"))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/admin/orders/10/status").header("Authorization", "Bearer customer")
+                        .contentType("application/json").content("{\"status\":\"CONFIRMED\"}"))
+                .andExpect(status().isForbidden());
         mvc.perform(put("/api/v1/orders/10/status").header("Authorization", "Bearer customer")
                         .contentType("application/json").content("{\"status\":\"CONFIRMED\"}"))
                 .andExpect(status().isForbidden());
@@ -101,6 +106,15 @@ class OrderControllerTest {
                         .content("{\"status\":\"CONFIRMED\",\"note\":\"OK\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CONFIRMED"));
+
+        when(orders.adminOrders("user_admin", null, null, 0, 20))
+                .thenReturn(new AdminOrderPage(List.of(), 0, 20, 0, 0));
+        when(orders.adminOrder("user_admin", 10L)).thenReturn(sampleDetail(10L, Status.CONFIRMED));
+        mvc.perform(get("/api/v1/admin/orders").header("Authorization", "Bearer admin"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/orders/10").header("Authorization", "Bearer admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orderCode").value("ORD-10"));
 
         verify(orders).transition("user_staff", 10L, Status.CONFIRMED, "OK");
     }

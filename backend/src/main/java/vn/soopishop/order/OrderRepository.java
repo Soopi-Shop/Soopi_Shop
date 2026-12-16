@@ -31,7 +31,7 @@ public class OrderRepository {
 
     public record HistoryRow(String fromStatus, String toStatus, String changedBy, String note, OffsetDateTime changedAt) {}
 
-    public record VariantLockRow(long productId, String productStatus, boolean active, int stockQuantity) {}
+    public record VariantLockRow(long productId, boolean active, int stockQuantity) {}
 
     private final JdbcTemplate jdbc;
 
@@ -171,16 +171,20 @@ public class OrderRepository {
                 Integer.class, variantId);
     }
 
-    public VariantLockRow lockVariantAndProduct(long variantId) {
+    public VariantLockRow lockVariantForRestock(long variantId) {
         return jdbc.queryForObject("""
-                SELECT p.id AS product_id, p.status AS product_status, pv.is_active, pv.stock_quantity
-                FROM product_variants pv
-                JOIN products p ON p.id = pv.product_id
-                WHERE pv.id = ?
-                FOR UPDATE OF p, pv
+                SELECT product_id, is_active, stock_quantity
+                FROM product_variants
+                WHERE id = ?
+                FOR UPDATE
                 """, (rs, rowNum) -> new VariantLockRow(
-                rs.getLong("product_id"), rs.getString("product_status"),
-                rs.getBoolean("is_active"), rs.getInt("stock_quantity")), variantId);
+                rs.getLong("product_id"), rs.getBoolean("is_active"), rs.getInt("stock_quantity")), variantId);
+    }
+
+    public String lockProductStatus(long productId) {
+        return jdbc.queryForObject(
+                "SELECT status FROM products WHERE id = ? FOR UPDATE",
+                String.class, productId);
     }
 
     public void reopenProductIfOutOfStock(long productId) {

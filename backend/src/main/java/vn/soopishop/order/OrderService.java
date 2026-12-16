@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 @Service
 public class OrderService {
@@ -169,10 +170,11 @@ public class OrderService {
 
         Map<Long, OrderRepository.VariantLockRow> lockedByVariant = new LinkedHashMap<>();
         quantitiesByVariant.keySet().forEach(variantId ->
-                lockedByVariant.put(variantId, orders.lockVariantAndProduct(variantId)));
+                lockedByVariant.put(variantId, orders.lockVariantForRestock(variantId)));
 
         orders.updateStatus(order.id(), current.name(), Status.CANCELLED.name(), reason);
         orders.addHistory(order.id(), current.name(), Status.CANCELLED.name(), actorId, reason);
+        Set<Long> productsToReopen = new TreeSet<>();
         for (Map.Entry<Long, Integer> item : quantitiesByVariant.entrySet()) {
             OrderRepository.VariantLockRow locked = lockedByVariant.get(item.getKey());
             int before = locked.stockQuantity();
@@ -184,8 +186,14 @@ public class OrderService {
             }
             orders.updateStock(item.getKey(), after);
             orders.addInventoryTransaction(item.getKey(), order.id(), before, item.getValue(), after, actorId, reason);
-            if (after > 0 && locked.active() && "OUT_OF_STOCK".equals(locked.productStatus())) {
-                orders.reopenProductIfOutOfStock(locked.productId());
+            if (after > 0 && locked.active()) {
+                productsToReopen.add(locked.productId());
+            }
+        }
+        // Lock products strictly in product_id ASC order after product_variants(id ASC) to avoid 40P01 deadlocks.
+        for (Long productId : productsToReopen) {
+            if ("OUT_OF_STOCK".equals(orders.lockProductStatus(productId))) {
+                orders.reopenProductIfOutOfStock(productId);
             }
         }
 

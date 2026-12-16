@@ -1,5 +1,6 @@
 package vn.soopishop.order;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -15,6 +17,10 @@ import vn.soopishop.common.BusinessException;
 import vn.soopishop.order.OrderDtos.AdminOrderPage;
 import vn.soopishop.order.OrderDtos.OrderDetail;
 import vn.soopishop.order.OrderDtos.Status;
+import vn.soopishop.payment.PaymentProperties;
+import vn.soopishop.payment.PaymentRepository;
+import vn.soopishop.payment.PaymentService;
+import vn.soopishop.payment.VnPayGateway;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
@@ -54,7 +60,14 @@ class OrderPostgresTest {
         jdbc = new JdbcTemplate(source);
         jdbc.execute("TRUNCATE users, categories, brands RESTART IDENTITY CASCADE");
         accounts = mock(UserAccountService.class);
-        service = new OrderService(new OrderRepository(jdbc), accounts);
+        OrderRepository orderRepository = new OrderRepository(jdbc);
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("dev");
+        PaymentProperties paymentProps = new PaymentProperties(true, "http://localhost:5173/payment/result",
+                new PaymentProperties.VnPay(false, "", "", "", "", "", 15));
+        PaymentService paymentService = new PaymentService(orderRepository, new PaymentRepository(jdbc),
+                accounts, paymentProps, new VnPayGateway(paymentProps), new ObjectMapper(), env);
+        service = new OrderService(orderRepository, accounts, paymentService);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
 
         customerId = insertUser("clerk-customer-1", "Nguyen Van A", "customer1@example.com", "CUSTOMER");
@@ -146,6 +159,31 @@ class OrderPostgresTest {
         AdminOrderPage completedPage = service.adminOrders("clerk-staff-1", "COMPLETED", "ORD-COD", 0, 20);
         assertEquals(1, completedPage.totalElements());
         assertEquals("ORD-COD-1", completedPage.items().getFirst().orderCode());
+    }
+
+    @Test
+    void adminSearchEscapesIlikeWildcardsAndInactiveProductOrVariantIsNotReopenedOnCancel() {
+        long underscoreOrder = createOrder("ORD_SPECIAL_100%", "PENDING", "COD", "UNPAID", null, 1);
+        createOrder("ORDXSPECIALX1000", "PENDING", "COD", "UNPAID", null, 1);
+        AdminOrderPage matched = service.adminOrders("clerk-staff-1", null, "_SPECIAL_100%", 0, 20);
+        assertEquals(1, matched.totalElements());
+        assertEquals("ORD_SPECIAL_100%", matched.items().getFirst().orderCode());
+
+        // Inactive product must stay INACTIVE even when restocked
+        jdbc.update("UPDATE products SET status = 'INACTIVE' WHERE id = ?", productId);
+        transactions.executeWithoutResult(status ->
+                service.cancelCustomerOrder("clerk-customer-1", underscoreOrder, "Hủy đơn test inactive"));
+        assertEquals("INACTIVE", jdbc.queryForObject(
+                "SELECT status FROM products WHERE id = ?", String.class, productId));
+
+        // Out-of-stock product with inactive variant must stay OUT_OF_STOCK when cancelled
+        long inactiveVariantOrder = createOrder("ORD-INACTIVE-VAR", "PENDING", "COD", "UNPAID", null, 1);
+        jdbc.update("UPDATE products SET status = 'OUT_OF_STOCK' WHERE id = ?", productId);
+        jdbc.update("UPDATE product_variants SET is_active = FALSE WHERE id = ?", variantId);
+        transactions.executeWithoutResult(status ->
+                service.cancelCustomerOrder("clerk-customer-1", inactiveVariantOrder, "Hủy đơn biến thể tắt"));
+        assertEquals("OUT_OF_STOCK", jdbc.queryForObject(
+                "SELECT status FROM products WHERE id = ?", String.class, productId));
     }
 
     private long createOrder(String code, String status, String paymentMethod, String paymentStatus,
