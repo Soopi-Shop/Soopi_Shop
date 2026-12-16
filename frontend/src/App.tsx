@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { BrowserRouter, Link, Navigate, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
 import { ProductSearch } from './pages/ProductSearch';
 import { Cart } from './pages/Cart';
@@ -13,6 +13,7 @@ import { AdminProductEditor } from './pages/AdminProductEditor';
 import { AdminCatalogReference } from './pages/AdminCatalogReference';
 import { AdminUsers } from './pages/AdminUsers';
 import { AdminVouchers } from './pages/AdminVouchers';
+import { Checkout } from './pages/Checkout';
 import { AdminInventory } from './pages/AdminInventory';
 import { AdminReviews } from './pages/AdminReviews';
 
@@ -35,16 +36,7 @@ function App() {
             }
           />
           <Route path="cart" element={<Cart />} />
-          <Route
-            path="checkout"
-            element={(
-              <section className="mx-auto max-w-3xl space-y-3 rounded-lg bg-white p-6 text-left text-gray-900">
-                <h1 className="m-0! text-2xl! font-bold! text-gray-900!">Thanh toán đơn hàng</h1>
-                <p className="text-sm text-gray-600">Chức năng đặt hàng (Checkout) đang được hoàn thiện ở task N1-38.</p>
-                <Link to="/cart" className="inline-block rounded border border-gray-300 px-3 py-2 text-sm">Quay lại giỏ hàng</Link>
-              </section>
-            )}
-          />
+          <Route path="checkout" element={<Checkout />} />
         </Route>
         <Route path="/admin" element={<RequireStaffOrAdmin><AdminLayout /></RequireStaffOrAdmin>}>
           <Route index element={<Navigate to="dashboard" replace />} />
