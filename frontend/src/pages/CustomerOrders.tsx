@@ -63,13 +63,18 @@ export function CustomerOrders() {
       setShowCancelForm(false);
       setCancelReason('');
       setCancelValidationError(null);
-      setFeedback(`Đã hủy đơn hàng ${updated.orderCode} và hoàn trả tồn kho.`);
+      setFeedback(
+        updated.paymentStatus === 'REFUNDED'
+          ? `Đã hủy đơn hàng ${updated.orderCode}. Yêu cầu hoàn tiền đã được ghi nhận.`
+          : `Đã hủy đơn hàng ${updated.orderCode} thành công.`,
+      );
       queryClient.setQueryData(['customer-order-detail', currentUserId, updated.id], updated);
       void queryClient.invalidateQueries({ queryKey: ['customer-orders'] });
     },
   });
 
   function selectOrder(id: number) {
+    if (cancelMutation.isPending) return;
     setSelectedOrderId(id);
     setShowCancelForm(false);
     setCancelReason('');
@@ -113,6 +118,12 @@ export function CustomerOrders() {
   if (profileError) return <p role="alert" className="text-red-700">{profileError}</p>;
 
   const pageData = ordersQuery.data;
+  if (pageData && !ordersQuery.isPlaceholderData && page > 0) {
+    const maxValidPage = Math.max(0, pageData.totalPages - 1);
+    if (page > maxValidPage) {
+      setPage(maxValidPage);
+    }
+  }
   const detail = detailQuery.data;
 
   return (
@@ -122,9 +133,10 @@ export function CustomerOrders() {
         <Link className="text-sm underline" to="/products">Tiếp tục mua sắm</Link>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Lọc trạng thái đơn hàng">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc trạng thái đơn hàng">
         <button
           type="button"
+          aria-pressed={statusFilter === ''}
           className={`${btnClass} ${statusFilter === '' ? 'bg-gray-900! text-white!' : ''}`}
           onClick={() => { setStatusFilter(''); setPage(0); }}
         >
@@ -134,6 +146,7 @@ export function CustomerOrders() {
           <button
             key={st}
             type="button"
+            aria-pressed={statusFilter === st}
             className={`${btnClass} ${statusFilter === st ? 'bg-gray-900! text-white!' : ''}`}
             onClick={() => { setStatusFilter(st); setPage(0); }}
           >
@@ -167,8 +180,9 @@ export function CustomerOrders() {
                   <li key={item.id}>
                     <button
                       type="button"
+                      disabled={cancelMutation.isPending}
                       onClick={() => selectOrder(item.id)}
-                      className={`w-full rounded border p-3 text-left transition ${
+                      className={`w-full rounded border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         selectedOrderId === item.id ? 'border-blue-600 bg-blue-50/40' : 'border-gray-200 hover:bg-gray-50'
                       }`}
                     >
@@ -188,12 +202,12 @@ export function CustomerOrders() {
               </ul>
             )}
 
-            {pageData.totalPages > 1 && (
+            {(pageData.totalPages > 1 || page > 0) && (
               <div className="flex items-center justify-between pt-2 text-sm">
                 <button type="button" className={btnClass} disabled={page <= 0} onClick={() => setPage((p) => p - 1)}>
                   Trang trước
                 </button>
-                <span>Trang {page + 1} / {pageData.totalPages}</span>
+                <span>Trang {page + 1} / {Math.max(1, pageData.totalPages)}</span>
                 <button
                   type="button"
                   className={btnClass}
@@ -240,7 +254,7 @@ export function CustomerOrders() {
                             key={preset}
                             type="button"
                             className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-800 hover:bg-gray-100"
-                            onClick={() => { setCancelReason(preset); setCancelValidationError(null); }}
+                            onClick={() => { setCancelReason(preset); setCancelValidationError(null); cancelMutation.reset(); }}
                           >
                             {preset}
                           </button>
@@ -254,7 +268,7 @@ export function CustomerOrders() {
                           maxLength={500}
                           required
                           value={cancelReason}
-                          onChange={(e) => { setCancelReason(e.target.value); setCancelValidationError(null); }}
+                          onChange={(e) => { setCancelReason(e.target.value); setCancelValidationError(null); cancelMutation.reset(); }}
                         />
                       </label>
                       {(cancelValidationError || cancelMutation.isError) && (

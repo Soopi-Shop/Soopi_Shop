@@ -216,3 +216,76 @@ test('AdminOrders advances order through State Machine and locks COMPLETED order
   assert.match(doneText, /trạng thái kết thúc/);
   assert.equal(typeof ordersLib.transitionOrderStatus, 'function');
 });
+
+test('AdminOrders steps back from empty last page after shrinking and invalidates inventory-transactions', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['inventory-transactions'], { items: [] });
+
+  let shrunk = false;
+  api.defaults.adapter = async config => {
+    requests.push(config);
+    if (config.url === '/admin/orders') {
+      const page = Number(config.params?.page ?? 0);
+      if (shrunk) {
+        return {
+          config, status: 200, statusText: 'OK', headers: {},
+          data: {
+            success: true,
+            data: {
+              items: page === 0 ? [{ id: 20, orderCode: 'ORD-PAGE-1', status: 'PENDING', paymentMethod: 'COD', paymentStatus: 'UNPAID', recipientName: 'A', recipientPhone: '0900', finalTotal: 100000, createdAt: '2026-12-16T01:00:00Z', updatedAt: '2026-12-16T01:00:00Z' }] : [],
+              page, size: 20, totalElements: 1, totalPages: 1,
+            },
+          },
+        };
+      }
+      return {
+        config, status: 200, statusText: 'OK', headers: {},
+        data: {
+          success: true,
+          data: {
+            items: [
+              { id: page === 0 ? 20 : 21, orderCode: page === 0 ? 'ORD-PAGE-1' : 'ORD-PAGE-2', status: 'PENDING', paymentMethod: 'COD', paymentStatus: 'UNPAID', recipientName: 'A', recipientPhone: '0900', finalTotal: 100000, createdAt: '2026-12-16T01:00:00Z', updatedAt: '2026-12-16T01:00:00Z' },
+            ],
+            page, size: 20, totalElements: 2, totalPages: 2,
+          },
+        },
+      };
+    }
+    if (config.url === '/admin/orders/21') {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: sampleDetail(21, 'ORD-PAGE-2', 'PENDING') } };
+    }
+    if (config.url === '/admin/orders/21/status') {
+      shrunk = true;
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: sampleDetail(21, 'ORD-PAGE-2', 'CONFIRMED') } };
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+  };
+
+  const auth = {
+    isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: true, role: 'ADMIN', currentUserId: 1,
+    profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'admin-token',
+  };
+
+  await act(async () => {
+    root.render(h(AuthContext.Provider, { value: auth },
+      h(QueryClientProvider, { client },
+        h(MemoryRouter, null, h(AdminOrders)))));
+  });
+  await settle();
+
+  const clickButton = async text => {
+    const btn = Array.from(dom.window.document.querySelectorAll('button'))
+      .find(b => b.textContent?.includes(text));
+    assert.ok(btn, `Expected button containing "${text}"`);
+    await act(async () => { btn.click(); });
+    await settle();
+  };
+
+  await clickButton('Trang sau');
+  await clickButton('ORD-PAGE-2');
+  await clickButton('Xác nhận đơn hàng');
+  await settle();
+
+  assert.match(dom.window.document.body.textContent ?? '', /ORD-PAGE-1/);
+  assert.equal(client.getQueryState(['inventory-transactions'])?.isInvalidated, true);
+});

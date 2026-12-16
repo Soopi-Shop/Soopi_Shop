@@ -59,6 +59,7 @@ export function AdminOrders() {
       void queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['inventory-skus'] });
+      void queryClient.invalidateQueries({ queryKey: ['inventory-transactions'] });
     },
   });
 
@@ -69,6 +70,7 @@ export function AdminOrders() {
   }
 
   function selectOrder(id: number) {
+    if (transitionMutation.isPending) return;
     setSelectedOrderId(id);
     setTransitionNote('');
     setCancelReason('');
@@ -108,6 +110,12 @@ export function AdminOrders() {
   }
 
   const pageData = ordersQuery.data;
+  if (pageData && !ordersQuery.isPlaceholderData && page > 0) {
+    const maxValidPage = Math.max(0, pageData.totalPages - 1);
+    if (page > maxValidPage) {
+      setPage(maxValidPage);
+    }
+  }
   const detail = detailQuery.data;
   const nextTransition = detail ? NEXT_ORDER_TRANSITION[detail.status] : null;
   const isTerminal = detail ? (detail.status === 'COMPLETED' || detail.status === 'CANCELLED') : false;
@@ -128,9 +136,10 @@ export function AdminOrders() {
         </form>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Lọc trạng thái đơn hàng quản trị">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc trạng thái đơn hàng quản trị">
         <button
           type="button"
+          aria-pressed={statusFilter === ''}
           className={`${btnClass} ${statusFilter === '' ? 'bg-gray-900! text-white!' : ''}`}
           onClick={() => { setStatusFilter(''); setPage(0); }}
         >
@@ -140,6 +149,7 @@ export function AdminOrders() {
           <button
             key={st}
             type="button"
+            aria-pressed={statusFilter === st}
             className={`${btnClass} ${statusFilter === st ? 'bg-gray-900! text-white!' : ''}`}
             onClick={() => { setStatusFilter(st); setPage(0); }}
           >
@@ -173,8 +183,9 @@ export function AdminOrders() {
                   <li key={item.id}>
                     <button
                       type="button"
+                      disabled={transitionMutation.isPending}
                       onClick={() => selectOrder(item.id)}
-                      className={`w-full rounded border bg-white p-3 text-left transition ${
+                      className={`w-full rounded border bg-white p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         selectedOrderId === item.id ? 'border-blue-600 bg-blue-50/40' : 'border-gray-200 hover:bg-gray-50'
                       }`}
                     >
@@ -195,12 +206,12 @@ export function AdminOrders() {
               </ul>
             )}
 
-            {pageData.totalPages > 1 && (
+            {(pageData.totalPages > 1 || page > 0) && (
               <div className="flex items-center justify-between pt-2 text-sm">
                 <button type="button" className={btnClass} disabled={page <= 0} onClick={() => setPage((p) => p - 1)}>
                   Trang trước
                 </button>
-                <span>Trang {page + 1} / {pageData.totalPages}</span>
+                <span>Trang {page + 1} / {Math.max(1, pageData.totalPages)}</span>
                 <button
                   type="button"
                   className={btnClass}
@@ -245,7 +256,7 @@ export function AdminOrders() {
                               className="w-full rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900"
                               placeholder="VD: Đã kiểm tra thanh toán / Đã bàn giao vận chuyển"
                               value={transitionNote}
-                              onChange={(e) => setTransitionNote(e.target.value)}
+                              onChange={(e) => { setTransitionNote(e.target.value); setActionValidationError(null); transitionMutation.reset(); }}
                             />
                           </label>
                           <button
@@ -272,7 +283,7 @@ export function AdminOrders() {
                             className="w-full rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900"
                             placeholder="Nhập lý do hủy đơn..."
                             value={cancelReason}
-                            onChange={(e) => { setCancelReason(e.target.value); setActionValidationError(null); }}
+                            onChange={(e) => { setCancelReason(e.target.value); setActionValidationError(null); transitionMutation.reset(); }}
                           />
                         </label>
                         <button
