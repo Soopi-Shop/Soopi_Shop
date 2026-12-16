@@ -71,10 +71,16 @@ public class UserAccountService {
                         INSERT INTO users (clerk_user_id, full_name, email, phone)
                         VALUES (:id, :name, :email, :phone)
                         ON CONFLICT (clerk_user_id) DO UPDATE
-                           SET full_name = EXCLUDED.full_name, email = EXCLUDED.email,
-                               phone = EXCLUDED.phone, updated_at = NOW()
+                           SET full_name = CASE WHEN users.profile_customized_at IS NULL THEN EXCLUDED.full_name ELSE users.full_name END,
+                               email = EXCLUDED.email,
+                               phone = CASE WHEN users.profile_customized_at IS NULL THEN COALESCE(EXCLUDED.phone, users.phone) ELSE users.phone END,
+                               updated_at = NOW()
                          WHERE (users.full_name, users.email, users.phone)
-                               IS DISTINCT FROM (EXCLUDED.full_name, EXCLUDED.email, EXCLUDED.phone)
+                               IS DISTINCT FROM (
+                                   CASE WHEN users.profile_customized_at IS NULL THEN EXCLUDED.full_name ELSE users.full_name END,
+                                   EXCLUDED.email,
+                                   CASE WHEN users.profile_customized_at IS NULL THEN COALESCE(EXCLUDED.phone, users.phone) ELSE users.phone END
+                               )
                         RETURNING id, role, status, (xmax = 0) AS inserted
                         """)
                 .param("id", u.id())

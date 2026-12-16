@@ -12,6 +12,8 @@ public enum ErrorCode {
     AUTH_FORBIDDEN(HttpStatus.FORBIDDEN, "Bạn không có quyền truy cập chức năng này"),
     AUTH_USER_NOT_SYNCED(HttpStatus.SERVICE_UNAVAILABLE, "Tài khoản đang được đồng bộ, vui lòng thử lại sau giây lát"),
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy tài khoản"),
+    USER_ADDRESS_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy địa chỉ giao hàng"),
+    USER_ADDRESS_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "Sổ địa chỉ đã đạt giới hạn tối đa 20 địa chỉ"),
     USER_SELF_LOCK_NOT_ALLOWED(HttpStatus.CONFLICT, "Bạn không thể tự khóa tài khoản đang sử dụng"),
     USER_LAST_ADMIN_REQUIRED(HttpStatus.CONFLICT, "Hệ thống phải còn ít nhất một Admin hoạt động"),
     USER_DELETED_ON_CLERK(HttpStatus.CONFLICT, "Tài khoản đã bị xóa trên Clerk, không thể thay đổi quyền hoặc mở khóa"),

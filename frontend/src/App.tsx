@@ -16,6 +16,7 @@ import { AdminVouchers } from './pages/AdminVouchers';
 import { Checkout } from './pages/Checkout';
 import { AdminInventory } from './pages/AdminInventory';
 import { AdminReviews } from './pages/AdminReviews';
+import { AccountProfile } from './pages/AccountProfile';
 
 const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
 const ProductCompare = lazy(() => import('./pages/ProductCompare').then(m => ({ default: m.ProductCompare })));
@@ -46,6 +47,7 @@ function App() {
           />
           <Route path="cart" element={<Cart />} />
           <Route path="checkout" element={<Checkout />} />
+          <Route path="profile" element={<AccountProfile />} />
         </Route>
         <Route path="/admin" element={<RequireStaffOrAdmin><AdminLayout /></RequireStaffOrAdmin>}>
           <Route index element={<Navigate to="dashboard" replace />} />

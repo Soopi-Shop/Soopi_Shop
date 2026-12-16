@@ -51,6 +51,7 @@ export const MainLayout = () => {
               <CartCountBadge />
             </Link>
           )}
+          {isSignedIn && <Link to="/profile" className="rounded px-3 py-2">Tài khoản</Link>}
           {canAccessPanel && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
           {isConfigured && <AuthActions />}
         </nav>
