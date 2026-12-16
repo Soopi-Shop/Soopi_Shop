@@ -29,6 +29,8 @@ public enum ErrorCode {
     CATALOG_DUPLICATE_SKU(HttpStatus.CONFLICT, "Mã SKU đã tồn tại"),
     CATALOG_DUPLICATE_VALUE(HttpStatus.CONFLICT, "Tên hoặc mã định danh đã tồn tại"),
     CATALOG_IN_USE(HttpStatus.CONFLICT, "Dữ liệu đang được sử dụng, không thể thực hiện thay đổi này"),
+    CAT_COMPARE_INVALID_COUNT(HttpStatus.BAD_REQUEST, "Vui lòng chọn từ 2 đến 4 sản phẩm hợp lệ để so sánh"),
+    CAT_COMPARE_DIFFERENT_CATEGORY(HttpStatus.UNPROCESSABLE_ENTITY, "Chỉ có thể so sánh các sản phẩm cùng danh mục"),
     CART_ITEM_NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy sản phẩm trong giỏ hàng"),
     CART_EXCEEDS_STOCK(HttpStatus.CONFLICT, "Số lượng đặt vượt quá tồn kho hiện có"),
     CART_EMPTY(HttpStatus.UNPROCESSABLE_ENTITY, "Giỏ hàng của bạn đang trống"),
