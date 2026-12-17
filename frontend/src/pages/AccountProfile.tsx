@@ -190,7 +190,7 @@ export function AccountProfile() {
 
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saveAddressMutation.isPending) return;
+    if (addressActionPending) return;
     setAddressNotice(null);
     const isFirst = editingAddressId === null && (addressesQuery.data?.length ?? 0) === 0;
     const payload: AddressInput = isFirst ? { ...addressForm, isDefault: true } : { ...addressForm };
@@ -448,13 +448,13 @@ export function AccountProfile() {
                 ) : null}
 
                 <div className="flex flex-wrap gap-2">
-                  <button type="submit" className={primaryButtonClass} disabled={saveAddressMutation.isPending}>
+                  <button type="submit" className={primaryButtonClass} disabled={addressActionPending}>
                     {saveAddressMutation.isPending ? 'Đang lưu...' : 'Lưu địa chỉ'}
                   </button>
                   <button
                     type="button"
                     className={buttonClass}
-                    disabled={saveAddressMutation.isPending}
+                    disabled={addressActionPending}
                     onClick={() => {
                       saveAddressMutation.reset();
                       setShowAddressForm(false);

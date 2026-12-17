@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,6 +47,8 @@ class UserProfileServiceTest {
         customer.setEmail("a@example.com");
         customer.setRole(User.Role.CUSTOMER);
         customer.setStatus(User.Status.ACTIVE);
+        lenient().when(repository.lockUser(10L)).thenReturn(
+                Optional.of(new UserAddressRepository.UserLockState(User.Role.CUSTOMER, User.Status.ACTIVE)));
     }
 
     @Test

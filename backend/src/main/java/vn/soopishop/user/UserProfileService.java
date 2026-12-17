@@ -65,8 +65,7 @@ public class UserProfileService {
     @Transactional
     public AddressResponse createAddress(String clerkUserId, AddressRequest request) {
         NormalizedAddress normalized = normalizeAddress(request);
-        User user = requireActiveCustomer(clerkUserId);
-        repository.lockUser(user.getId());
+        User user = lockActiveCustomer(clerkUserId);
 
         long existingCount = repository.countByUserId(user.getId());
         if (existingCount >= MAX_ADDRESSES_PER_USER) {
@@ -92,8 +91,7 @@ public class UserProfileService {
     @Transactional
     public AddressResponse updateAddress(String clerkUserId, long addressId, AddressRequest request) {
         NormalizedAddress normalized = normalizeAddress(request);
-        User user = requireActiveCustomer(clerkUserId);
-        repository.lockUser(user.getId());
+        User user = lockActiveCustomer(clerkUserId);
 
         AddressResponse existing = repository.findByIdAndUserId(addressId, user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_ADDRESS_NOT_FOUND));
@@ -136,8 +134,7 @@ public class UserProfileService {
 
     @Transactional
     public AddressResponse setDefaultAddress(String clerkUserId, long addressId) {
-        User user = requireActiveCustomer(clerkUserId);
-        repository.lockUser(user.getId());
+        User user = lockActiveCustomer(clerkUserId);
 
         AddressResponse existing = repository.findByIdAndUserId(addressId, user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_ADDRESS_NOT_FOUND));
@@ -151,8 +148,7 @@ public class UserProfileService {
 
     @Transactional
     public void deleteAddress(String clerkUserId, long addressId) {
-        User user = requireActiveCustomer(clerkUserId);
-        repository.lockUser(user.getId());
+        User user = lockActiveCustomer(clerkUserId);
 
         AddressResponse existing = repository.findByIdAndUserId(addressId, user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_ADDRESS_NOT_FOUND));
@@ -165,6 +161,19 @@ public class UserProfileService {
             repository.findLatestAddressIdExcluding(user.getId(), null)
                     .ifPresent(nextId -> repository.markDefault(nextId, user.getId()));
         }
+    }
+
+    private User lockActiveCustomer(String clerkUserId) {
+        User user = requireActiveCustomer(clerkUserId);
+        var locked = repository.lockUser(user.getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED));
+        if (locked.status() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
+        if (locked.role() != User.Role.CUSTOMER) {
+            throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+        }
+        return user;
     }
 
     private User requireActiveCustomer(String clerkUserId) {
