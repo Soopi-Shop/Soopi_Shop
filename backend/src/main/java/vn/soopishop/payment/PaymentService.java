@@ -68,14 +68,14 @@ public class PaymentService {
         Optional<PaymentRepository.PaymentRow> latest = payments.latestForOrder(orderId);
         if (latest.isPresent() && latest.get().status() == PaymentStatus.PENDING) {
             PaymentRepository.PaymentRow active = latest.get();
-            if (active.provider() != provider) {
-                throw new BusinessException(ErrorCode.PAYMENT_INVALID_STATE,
-                        "Đơn hàng đang có một payment attempt chờ xử lý", null);
+            if (active.provider() == provider) {
+                String redirectUrl = provider == Provider.VNPAY_SANDBOX
+                        ? vnPayGateway.createPaymentUrl(order, active.transactionRef(), clientIp)
+                        : null;
+                return response(active, redirectUrl);
             }
-            String redirectUrl = provider == Provider.VNPAY_SANDBOX
-                    ? vnPayGateway.createPaymentUrl(order, active.transactionRef(), clientIp)
-                    : null;
-            return response(active, redirectUrl);
+            // Supersede an abandoned or fallback-triggered pending attempt when switching providers.
+            payments.failPendingAttempts(orderId);
         }
 
         if (provider == Provider.VNPAY_SANDBOX) {
@@ -212,11 +212,12 @@ public class PaymentService {
     }
 
     private Provider resolveProvider(Provider requested) {
-        if (requested == Provider.VNPAY_SANDBOX && !vnPayEnabled()) {
+        if (requested == Provider.VNPAY_SANDBOX && (!vnPayEnabled() || !hasVnPayConfiguration())) {
             if (mockAvailable()) {
                 return Provider.MOCK_GATEWAY;
             }
-            throw new BusinessException(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE);
+            throw new BusinessException(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE,
+                    "Cổng thanh toán VNPay Sandbox hiện không khả dụng", null);
         }
         if (requested == Provider.MOCK_GATEWAY && !mockAvailable()) {
             throw new BusinessException(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE);
@@ -254,6 +255,9 @@ public class PaymentService {
 
     private User customer(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.CUSTOMER) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }

@@ -43,6 +43,7 @@ export interface CheckoutOrder {
   id: number;
   orderCode: string;
   status: string;
+  paymentMethod?: string;
   paymentStatus: string;
   finalTotal: number;
 }
@@ -114,14 +115,51 @@ export async function completeMockPayment(
     { headers: await authorization(getToken), notifyOnError: false });
 }
 
+export async function createPaymentAttempt(
+  getToken: () => Promise<string | null>,
+  orderId: number,
+  provider: 'VNPAY_SANDBOX' | 'MOCK_GATEWAY' | 'COD',
+) {
+  const response = await api.post<{ data: PaymentAttempt }>(`/orders/${orderId}/payments`,
+    { provider },
+    { headers: await authorization(getToken), notifyOnError: false });
+  return response.data.data;
+}
+
 export async function createCodPaymentAttempt(
   getToken: () => Promise<string | null>,
   orderId: number,
 ) {
-  const response = await api.post<{ data: PaymentAttempt }>(`/orders/${orderId}/payments`,
-    { provider: 'COD' },
-    { headers: await authorization(getToken), notifyOnError: false });
+  return createPaymentAttempt(getToken, orderId, 'COD');
+}
+
+export async function createSandboxPaymentAttempt(
+  getToken: () => Promise<string | null>,
+  orderId: number,
+) {
+  return createPaymentAttempt(getToken, orderId, 'VNPAY_SANDBOX');
+}
+
+export async function fetchCustomerOrder(
+  getToken: () => Promise<string | null>,
+  orderId: number,
+  signal?: AbortSignal,
+) {
+  const response = await api.get<{ data: CheckoutOrder }>(`/orders/${orderId}`, {
+    headers: await authorization(getToken),
+    signal,
+    notifyOnError: false,
+  });
   return response.data.data;
+}
+
+export function paymentGatewayMessage(code: string | null) {
+  if (!code) return null;
+  if (code === '00') return 'Cổng thanh toán ghi nhận giao dịch thành công (Mã 00).';
+  if (code === '24') return 'Bạn đã hủy giao dịch thanh toán trên cổng VNPay (Mã 24).';
+  if (code === '11') return 'Giao dịch đã hết hạn chờ thanh toán (Mã 11).';
+  if (code === '51') return 'Tài khoản không đủ số dư để thực hiện giao dịch (Mã 51).';
+  return `Giao dịch thanh toán không thành công (Mã ${code}).`;
 }
 
 export function checkoutError(error: unknown) {
