@@ -20,9 +20,15 @@ public class UserAddressRepository {
         this.jdbc = jdbc;
     }
 
-    /** Serializes profile/address mutations per user without blocking FK checks from orders/carts. */
-    public void lockUser(long userId) {
-        jdbc.query("SELECT id FROM users WHERE id = ? FOR NO KEY UPDATE", rs -> {}, userId);
+    public record UserLockState(User.Role role, User.Status status) {}
+
+    /** Serializes profile/address mutations per user without blocking FK checks from orders/carts, returning fresh role/status. */
+    public Optional<UserLockState> lockUser(long userId) {
+        return jdbc.query("SELECT role, status FROM users WHERE id = ? FOR NO KEY UPDATE",
+                (rs, rowNum) -> new UserLockState(
+                        User.Role.valueOf(rs.getString("role")),
+                        User.Status.valueOf(rs.getString("status"))
+                ), userId).stream().findFirst();
     }
 
     public Optional<MeResponse> updateProfile(long userId, String fullName, String phone) {
