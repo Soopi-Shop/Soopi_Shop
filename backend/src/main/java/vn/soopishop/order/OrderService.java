@@ -4,6 +4,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.order.OrderDtos.AdminOrderPage;
+import vn.soopishop.order.OrderDtos.AdminOrderSummary;
 import vn.soopishop.order.OrderDtos.OrderDetail;
 import vn.soopishop.order.OrderDtos.OrderItemResponse;
 import vn.soopishop.order.OrderDtos.OrderPage;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 @Service
 public class OrderService {
@@ -54,6 +57,28 @@ public class OrderService {
     public OrderDetail customerOrder(String clerkUserId, long orderId) {
         User user = customer(clerkUserId);
         return detail(orders.findById(orderId, user.getId(), false)
+                .orElseThrow(OrderService::orderNotFound));
+    }
+
+    @Transactional(readOnly = true)
+    public AdminOrderPage adminOrders(String clerkUserId, String statusFilter, String query, int page, int size) {
+        operator(clerkUserId);
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Tham số phân trang không hợp lệ", null);
+        }
+        String status = parseStatus(statusFilter);
+        String cleanQuery = query == null || query.isBlank() ? null : query.trim();
+        long offset = (long) page * size;
+        long total = orders.countAdminOrders(status, cleanQuery);
+        List<AdminOrderSummary> items = total == 0 ? List.of() : orders.findAdminOrders(status, cleanQuery, size, offset);
+        int pages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
+        return new AdminOrderPage(items, page, size, total, pages);
+    }
+
+    @Transactional(readOnly = true)
+    public OrderDetail adminOrder(String clerkUserId, long orderId) {
+        operator(clerkUserId);
+        return detail(orders.findById(orderId, null, false)
                 .orElseThrow(OrderService::orderNotFound));
     }
 
@@ -143,14 +168,16 @@ public class OrderService {
             }
         }
 
-        Map<Long, Integer> beforeByVariant = new LinkedHashMap<>();
+        Map<Long, OrderRepository.VariantLockRow> lockedByVariant = new LinkedHashMap<>();
         quantitiesByVariant.keySet().forEach(variantId ->
-                beforeByVariant.put(variantId, orders.lockVariantStock(variantId)));
+                lockedByVariant.put(variantId, orders.lockVariantForRestock(variantId)));
 
         orders.updateStatus(order.id(), current.name(), Status.CANCELLED.name(), reason);
         orders.addHistory(order.id(), current.name(), Status.CANCELLED.name(), actorId, reason);
+        Set<Long> productsToReopen = new TreeSet<>();
         for (Map.Entry<Long, Integer> item : quantitiesByVariant.entrySet()) {
-            int before = beforeByVariant.get(item.getKey());
+            OrderRepository.VariantLockRow locked = lockedByVariant.get(item.getKey());
+            int before = locked.stockQuantity();
             int after;
             try {
                 after = Math.addExact(before, item.getValue());
@@ -159,6 +186,15 @@ public class OrderService {
             }
             orders.updateStock(item.getKey(), after);
             orders.addInventoryTransaction(item.getKey(), order.id(), before, item.getValue(), after, actorId, reason);
+            if (after > 0 && locked.active()) {
+                productsToReopen.add(locked.productId());
+            }
+        }
+        // Lock products strictly in product_id ASC order after product_variants(id ASC) to avoid 40P01 deadlocks.
+        for (Long productId : productsToReopen) {
+            if ("OUT_OF_STOCK".equals(orders.lockProductStatus(productId))) {
+                orders.reopenProductIfOutOfStock(productId);
+            }
         }
 
         Long voucherId = order.voucherId();
@@ -168,11 +204,16 @@ public class OrderService {
         if ("PAID".equals(order.paymentStatus())) {
             orders.markPaidPaymentsRefunded(order.id());
             orders.markOrderPaymentRefunded(order.id());
+        } else if ("UNPAID".equals(order.paymentStatus())) {
+            orders.markOrderPaymentFailed(order.id());
         }
     }
 
     private User customer(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.CUSTOMER) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }
@@ -181,6 +222,9 @@ public class OrderService {
 
     private User operator(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.STAFF && user.getRole() != User.Role.ADMIN) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }
