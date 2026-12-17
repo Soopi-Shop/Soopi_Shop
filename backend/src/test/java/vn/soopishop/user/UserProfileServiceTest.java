@@ -7,6 +7,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.user.UserController.MeResponse;
 import vn.soopishop.user.UserProfileDtos.AddressRequest;
 import vn.soopishop.user.UserProfileDtos.AddressResponse;
 import vn.soopishop.user.UserProfileDtos.UpdateProfileRequest;
@@ -50,6 +51,12 @@ class UserProfileServiceTest {
     @Test
     void updateProfileNormalizesPhoneAllowsClearingAndDoesNotMutateJpaEntity() {
         when(accounts.loadOrProvision("user_cust")).thenReturn(customer);
+        when(repository.updateProfile(10L, "Tran Van B", "0901234567")).thenReturn(Optional.of(
+                new MeResponse(10L, "user_cust", "Tran Van B", "a@example.com", "0901234567",
+                        User.Role.CUSTOMER, User.Status.ACTIVE)));
+        when(repository.updateProfile(10L, "Tran Van B", null)).thenReturn(Optional.of(
+                new MeResponse(10L, "user_cust", "Tran Van B", "a@example.com", null,
+                        User.Role.CUSTOMER, User.Status.ACTIVE)));
 
         var updated = service.updateProfile("user_cust", new UpdateProfileRequest("  Tran Van B  ", "090 123-4567"));
         assertEquals("Tran Van B", updated.fullName());
@@ -68,11 +75,42 @@ class UserProfileServiceTest {
     void updateProfilePreservesUnchangedForeignPhoneFromClerkWhenEditingName() {
         customer.setPhone("+14155552671");
         when(accounts.loadOrProvision("user_cust")).thenReturn(customer);
+        when(repository.updateProfile(10L, "New Name", "+14155552671")).thenReturn(Optional.of(
+                new MeResponse(10L, "user_cust", "New Name", "a@example.com", "+14155552671",
+                        User.Role.CUSTOMER, User.Status.ACTIVE)));
 
         var updated = service.updateProfile("user_cust", new UpdateProfileRequest("New Name", "+14155552671"));
         assertEquals("New Name", updated.fullName());
         assertEquals("+14155552671", updated.phone());
         verify(repository).updateProfile(10L, "New Name", "+14155552671");
+    }
+
+    @Test
+    void updateProfileRejectsLockedOrConcurrentlyLockedAccount() {
+        when(accounts.loadOrProvision("user_cust")).thenReturn(customer);
+        when(repository.updateProfile(10L, "Tran Van B", "0901234567")).thenReturn(Optional.empty());
+
+        var concurrentLock = assertThrows(BusinessException.class,
+                () -> service.updateProfile("user_cust", new UpdateProfileRequest("Tran Van B", "0901234567")));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, concurrentLock.code());
+
+        customer.setStatus(User.Status.LOCKED);
+        var alreadyLocked = assertThrows(BusinessException.class,
+                () -> service.updateProfile("user_cust", new UpdateProfileRequest("Tran Van B", "0901234567")));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, alreadyLocked.code());
+    }
+
+    @Test
+    void addressBookEnforcesActiveCustomerDefenseInDepth() {
+        customer.setStatus(User.Status.LOCKED);
+        when(accounts.loadOrProvision("user_cust")).thenReturn(customer);
+        var lockedEx = assertThrows(BusinessException.class, () -> service.listAddresses("user_cust"));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, lockedEx.code());
+
+        customer.setStatus(User.Status.ACTIVE);
+        customer.setRole(User.Role.STAFF);
+        var forbiddenEx = assertThrows(BusinessException.class, () -> service.listAddresses("user_cust"));
+        assertEquals(ErrorCode.AUTH_FORBIDDEN, forbiddenEx.code());
     }
 
     @Test

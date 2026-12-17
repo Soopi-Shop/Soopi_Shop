@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 
 public final class UserProfileDtos {
 
-    /** Vietnamese mobile/landline format after stripping spaces, dots, and hyphens: 0xxxxxxxxx or +84xxxxxxxxx. */
+    /** Vietnamese 10-digit mobile phone format after stripping spaces, dots, and hyphens: 0xxxxxxxxx or +84xxxxxxxxx. */
     private static final Pattern VN_PHONE = Pattern.compile("^(?:0|\\+84)[35789]\\d{8}$");
 
     private UserProfileDtos() {}

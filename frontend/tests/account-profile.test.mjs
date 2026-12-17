@@ -247,3 +247,72 @@ test('AccountProfile hides customer address book for Staff/Admin accounts', asyn
   assert.match(document.getElementById('root').textContent, /chỉ áp dụng cho tài khoản khách hàng/);
   assert.equal(requests.some(r => r.url === '/users/me/addresses'), false);
 });
+
+test('AccountProfile disables default checkbox for first address and closes edit form if edited address is deleted', async () => {
+  const profile = {
+    id: 10, clerkUserId: 'user_10', fullName: 'Nguyễn Văn A', email: 'a@soopi.vn',
+    phone: '0901234567', role: 'CUSTOMER', status: 'ACTIVE',
+  };
+  let addresses = [];
+
+  api.defaults.adapter = async config => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/users/me') {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: profile } };
+    }
+    if (config.method === 'get' && config.url === '/users/me/addresses') {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: addresses } };
+    }
+    if (config.method === 'post' && config.url === '/users/me/addresses') {
+      const body = JSON.parse(config.data);
+      const created = { id: 1, ...body };
+      addresses = [created];
+      return { config, status: 201, statusText: 'Created', headers: {}, data: { success: true, data: created } };
+    }
+    if (config.method === 'delete' && config.url === '/users/me/addresses/1') {
+      addresses = [];
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: null } };
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+  };
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await mount(
+    h(QueryClientProvider, { client },
+      h(AuthContext.Provider, { value: authValue() },
+        h(MemoryRouter, null, h(AccountProfile)))),
+  );
+  await flush();
+
+  const rootEl = document.getElementById('root');
+  const addBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent.includes('Thêm địa chỉ mới'));
+  await act(async () => { addBtn.click(); });
+  const defaultCheckbox = rootEl.querySelector('input[type="checkbox"]');
+  assert.equal(defaultCheckbox.checked, true);
+  assert.equal(defaultCheckbox.disabled, true);
+  assert.match(rootEl.textContent, /Địa chỉ đầu tiên sẽ tự động được đặt làm địa chỉ mặc định/);
+
+  // Create first address
+  await act(async () => {
+    setInputValue(rootEl.querySelector('input[aria-label="Tỉnh / Thành phố"]'), 'TP.HCM');
+    setInputValue(rootEl.querySelector('input[aria-label="Quận / Huyện"]'), 'Thủ Đức');
+    setInputValue(rootEl.querySelector('input[aria-label="Phường / Xã"]'), 'Linh Trung');
+    setInputValue(rootEl.querySelector('input[aria-label="Địa chỉ cụ thể"]'), '1 Võ Văn Ngân');
+  });
+  await act(async () => {
+    rootEl.querySelector('form[aria-label="Thêm địa chỉ mới"]').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  });
+  await flush();
+
+  // Open edit form for address #1, then delete address #1 -> edit form must close
+  const editBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Chỉnh sửa');
+  await act(async () => { editBtn.click(); });
+  assert.ok(rootEl.querySelector('form[aria-label="Chỉnh sửa địa chỉ"]'));
+
+  const deleteBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Xóa');
+  await act(async () => { deleteBtn.click(); });
+  const confirmBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Xác nhận xóa');
+  await act(async () => { confirmBtn.click(); });
+  await flush();
+  assert.equal(rootEl.querySelector('form[aria-label="Chỉnh sửa địa chỉ"]'), null);
+});

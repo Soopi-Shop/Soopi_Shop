@@ -75,7 +75,8 @@ export function AccountProfile() {
   };
 
   const saveProfileMutation = useMutation({
-    mutationFn: () => updateMyProfile(getToken, { fullName, phone }, profileQuery.data?.phone),
+    mutationFn: ({ input, currentServerPhone }: { input: { fullName: string; phone: string }; currentServerPhone?: string | null }) =>
+      updateMyProfile(getToken, input, currentServerPhone),
     onSuccess: updated => {
       queryClient.setQueryData(['user-profile', currentUserId], updated);
       setFullNameDraft(null);
@@ -89,16 +90,17 @@ export function AccountProfile() {
   });
 
   const saveAddressMutation = useMutation({
-    mutationFn: () => editingAddressId !== null
-      ? updateMyAddress(getToken, editingAddressId, addressForm)
-      : createMyAddress(getToken, addressForm),
-    onSuccess: () => {
+    mutationFn: ({ addressId, input }: { addressId: number | null; input: AddressInput }) =>
+      addressId !== null
+        ? updateMyAddress(getToken, addressId, input)
+        : createMyAddress(getToken, input),
+    onSuccess: (_, variables) => {
       invalidateAddresses();
       setShowAddressForm(false);
       setEditingAddressId(null);
       setAddressForm(emptyAddressForm);
       setAddressValidationError(null);
-      setAddressNotice(editingAddressId !== null ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng mới.');
+      setAddressNotice(variables.addressId !== null ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng mới.');
     },
     onError: () => {
       setAddressNotice(null);
@@ -118,9 +120,16 @@ export function AccountProfile() {
 
   const deleteAddressMutation = useMutation({
     mutationFn: (addressId: number) => deleteMyAddress(getToken, addressId),
-    onSuccess: () => {
+    onSuccess: (_, deletedId) => {
       invalidateAddresses();
       setConfirmDeleteId(null);
+      if (editingAddressId === deletedId) {
+        setShowAddressForm(false);
+        setEditingAddressId(null);
+        setAddressForm(emptyAddressForm);
+        setAddressValidationError(null);
+        saveAddressMutation.reset();
+      }
       setAddressNotice('Đã xóa địa chỉ giao hàng.');
     },
     onError: () => {
@@ -128,19 +137,27 @@ export function AccountProfile() {
     },
   });
 
+  const addressActionPending = saveAddressMutation.isPending || setDefaultMutation.isPending || deleteAddressMutation.isPending;
+
   const handleProfileSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saveProfileMutation.isPending) return;
     setProfileNotice(null);
-    const err = validateProfileForm({ fullName, phone }, profileQuery.data?.phone);
+    const input = { fullName, phone };
+    const currentServerPhone = profileQuery.data?.phone;
+    const err = validateProfileForm(input, currentServerPhone);
     if (err) {
+      saveProfileMutation.reset();
       setProfileValidationError(err);
       return;
     }
     setProfileValidationError(null);
-    saveProfileMutation.mutate();
+    saveProfileMutation.mutate({ input, currentServerPhone });
   };
 
   const openCreateAddress = () => {
+    if (addressActionPending) return;
+    saveAddressMutation.reset();
     setEditingAddressId(null);
     setAddressForm({
       ...emptyAddressForm,
@@ -154,6 +171,8 @@ export function AccountProfile() {
   };
 
   const openEditAddress = (address: UserAddress) => {
+    if (addressActionPending) return;
+    saveAddressMutation.reset();
     setEditingAddressId(address.id);
     setAddressForm({
       recipientName: address.recipientName,
@@ -171,14 +190,20 @@ export function AccountProfile() {
 
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saveAddressMutation.isPending) return;
     setAddressNotice(null);
-    const err = validateAddressForm(addressForm);
+    const isFirst = editingAddressId === null && (addressesQuery.data?.length ?? 0) === 0;
+    const payload: AddressInput = isFirst ? { ...addressForm, isDefault: true } : { ...addressForm };
+    const err = validateAddressForm(payload);
     if (err) {
+      saveAddressMutation.reset();
       setAddressValidationError(err);
       return;
     }
+    setDefaultMutation.reset();
+    deleteAddressMutation.reset();
     setAddressValidationError(null);
-    saveAddressMutation.mutate();
+    saveAddressMutation.mutate({ addressId: editingAddressId, input: payload });
   };
 
   if (!isLoaded) return <p role="status">Đang kiểm tra phiên đăng nhập...</p>;
@@ -195,6 +220,7 @@ export function AccountProfile() {
   const editingAddress = editingAddressId !== null
     ? addressesQuery.data?.find(a => a.id === editingAddressId) ?? null
     : null;
+  const isFirstAddress = editingAddressId === null && (addressesQuery.data?.length ?? 0) === 0;
   const isOnlyDefault = Boolean(editingAddress?.isDefault && (addressesQuery.data?.length ?? 0) <= 1);
   const atAddressLimit = (addressesQuery.data?.length ?? 0) >= MAX_ADDRESSES_PER_USER;
 
@@ -259,12 +285,11 @@ export function AccountProfile() {
               />
             </label>
             <div className="space-y-2 sm:col-span-2">
-              {profileValidationError && (
+              {profileValidationError ? (
                 <p role="alert" className="text-sm text-red-700">{profileValidationError}</p>
-              )}
-              {saveProfileMutation.isError && (
+              ) : saveProfileMutation.isError ? (
                 <p role="alert" className="text-sm text-red-700">{userProfileError(saveProfileMutation.error)}</p>
-              )}
+              ) : null}
               {profileNotice && (
                 <p role="status" className="text-sm text-green-700">{profileNotice}</p>
               )}
@@ -284,7 +309,7 @@ export function AccountProfile() {
             <button
               type="button"
               className={primaryButtonClass}
-              disabled={atAddressLimit}
+              disabled={atAddressLimit || addressActionPending}
               title={atAddressLimit ? `Tối đa ${MAX_ADDRESSES_PER_USER} địa chỉ` : undefined}
               onClick={openCreateAddress}
             >
@@ -398,12 +423,17 @@ export function AccountProfile() {
                   <label className="flex items-center gap-2 sm:col-span-2">
                     <input
                       type="checkbox"
-                      checked={addressForm.isDefault}
-                      disabled={isOnlyDefault}
+                      checked={isFirstAddress ? true : addressForm.isDefault}
+                      disabled={isOnlyDefault || isFirstAddress}
                       onChange={e => setAddressForm({ ...addressForm, isDefault: e.target.checked })}
                     />
                     <span className="text-sm">Đặt làm địa chỉ mặc định</span>
                   </label>
+                  {isFirstAddress && (
+                    <p className="text-xs text-gray-600 sm:col-span-2">
+                      Địa chỉ đầu tiên sẽ tự động được đặt làm địa chỉ mặc định.
+                    </p>
+                  )}
                   {editingAddress?.isDefault && !isOnlyDefault && !addressForm.isDefault && (
                     <p className="text-xs text-amber-800 sm:col-span-2">
                       Bỏ chọn mặc định sẽ tự động chuyển mặc định sang địa chỉ gần nhất còn lại.
@@ -411,12 +441,11 @@ export function AccountProfile() {
                   )}
                 </div>
 
-                {addressValidationError && (
+                {addressValidationError ? (
                   <p role="alert" className="text-sm text-red-700">{addressValidationError}</p>
-                )}
-                {saveAddressMutation.isError && (
+                ) : saveAddressMutation.isError ? (
                   <p role="alert" className="text-sm text-red-700">{userProfileError(saveAddressMutation.error)}</p>
-                )}
+                ) : null}
 
                 <div className="flex flex-wrap gap-2">
                   <button type="submit" className={primaryButtonClass} disabled={saveAddressMutation.isPending}>
@@ -425,7 +454,9 @@ export function AccountProfile() {
                   <button
                     type="button"
                     className={buttonClass}
+                    disabled={saveAddressMutation.isPending}
                     onClick={() => {
+                      saveAddressMutation.reset();
                       setShowAddressForm(false);
                       setEditingAddressId(null);
                       setAddressValidationError(null);
@@ -477,8 +508,12 @@ export function AccountProfile() {
                           <button
                             type="button"
                             className={buttonClass}
-                            disabled={setDefaultMutation.isPending}
-                            onClick={() => setDefaultMutation.mutate(address.id)}
+                            disabled={addressActionPending}
+                            onClick={() => {
+                              deleteAddressMutation.reset();
+                              setAddressNotice(null);
+                              setDefaultMutation.mutate(address.id);
+                            }}
                           >
                             Đặt mặc định
                           </button>
@@ -486,6 +521,7 @@ export function AccountProfile() {
                         <button
                           type="button"
                           className={buttonClass}
+                          disabled={addressActionPending}
                           onClick={() => openEditAddress(address)}
                         >
                           Chỉnh sửa
@@ -495,14 +531,19 @@ export function AccountProfile() {
                             <button
                               type="button"
                               className="rounded bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
-                              disabled={deleteAddressMutation.isPending}
-                              onClick={() => deleteAddressMutation.mutate(address.id)}
+                              disabled={addressActionPending}
+                              onClick={() => {
+                                setDefaultMutation.reset();
+                                setAddressNotice(null);
+                                deleteAddressMutation.mutate(address.id);
+                              }}
                             >
                               Xác nhận xóa
                             </button>
                             <button
                               type="button"
                               className={buttonClass}
+                              disabled={addressActionPending}
                               onClick={() => setConfirmDeleteId(null)}
                             >
                               Hủy
@@ -511,7 +552,8 @@ export function AccountProfile() {
                         ) : (
                           <button
                             type="button"
-                            className="rounded border border-red-300 bg-white px-3 py-2 text-sm text-red-700 hover:bg-red-50"
+                            className="rounded border border-red-300 bg-white px-3 py-2 text-sm text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            disabled={addressActionPending}
                             onClick={() => setConfirmDeleteId(address.id)}
                           >
                             Xóa

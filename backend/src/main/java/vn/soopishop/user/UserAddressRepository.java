@@ -2,6 +2,7 @@ package vn.soopishop.user;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import vn.soopishop.user.UserController.MeResponse;
 import vn.soopishop.user.UserProfileDtos.AddressResponse;
 
 import java.sql.ResultSet;
@@ -24,12 +25,21 @@ public class UserAddressRepository {
         jdbc.query("SELECT id FROM users WHERE id = ? FOR NO KEY UPDATE", rs -> {}, userId);
     }
 
-    public void updateProfile(long userId, String fullName, String phone) {
-        jdbc.update("""
+    public Optional<MeResponse> updateProfile(long userId, String fullName, String phone) {
+        return jdbc.query("""
                 UPDATE users
                 SET full_name = ?, phone = ?, profile_customized_at = NOW(), updated_at = NOW()
-                WHERE id = ?
-                """, fullName, phone, userId);
+                WHERE id = ? AND status = 'ACTIVE'
+                RETURNING id, clerk_user_id, full_name, email, phone, role, status
+                """, (rs, rowNum) -> new MeResponse(
+                rs.getLong("id"),
+                rs.getString("clerk_user_id"),
+                rs.getString("full_name"),
+                rs.getString("email"),
+                rs.getString("phone"),
+                User.Role.valueOf(rs.getString("role")),
+                User.Status.valueOf(rs.getString("status"))
+        ), fullName, phone, userId).stream().findFirst();
     }
 
     public List<AddressResponse> findByUserId(long userId) {

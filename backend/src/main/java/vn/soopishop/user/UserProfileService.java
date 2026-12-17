@@ -40,6 +40,9 @@ public class UserProfileService {
         String fullName = UserProfileDtos.normalizeRequiredText(request.fullName(), "fullName", "Họ tên", 150);
 
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         String rawPhone = request.phone() == null ? null : request.phone().trim();
         String phone;
         if (rawPhone != null && !rawPhone.isEmpty() && Objects.equals(rawPhone, user.getPhone())) {
@@ -49,22 +52,20 @@ public class UserProfileService {
             phone = UserProfileDtos.normalizePhone(request.phone(), "phone", false);
         }
 
-        repository.lockUser(user.getId());
-        repository.updateProfile(user.getId(), fullName, phone);
-        return new MeResponse(user.getId(), user.getClerkUserId(), fullName, user.getEmail(), phone,
-                user.getRole(), user.getStatus());
+        return repository.updateProfile(user.getId(), fullName, phone)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED));
     }
 
     @Transactional
     public List<AddressResponse> listAddresses(String clerkUserId) {
-        User user = accounts.loadOrProvision(clerkUserId);
+        User user = requireActiveCustomer(clerkUserId);
         return repository.findByUserId(user.getId());
     }
 
     @Transactional
     public AddressResponse createAddress(String clerkUserId, AddressRequest request) {
         NormalizedAddress normalized = normalizeAddress(request);
-        User user = accounts.loadOrProvision(clerkUserId);
+        User user = requireActiveCustomer(clerkUserId);
         repository.lockUser(user.getId());
 
         long existingCount = repository.countByUserId(user.getId());
@@ -91,7 +92,7 @@ public class UserProfileService {
     @Transactional
     public AddressResponse updateAddress(String clerkUserId, long addressId, AddressRequest request) {
         NormalizedAddress normalized = normalizeAddress(request);
-        User user = accounts.loadOrProvision(clerkUserId);
+        User user = requireActiveCustomer(clerkUserId);
         repository.lockUser(user.getId());
 
         AddressResponse existing = repository.findByIdAndUserId(addressId, user.getId())
@@ -135,7 +136,7 @@ public class UserProfileService {
 
     @Transactional
     public AddressResponse setDefaultAddress(String clerkUserId, long addressId) {
-        User user = accounts.loadOrProvision(clerkUserId);
+        User user = requireActiveCustomer(clerkUserId);
         repository.lockUser(user.getId());
 
         AddressResponse existing = repository.findByIdAndUserId(addressId, user.getId())
@@ -150,7 +151,7 @@ public class UserProfileService {
 
     @Transactional
     public void deleteAddress(String clerkUserId, long addressId) {
-        User user = accounts.loadOrProvision(clerkUserId);
+        User user = requireActiveCustomer(clerkUserId);
         repository.lockUser(user.getId());
 
         AddressResponse existing = repository.findByIdAndUserId(addressId, user.getId())
@@ -164,6 +165,17 @@ public class UserProfileService {
             repository.findLatestAddressIdExcluding(user.getId(), null)
                     .ifPresent(nextId -> repository.markDefault(nextId, user.getId()));
         }
+    }
+
+    private User requireActiveCustomer(String clerkUserId) {
+        User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
+        if (user.getRole() != User.Role.CUSTOMER) {
+            throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+        }
+        return user;
     }
 
     private record NormalizedAddress(

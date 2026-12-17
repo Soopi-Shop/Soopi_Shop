@@ -73,13 +73,13 @@ public class UserAccountService {
                         ON CONFLICT (clerk_user_id) DO UPDATE
                            SET full_name = CASE WHEN users.profile_customized_at IS NULL THEN EXCLUDED.full_name ELSE users.full_name END,
                                email = EXCLUDED.email,
-                               phone = CASE WHEN users.profile_customized_at IS NULL THEN COALESCE(EXCLUDED.phone, users.phone) ELSE users.phone END,
+                               phone = CASE WHEN users.profile_customized_at IS NULL THEN EXCLUDED.phone ELSE users.phone END,
                                updated_at = NOW()
                          WHERE (users.full_name, users.email, users.phone)
                                IS DISTINCT FROM (
                                    CASE WHEN users.profile_customized_at IS NULL THEN EXCLUDED.full_name ELSE users.full_name END,
                                    EXCLUDED.email,
-                                   CASE WHEN users.profile_customized_at IS NULL THEN COALESCE(EXCLUDED.phone, users.phone) ELSE users.phone END
+                                   CASE WHEN users.profile_customized_at IS NULL THEN EXCLUDED.phone ELSE users.phone END
                                )
                         RETURNING id, role, status, (xmax = 0) AS inserted
                         """)

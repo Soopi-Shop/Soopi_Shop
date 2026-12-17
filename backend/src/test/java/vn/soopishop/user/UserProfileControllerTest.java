@@ -32,6 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -49,6 +50,7 @@ class UserProfileControllerTest {
     @BeforeEach
     void setUp() {
         mockUser("cust-token", "user_cust", User.Role.CUSTOMER, User.Status.ACTIVE);
+        mockUser("staff-token", "user_staff", User.Role.STAFF, User.Status.ACTIVE);
         mockUser("admin-token", "user_admin", User.Role.ADMIN, User.Status.ACTIVE);
     }
 
@@ -90,7 +92,12 @@ class UserProfileControllerTest {
     }
 
     @Test
-    void adminCannotUseCustomerAddressBookEndpoints() throws Exception {
+    void staffAndAdminCannotUseCustomerAddressBookEndpoints() throws Exception {
+        mvc.perform(get("/api/v1/users/me/addresses")
+                        .header("Authorization", "Bearer staff-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+
         mvc.perform(get("/api/v1/users/me/addresses")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isForbidden())
@@ -98,12 +105,15 @@ class UserProfileControllerTest {
     }
 
     @Test
-    void customerCanListCreateSetDefaultAndDeleteAddresses() throws Exception {
+    void customerCanListCreateUpdateSetDefaultAndDeleteAddresses() throws Exception {
         OffsetDateTime now = OffsetDateTime.now();
         AddressResponse address = new AddressResponse(5L, "Nguyễn Văn A", "0901234567",
                 "TP.HCM", "Thủ Đức", "Linh Trung", "123 Võ Văn Ngân", true, now, now);
+        AddressResponse updatedAddress = new AddressResponse(5L, "Nguyễn Văn B", "0987654321",
+                "TP.HCM", "Quận 1", "Bến Nghé", "2 Lê Lợi", true, now, now);
         when(profiles.listAddresses("user_cust")).thenReturn(List.of(address));
         when(profiles.createAddress(eq("user_cust"), any())).thenReturn(address);
+        when(profiles.updateAddress(eq("user_cust"), eq(5L), any())).thenReturn(updatedAddress);
         when(profiles.setDefaultAddress("user_cust", 5L)).thenReturn(address);
 
         mvc.perform(get("/api/v1/users/me/addresses")
@@ -128,6 +138,24 @@ class UserProfileControllerTest {
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.id").value(5));
+
+        mvc.perform(put("/api/v1/users/me/addresses/5")
+                        .header("Authorization", "Bearer cust-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "recipientName": "Nguyễn Văn B",
+                                  "recipientPhone": "0987654321",
+                                  "province": "TP.HCM",
+                                  "district": "Quận 1",
+                                  "ward": "Bến Nghé",
+                                  "streetAddress": "2 Lê Lợi",
+                                  "isDefault": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.recipientName").value("Nguyễn Văn B"))
+                .andExpect(jsonPath("$.data.streetAddress").value("2 Lê Lợi"));
 
         mvc.perform(patch("/api/v1/users/me/addresses/5/default")
                         .header("Authorization", "Bearer cust-token"))
