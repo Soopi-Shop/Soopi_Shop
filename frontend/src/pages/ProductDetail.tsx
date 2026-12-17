@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
+import { AddToCartButton } from '../components/AddToCartButton';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { getApiErrorMessage } from '../lib/apiFeedback';
 import { toggleCompareItem, useCompare } from '../lib/compareStore';
@@ -496,6 +497,16 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
                   SKU: <strong className="font-mono text-gray-900">{selectedVariant.sku}</strong>
                 </span>
                 {stock && <span className={stock.className}>{stock.text}</span>}
+              </div>
+
+              <div className="pt-1">
+                <AddToCartButton
+                  key={selectedVariant.id}
+                  productId={product.id}
+                  inStock={selectedVariant.active && selectedVariant.stockQuantity > 0}
+                  variantId={selectedVariant.id}
+                  availableStock={selectedVariant.stockQuantity}
+                />
               </div>
             </div>
           ) : (

@@ -1191,3 +1191,107 @@ test('a frozen tab whose fallback lease expired cannot write after another tab t
     { variantId: 200, quantity: 1 },
   ]);
 });
+
+test('signed-in Customer can apply a voucher on Cart and changing quantity clears the stale voucher quote', async () => {
+  let qty = 2;
+  const makeCart = () => {
+    const item = sampleItem({
+      quantity: qty,
+      lineListTotal: 10990000 * qty,
+      lineDiscount: 1100000 * qty,
+      lineSubtotal: 9890000 * qty,
+    });
+    return {
+      cartId: 1,
+      items: [item],
+      totalItems: qty,
+      originalSubtotal: item.lineListTotal,
+      productDiscount: item.lineDiscount,
+      subtotalAmount: item.lineSubtotal,
+      hasUnavailableItems: false,
+      warnings: [],
+    };
+  };
+
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/cart') {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: makeCart() } };
+    }
+    if (config.method === 'post' && config.url === '/cart/apply-voucher') {
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: {
+            voucher: { id: 5, code: 'SOOPI10', name: 'Giảm 10%', discountType: 'PERCENT', discountValue: 10, maxDiscountAmount: 1000000 },
+            subtotalAmount: 19780000,
+            voucherDiscount: 1000000,
+            shippingFee: 30000,
+            finalTotal: 18810000,
+          },
+        },
+      };
+    }
+    if (config.method === 'patch' && config.url === '/cart/items/11') {
+      qty = JSON.parse(config.data).quantity;
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: makeCart() } };
+    }
+    throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+  };
+
+  const auth = {
+    isConfigured: false,
+    isLoaded: true,
+    isSignedIn: true,
+    isAdmin: false,
+    isStaff: false,
+    isStaffOrAdmin: false,
+    role: 'CUSTOMER',
+    currentUserId: 7,
+    profileError: null,
+    retryProfile: () => {},
+    isRetryingProfile: false,
+    getToken: token,
+  };
+
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, { value: auth },
+          h(MemoryRouter, { initialEntries: ['/cart'] },
+            h(Routes, null, h(Route, { path: '/cart', element: h(Cart) })),
+          ),
+        ),
+      ),
+    );
+  });
+  await settle();
+
+  const voucherInput = document.querySelector('input[placeholder*="SOOPI10"]');
+  assert.ok(voucherInput, 'Expected VoucherApplyBox input for signed-in customer');
+  const nativeSetter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+  await act(async () => {
+    nativeSetter.call(voucherInput, 'SOOPI10');
+    voucherInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+
+  const applyBtn = Array.from(document.querySelectorAll('button[type="submit"]')).find((b) => b.textContent.includes('Áp dụng'));
+  assert.ok(applyBtn, 'Expected apply voucher button');
+  await act(async () => { applyBtn.click(); });
+  await settle();
+
+  assert.match(document.body.textContent, /Giảm giá voucher \(SOOPI10\)/);
+  assert.match(document.body.textContent, /18\.810\.000/);
+
+  // Changing quantity alters cartSignature and automatically clears the stale voucher quote
+  const incBtn = document.querySelector('button[aria-label="Tăng số lượng AMD Ryzen 7 7800X3D"]');
+  assert.ok(incBtn, 'Expected increase quantity button');
+  await act(async () => { incBtn.click(); });
+  await settle();
+
+  assert.doesNotMatch(document.body.textContent, /Giảm giá voucher \(SOOPI10\)/);
+});

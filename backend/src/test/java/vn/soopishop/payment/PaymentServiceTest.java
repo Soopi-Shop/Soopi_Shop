@@ -215,6 +215,60 @@ class PaymentServiceTest {
         verify(payments).updateOrderPaymentStatus(90L, "SANDBOX", "FAILED");
     }
 
+    @Test
+    void fallsBackToMockWhenVnPayConfigurationIsIncompleteInDev() {
+        PaymentProperties.VnPay incomplete = new PaymentProperties.VnPay(true,
+                "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html", "", "", "", "", 15);
+        properties = new PaymentProperties(true, "", incomplete);
+        service = new PaymentService(orders, payments, accounts, properties,
+                new VnPayGateway(properties), new ObjectMapper(), environment);
+        when(accounts.loadOrProvision("clerk-customer")).thenReturn(user(User.Role.CUSTOMER));
+        when(orders.findById(90L, 11L, true)).thenReturn(Optional.of(order("PENDING", "UNPAID", "SANDBOX")));
+        when(payments.latestForOrder(90L)).thenReturn(Optional.empty());
+        when(payments.createAttempt(eq(90L), eq(Provider.MOCK_GATEWAY), anyString(),
+                eq(new BigDecimal("10000.00")))).thenReturn(55L);
+
+        PaymentAttemptResponse result = service.createAttempt("clerk-customer", 90L,
+                new CreatePaymentRequest(Provider.VNPAY_SANDBOX), "127.0.0.1");
+
+        assertEquals(Provider.MOCK_GATEWAY, result.provider());
+        assertNull(result.redirectUrl());
+        verify(payments).setOrderPaymentMethod(90L, "MOCK");
+    }
+
+    @Test
+    void switchingPendingSandboxAttemptToCodFailsOldAttemptAndCreatesCod() {
+        when(accounts.loadOrProvision("clerk-customer")).thenReturn(user(User.Role.CUSTOMER));
+        when(orders.findById(90L, 11L, true)).thenReturn(Optional.of(order("PENDING", "UNPAID", "SANDBOX")));
+        when(payments.latestForOrder(90L)).thenReturn(Optional.of(
+                new PaymentRepository.PaymentRow(41L, 90L, Provider.VNPAY_SANDBOX,
+                        "abandoned-txn", new BigDecimal("10000.00"), PaymentStatus.PENDING)));
+        when(payments.createAttempt(eq(90L), eq(Provider.COD), anyString(),
+                eq(new BigDecimal("10000.00")))).thenReturn(42L);
+
+        PaymentAttemptResponse result = service.createAttempt("clerk-customer", 90L,
+                new CreatePaymentRequest(Provider.COD), "127.0.0.1");
+
+        assertEquals(42L, result.paymentId());
+        assertEquals(Provider.COD, result.provider());
+        verify(payments).failPendingAttempts(90L);
+        verify(payments).setOrderPaymentMethod(90L, "COD");
+    }
+
+    @Test
+    void lockedCustomerCannotCreatePaymentAttempt() {
+        User locked = user(User.Role.CUSTOMER);
+        locked.setStatus(User.Status.LOCKED);
+        when(accounts.loadOrProvision("clerk-locked")).thenReturn(locked);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createAttempt("clerk-locked", 90L,
+                        new CreatePaymentRequest(Provider.VNPAY_SANDBOX), "127.0.0.1"));
+
+        assertEquals("AUTH_ACCOUNT_LOCKED", error.code().name());
+        verify(payments, never()).createAttempt(anyLong(), any(), anyString(), any());
+    }
+
     private void configure(boolean vnPayEnabled, boolean mockEnabled) {
         PaymentProperties.VnPay vnPay = new PaymentProperties.VnPay(vnPayEnabled,
                 "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html", "TEST1234", HASH_SECRET,
