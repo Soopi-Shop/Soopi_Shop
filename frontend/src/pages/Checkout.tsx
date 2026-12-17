@@ -5,10 +5,10 @@ import { Link } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { cartQueryKey } from '../hooks/useCart';
 import {
-  checkoutError, completeMockPayment, createCheckoutOrder, createCodPaymentAttempt,
-  fetchCheckoutContext, previewCheckout,
+  checkoutError, createCheckoutOrder, fetchCheckoutContext, previewCheckout,
 } from '../lib/checkout';
-import type { CheckoutAddress, CheckoutPreview, CheckoutRequest, PaymentAttempt } from '../lib/checkout';
+import type { CheckoutAddress, CheckoutPreview, CheckoutRequest } from '../lib/checkout';
+import { PaymentActionPanel } from '../components/PaymentActionPanel';
 
 const fieldClass = 'w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900';
 const buttonClass = 'rounded border border-gray-300 bg-white px-4 py-2 text-gray-900 disabled:cursor-not-allowed disabled:opacity-50';
@@ -40,8 +40,6 @@ export function Checkout() {
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'SANDBOX'>('COD');
   const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);
-  const [mockResult, setMockResult] = useState<'SUCCESS' | 'FAILED' | null>(null);
-  const [codFallback, setCodFallback] = useState<PaymentAttempt | null>(null);
   const lastAttemptRef = useRef<{ signature: string; key: string } | null>(null);
 
   const isNonCustomerSignedIn = isLoaded && isSignedIn && role != null && role !== 'CUSTOMER';
@@ -68,17 +66,6 @@ export function Checkout() {
         window.location.assign(result.paymentAttempt.redirectUrl);
       }
     },
-  });
-
-  const mockPayment = useMutation({
-    mutationFn: ({ paymentId, result }: { paymentId: number; result: 'SUCCESS' | 'FAILED' }) =>
-      completeMockPayment(getToken, paymentId, result),
-    onSuccess: (_, variables) => setMockResult(variables.result),
-  });
-
-  const codPayment = useMutation({
-    mutationFn: (orderId: number) => createCodPaymentAttempt(getToken, orderId),
-    onSuccess: setCodFallback,
   });
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -129,7 +116,6 @@ export function Checkout() {
   }
 
   const paymentAttempt = orderResult?.paymentAttempt;
-  const activePaymentAttempt = codFallback ?? paymentAttempt;
   const subtotal = pricePreview?.subtotal ?? context.data.subtotal;
   const discount = pricePreview?.voucherDiscount ?? 0;
   const finalTotal = pricePreview?.finalTotal ?? subtotal;
@@ -141,36 +127,17 @@ export function Checkout() {
     return <section className="mx-auto max-w-3xl space-y-5 rounded-lg bg-white p-6 text-gray-900">
       <h1 className="text-2xl font-bold">Đã tạo đơn hàng {orderResult.order.orderCode}</h1>
       <p>Trạng thái đơn hàng: <strong>{orderResult.order.status}</strong></p>
-      {activePaymentAttempt?.provider === 'MOCK_GATEWAY' && (
-        <div className="space-y-3 rounded border border-amber-300 bg-amber-50 p-4">
-          <p>Sandbox hiện không khả dụng. Bạn có thể mô phỏng kết quả thanh toán để tiếp tục.</p>
-          {mockResult && <p role="status">Kết quả mô phỏng: {mockResult === 'SUCCESS' ? 'thành công' : 'thất bại'}.</p>}
-          {mockResult === null && <div className="flex flex-wrap gap-3">
-            <button type="button" className={buttonClass} disabled={mockPayment.isPending}
-              onClick={() => mockPayment.mutate({ paymentId: activePaymentAttempt.paymentId, result: 'SUCCESS' })}>
-              Mô phỏng thanh toán thành công
-            </button>
-            <button type="button" className={buttonClass} disabled={mockPayment.isPending}
-              onClick={() => mockPayment.mutate({ paymentId: activePaymentAttempt.paymentId, result: 'FAILED' })}>
-              Mô phỏng thanh toán thất bại
-            </button>
-          </div>}
-          {mockResult === 'FAILED' && <button type="button" className={buttonClass}
-            disabled={codPayment.isPending}
-            onClick={() => codPayment.mutate(orderResult.order.id)}>
-            Chuyển sang thanh toán khi nhận hàng (COD)
-          </button>}
-          {mockPayment.isError && <p role="alert">{checkoutError(mockPayment.error)}</p>}
-          {codPayment.isError && <p role="alert">{checkoutError(codPayment.error)}</p>}
-        </div>
-      )}
-      {activePaymentAttempt?.provider === 'VNPAY_SANDBOX' && (
-        <p>Đang chuyển đến cổng thanh toán Sandbox...</p>
-      )}
-      {activePaymentAttempt?.provider === 'COD' && (
+      {paymentAttempt ? (
+        <PaymentActionPanel
+          key={orderResult.order.id}
+          orderId={orderResult.order.id}
+          initialAttempt={paymentAttempt}
+        />
+      ) : paymentMethod === 'COD' ? (
         <p>Đơn hàng COD đã được ghi nhận. Nhân viên sẽ xác nhận đơn hàng.</p>
+      ) : (
+        <p>Đơn hàng đã được tạo.</p>
       )}
-      {!activePaymentAttempt && <p>Đơn hàng đã được tạo.</p>}
       <Link className="underline" to="/products">Tiếp tục mua sắm</Link>
     </section>;
   }
@@ -275,9 +242,9 @@ export function Checkout() {
           <div className="flex justify-between"><dt>Giảm voucher</dt><dd>-{money.format(discount)} ₫</dd></div>
           <div className="flex justify-between font-bold"><dt>Tổng thanh toán</dt><dd>{money.format(finalTotal)} ₫</dd></div>
         </dl>
-        {(order.isError || mockPayment.isError) && (
+        {order.isError && (
           <p role="alert" className="text-sm text-red-700">
-            {checkoutError(order.error ?? mockPayment.error)}
+            {checkoutError(order.error)}
           </p>
         )}
         <button type="submit" className={`${buttonClass} w-full bg-blue-700! text-white!`}

@@ -14,6 +14,7 @@ import { AdminCatalogReference } from './pages/AdminCatalogReference';
 import { AdminUsers } from './pages/AdminUsers';
 import { AdminVouchers } from './pages/AdminVouchers';
 import { Checkout } from './pages/Checkout';
+import { PaymentResult } from './pages/PaymentResult';
 import { AdminInventory } from './pages/AdminInventory';
 import { AdminReviews } from './pages/AdminReviews';
 
@@ -46,6 +47,7 @@ function App() {
           />
           <Route path="cart" element={<Cart />} />
           <Route path="checkout" element={<Checkout />} />
+          <Route path="payment/result" element={<PaymentResult />} />
         </Route>
         <Route path="/admin" element={<RequireStaffOrAdmin><AdminLayout /></RequireStaffOrAdmin>}>
           <Route index element={<Navigate to="dashboard" replace />} />

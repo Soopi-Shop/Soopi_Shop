@@ -44,6 +44,7 @@ jobs:
               'inventory.InventoryPostgresTest',
               'order.CheckoutServicePostgresTest',
               'order.CheckoutIdempotencyRedisTest',
+              'payment.PaymentPostgresTest',
           ):
               report = ET.parse(f'target/surefire-reports/TEST-vn.soopishop.{suite}.xml').getroot()
               assert int(report.attrib['tests']) > 0, f'{suite} did not run'
