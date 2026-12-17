@@ -56,7 +56,9 @@ class OrderServiceTest {
         when(orders.findById(90L, 11L, true)).thenReturn(Optional.of(pending));
         when(orders.findById(90L, 11L, false)).thenReturn(Optional.of(cancelled));
         when(orders.findItems(90L)).thenReturn(List.of(item(300L, 2)));
-        when(orders.lockVariantStock(300L)).thenReturn(4);
+        when(orders.lockVariantForRestock(300L))
+                .thenReturn(new OrderRepository.VariantLockRow(2L, true, 4));
+        when(orders.lockProductStatus(2L)).thenReturn("ACTIVE");
         when(orders.findHistory(90L)).thenReturn(List.of());
 
         OrderDtos.OrderDetail result = service.cancelCustomerOrder("clerk-customer", 90L, "Khách đổi ý");
@@ -138,15 +140,36 @@ class OrderServiceTest {
         when(orders.findById(90L, null, false))
                 .thenReturn(Optional.of(order(90L, 11L, "CANCELLED", "UNPAID")));
         when(orders.findItems(90L)).thenReturn(List.of(item(300L, 1)));
-        when(orders.lockVariantStock(300L)).thenReturn(4);
+        when(orders.lockVariantForRestock(300L))
+                .thenReturn(new OrderRepository.VariantLockRow(2L, true, 0));
+        when(orders.lockProductStatus(2L)).thenReturn("OUT_OF_STOCK");
         when(orders.findHistory(90L)).thenReturn(List.of());
 
         OrderDtos.OrderDetail result = service.transition("clerk-staff", 90L, Status.CANCELLED, "Hàng lỗi");
 
         assertEquals(Status.CANCELLED, result.status());
-        verify(orders).updateStock(300L, 5);
-        verify(orders).addInventoryTransaction(300L, 90L, 4, 1, 5, 20L, "Hàng lỗi");
+        verify(orders).updateStock(300L, 1);
+        verify(orders).addInventoryTransaction(300L, 90L, 0, 1, 1, 20L, "Hàng lỗi");
+        verify(orders).reopenProductIfOutOfStock(2L);
+        verify(payments).failPendingAttempts(90L);
+        verify(orders).markOrderPaymentFailed(90L);
         verify(orders, never()).restoreVoucherUsage(8L);
+    }
+
+    @Test
+    void terminalStatusesCannotTransitionAndLockedUserIsRejected() {
+        when(accounts.loadOrProvision("clerk-staff")).thenReturn(user(20L, User.Role.STAFF));
+        when(orders.findById(90L, null, true)).thenReturn(Optional.of(order(90L, 11L, "COMPLETED", "PAID")));
+        BusinessException terminal = assertThrows(BusinessException.class,
+                () -> service.transition("clerk-staff", 90L, Status.CANCELLED, "Try cancel"));
+        assertEquals("ORDER_INVALID_TRANSITION", terminal.code().name());
+
+        User locked = user(21L, User.Role.STAFF);
+        locked.setStatus(User.Status.LOCKED);
+        when(accounts.loadOrProvision("clerk-locked")).thenReturn(locked);
+        BusinessException lockedError = assertThrows(BusinessException.class,
+                () -> service.adminOrders("clerk-locked", null, null, 0, 20));
+        assertEquals("AUTH_ACCOUNT_LOCKED", lockedError.code().name());
     }
 
     @Test

@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,6 +30,8 @@ public class OrderRepository {
     ) {}
 
     public record HistoryRow(String fromStatus, String toStatus, String changedBy, String note, OffsetDateTime changedAt) {}
+
+    public record VariantLockRow(long productId, boolean active, int stockQuantity) {}
 
     private final JdbcTemplate jdbc;
 
@@ -73,6 +76,33 @@ public class OrderRepository {
         }
         sql.append(" ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?");
         return jdbc.query(sql.toString(), (rs, rowNum) -> summary(rs), limit, offset);
+    }
+
+    public long countAdminOrders(String status, String query) {
+        List<Object> args = new ArrayList<>();
+        String where = adminWhereClause(status, query, args);
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM orders o" + where, Long.class, args.toArray());
+        return total == null ? 0 : total;
+    }
+
+    public List<OrderDtos.AdminOrderSummary> findAdminOrders(String status, String query, int limit, long offset) {
+        List<Object> args = new ArrayList<>();
+        String where = adminWhereClause(status, query, args);
+        args.add(limit);
+        args.add(offset);
+        String sql = """
+                SELECT o.id, o.order_code, o.status, o.payment_method, o.payment_status,
+                       o.recipient_name, o.recipient_phone, o.final_total, o.created_at, o.updated_at
+                FROM orders o
+                """ + where + " ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?";
+        return jdbc.query(sql, (rs, rowNum) -> new OrderDtos.AdminOrderSummary(
+                rs.getLong("id"), rs.getString("order_code"),
+                OrderDtos.Status.valueOf(rs.getString("status")),
+                rs.getString("payment_method"), rs.getString("payment_status"),
+                rs.getString("recipient_name"), rs.getString("recipient_phone"),
+                rs.getBigDecimal("final_total"),
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getObject("updated_at", OffsetDateTime.class)), args.toArray());
     }
 
     public Optional<OrderRow> findById(long orderId, Long ownerId, boolean lock) {
@@ -141,6 +171,30 @@ public class OrderRepository {
                 Integer.class, variantId);
     }
 
+    public VariantLockRow lockVariantForRestock(long variantId) {
+        return jdbc.queryForObject("""
+                SELECT product_id, is_active, stock_quantity
+                FROM product_variants
+                WHERE id = ?
+                FOR UPDATE
+                """, (rs, rowNum) -> new VariantLockRow(
+                rs.getLong("product_id"), rs.getBoolean("is_active"), rs.getInt("stock_quantity")), variantId);
+    }
+
+    public String lockProductStatus(long productId) {
+        return jdbc.queryForObject(
+                "SELECT status FROM products WHERE id = ? FOR UPDATE",
+                String.class, productId);
+    }
+
+    public void reopenProductIfOutOfStock(long productId) {
+        jdbc.update("""
+                UPDATE products
+                SET status = 'ACTIVE', updated_at = NOW()
+                WHERE id = ? AND status = 'OUT_OF_STOCK'
+                """, productId);
+    }
+
     public void updateStock(long variantId, int quantity) {
         jdbc.update("UPDATE product_variants SET stock_quantity = ?, updated_at = NOW() WHERE id = ?",
                 quantity, variantId);
@@ -177,6 +231,33 @@ public class OrderRepository {
                 UPDATE orders SET payment_status = 'REFUNDED', updated_at = NOW()
                 WHERE id = ? AND payment_status = 'PAID'
                 """, orderId);
+    }
+
+    public void markOrderPaymentFailed(long orderId) {
+        jdbc.update("""
+                UPDATE orders SET payment_status = 'FAILED', updated_at = NOW()
+                WHERE id = ? AND payment_status = 'UNPAID'
+                """, orderId);
+    }
+
+    private static String adminWhereClause(String status, String query, List<Object> args) {
+        List<String> predicates = new ArrayList<>();
+        if (status != null) {
+            predicates.add("o.status = ?");
+            args.add(status);
+        }
+        if (query != null && !query.isBlank()) {
+            String escaped = "%" + escapeLike(query.trim()) + "%";
+            predicates.add("(o.order_code ILIKE ? ESCAPE '\\' OR o.recipient_name ILIKE ? ESCAPE '\\' OR o.recipient_phone ILIKE ? ESCAPE '\\')");
+            args.add(escaped);
+            args.add(escaped);
+            args.add(escaped);
+        }
+        return predicates.isEmpty() ? "" : " WHERE " + String.join(" AND ", predicates);
+    }
+
+    private static String escapeLike(String raw) {
+        return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private OrderRow orderRow(ResultSet rs, int rowNum) throws SQLException {

@@ -85,4 +85,25 @@ public final class OrderDtos {
             long totalElements,
             int totalPages
     ) {}
+
+    public record AdminOrderSummary(
+            long id,
+            String orderCode,
+            Status status,
+            String paymentMethod,
+            String paymentStatus,
+            String recipientName,
+            String recipientPhone,
+            BigDecimal finalTotal,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt
+    ) {}
+
+    public record AdminOrderPage(
+            List<AdminOrderSummary> items,
+            int page,
+            int size,
+            long totalElements,
+            int totalPages
+    ) {}
 }
