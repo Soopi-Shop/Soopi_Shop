@@ -17,6 +17,7 @@ import { Checkout } from './pages/Checkout';
 import { PaymentResult } from './pages/PaymentResult';
 import { AdminInventory } from './pages/AdminInventory';
 import { AdminReviews } from './pages/AdminReviews';
+import { AccountProfile } from './pages/AccountProfile';
 import { AdminOrders } from './pages/AdminOrders';
 import { CustomerOrders } from './pages/CustomerOrders';
 
@@ -51,6 +52,7 @@ function App() {
           <Route path="orders" element={<CustomerOrders />} />
           <Route path="checkout" element={<Checkout />} />
           <Route path="payment/result" element={<PaymentResult />} />
+          <Route path="profile" element={<AccountProfile />} />
         </Route>
         <Route path="/admin" element={<RequireStaffOrAdmin><AdminLayout /></RequireStaffOrAdmin>}>
           <Route index element={<Navigate to="dashboard" replace />} />

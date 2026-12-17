@@ -54,6 +54,7 @@ export const MainLayout = () => {
           {isSignedIn && role === 'CUSTOMER' && (
             <Link to="/orders" className="rounded px-3 py-2">Đơn hàng của tôi</Link>
           )}
+          {isSignedIn && <Link to="/profile" className="rounded px-3 py-2">Tài khoản</Link>}
           {canAccessPanel && <Link to="/admin" className="rounded px-3 py-2">Quản trị</Link>}
           {isConfigured && <AuthActions />}
         </nav>

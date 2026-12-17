@@ -148,6 +148,9 @@ export function Checkout() {
       <div className="space-y-6">
         <fieldset className="space-y-3">
           <legend className="text-lg font-semibold">Địa chỉ giao hàng</legend>
+          <p className="text-sm">
+            <Link to="/profile" className="text-blue-700 underline">Quản lý sổ địa chỉ</Link>
+          </p>
           {context.data.addresses.map(address => (
             <label key={address.id} className="flex cursor-pointer gap-3 rounded border p-3">
               <input type="radio" name="address" checked={!addressFormVisible && selectedAddressId === address.id}
