@@ -151,7 +151,10 @@ test('category filters render facets and keep selections checked', () => {
   assert.match(html, /<input type="checkbox" checked=""[^>]*\/><span>AM5<\/span>/);
   assert.match(html, /<input type="checkbox"[^>]*\/><span>LGA1700<\/span>/);
   assert.doesNotMatch(html, /checked=""[^>]*\/><span>LGA1700/);
-  assert.match(html, /<option value="salePrice,asc" selected="">Giá tăng dần<\/option>/);
+  assert.match(html, /Sắp xếp theo/);
+  assert.match(html, /Sắp xếp theo: Từ thấp đến cao/);
+  assert.equal(lib.parseFilters(new URLSearchParams('sort=soldCount,desc')).sort, 'soldCount,desc');
+  assert.equal(lib.parseFilters(new URLSearchParams('sort=avgRating,desc')).sort, 'avgRating,desc');
 });
 
 test('pagination and out-of-range pages', () => {

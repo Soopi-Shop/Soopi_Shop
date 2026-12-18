@@ -44,9 +44,11 @@ public class ProductSearchRepository {
         Map<String, Object> params = new HashMap<>();
         String matched = matchedCte(criteria, specs, params);
         String orderBy = switch (criteria.sort()) {
+            case FEATURED -> "sold_count DESC, p.review_count DESC, p.avg_rating DESC, p.id DESC";
             case NEWEST -> "p.created_at DESC, p.id DESC";
             case PRICE_ASC -> "m.min_sale_price ASC, p.id ASC";
             case PRICE_DESC -> "m.min_sale_price DESC, p.id DESC";
+            case RATING_DESC -> "p.avg_rating DESC, p.review_count DESC, p.id DESC";
         };
         params.put("limit", criteria.size());
         params.put("offset", criteria.offset());

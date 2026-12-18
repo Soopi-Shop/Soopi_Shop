@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams, Link } from 'react-router-dom';
@@ -249,13 +249,7 @@ export function ProductSearch() {
               {page ? `${page.meta.totalElements} sản phẩm` : products.isPending ? 'Đang tải sản phẩm...' : ''}
               {products.isFetching && page ? ' · Đang cập nhật...' : ''}
             </p>
-            <label className="flex items-center gap-2">
-              Sắp xếp
-              <select className={control} value={filters.sort}
-                onChange={event => apply({ sort: event.target.value as SortOption })}>
-                {SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-            </label>
+            <SortDropdown value={filters.sort} onChange={sort => apply({ sort })} />
           </div>
 
           {products.isError && (
@@ -301,6 +295,99 @@ export function ProductSearch() {
         </div>
       </div>
     </section>
+  );
+}
+
+function SortDropdown({ value, onChange }: { value: SortOption; onChange: (sort: SortOption) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const currentLabel = SORT_OPTIONS.find(option => option.value === value)?.label ?? 'Hàng mới về';
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Sắp xếp theo: ${currentLabel}`}
+        onClick={() => setOpen(prev => !prev)}
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-950 transition hover:text-zinc-700"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          className="h-4 w-4 text-zinc-800"
+          aria-hidden="true"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M8 5v11m0 0-3-3m3 3 3-3M16 5v11m0 0-3-3m3 3 3-3M4 20h16" />
+        </svg>
+        <span className={`pb-0.5 ${open ? 'border-b border-zinc-950' : ''}`}>Sắp xếp theo</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Sắp xếp theo"
+          className="absolute right-0 top-full z-20 mt-3 w-64 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-xl shadow-zinc-900/10"
+        >
+          <div className="divide-y divide-zinc-200">
+            {SORT_OPTIONS.map(option => {
+              const selected = option.value === value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between px-5 py-3.5 text-left text-sm transition hover:bg-zinc-50 ${
+                    selected ? 'font-semibold text-zinc-950' : 'font-normal text-zinc-800'
+                  }`}
+                >
+                  <span>{option.label}</span>
+                  {selected && (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      className="h-4 w-4 text-zinc-950"
+                      aria-hidden="true"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m5 13 4 4L19 7" />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
