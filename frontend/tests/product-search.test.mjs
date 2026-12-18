@@ -122,7 +122,7 @@ test('results show price, discount, stock and rating', () => {
   assert.match(html, /Hết hàng/);
   assert.match(html, /★ 4\.5 \(3\)/);
   assert.match(html, /src="https:\/\/img\/2\.png"/);
-  assert.match(html, /value="ryzen"/);
+  assert.match(html, /Từ khóa:.*ryzen/);
   assert.doesNotMatch(html, /Không tìm thấy sản phẩm phù hợp/);
 });
 
@@ -151,7 +151,10 @@ test('category filters render facets and keep selections checked', () => {
   assert.match(html, /<input type="checkbox" checked=""[^>]*\/><span>AM5<\/span>/);
   assert.match(html, /<input type="checkbox"[^>]*\/><span>LGA1700<\/span>/);
   assert.doesNotMatch(html, /checked=""[^>]*\/><span>LGA1700/);
-  assert.match(html, /<option value="salePrice,asc" selected="">Giá tăng dần<\/option>/);
+  assert.match(html, /Sắp xếp theo/);
+  assert.match(html, /Sắp xếp theo: Từ thấp đến cao/);
+  assert.equal(lib.parseFilters(new URLSearchParams('sort=soldCount,desc')).sort, 'soldCount,desc');
+  assert.equal(lib.parseFilters(new URLSearchParams('sort=avgRating,desc')).sort, 'avgRating,desc');
 });
 
 test('pagination and out-of-range pages', () => {

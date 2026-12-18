@@ -11,7 +11,7 @@ import {
   useCompare,
 } from '../lib/compareStore';
 import { fetchCompareProducts, formatPrice } from '../lib/productSearch';
-import { resolveProductImage } from '../lib/catalogMedia';
+import { formatCategoryName, resolveProductImage } from '../lib/catalogMedia';
 import type { CompareProductItem, SpecificationItem, VariantItem } from '../lib/productSearch';
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -271,13 +271,13 @@ export function ProductCompare() {
             <Link to="/products" className="hover:text-blue-700 hover:underline">Sản phẩm</Link>
             {' / '}
             <Link to={`/products?categoryId=${categoryId}`} className="hover:text-blue-700 hover:underline">
-              {categoryName}
+              {formatCategoryName(categoryName)}
             </Link>
             {' / '}
             <span className="text-gray-900">So sánh</span>
           </p>
           <h1 className="m-0! text-2xl! font-bold! tracking-normal! text-gray-900!">
-            {`So sánh ${categoryName} (${products.length} sản phẩm)`}
+            {`So sánh ${formatCategoryName(categoryName)} (${products.length} sản phẩm)`}
           </h1>
         </div>
 

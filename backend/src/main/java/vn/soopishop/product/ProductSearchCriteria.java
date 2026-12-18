@@ -34,7 +34,11 @@ public record ProductSearchCriteria(String keyword, Long categoryId, List<Long> 
     private static final Pattern SPEC_KEY = Pattern.compile("specs\\[([a-z0-9_]{1,100})]");
 
     public enum Sort {
-        NEWEST("createdAt,desc"), PRICE_ASC("salePrice,asc"), PRICE_DESC("salePrice,desc");
+        FEATURED("soldCount,desc"),
+        NEWEST("createdAt,desc"),
+        PRICE_ASC("salePrice,asc"),
+        PRICE_DESC("salePrice,desc"),
+        RATING_DESC("avgRating,desc");
 
         private final String value;
 
@@ -48,7 +52,7 @@ public record ProductSearchCriteria(String keyword, Long categoryId, List<Long> 
             for (Sort sort : values()) {
                 if (sort.value.equalsIgnoreCase(normalized)) return sort;
             }
-            throw invalid("sort", raw, "Chỉ hỗ trợ createdAt,desc | salePrice,asc | salePrice,desc");
+            throw invalid("sort", raw, "Chỉ hỗ trợ soldCount,desc | createdAt,desc | salePrice,asc | salePrice,desc | avgRating,desc");
         }
     }
 

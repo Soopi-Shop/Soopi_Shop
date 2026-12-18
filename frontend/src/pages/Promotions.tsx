@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { BralderProductCard } from '../components/BralderProductCard';
+import { formatCategoryName } from '../lib/catalogMedia';
 import { fetchCatalogShowcase, formatPrice } from '../lib/productSearch';
 import { fetchActiveVouchers } from '../lib/vouchers';
 import type { PublicVoucherView } from '../lib/vouchers';
@@ -90,7 +91,7 @@ export function Promotions() {
                         {v.code}
                       </span>
                       <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
-                        {v.applicableCategoryName ?? 'Toàn sàn'}
+                        {v.applicableCategoryName ? formatCategoryName(v.applicableCategoryName) : 'Toàn sàn'}
                       </span>
                     </div>
                     <h3 className="text-sm font-bold text-zinc-950">{v.name}</h3>

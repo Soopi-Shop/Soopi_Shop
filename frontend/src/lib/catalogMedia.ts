@@ -111,3 +111,11 @@ export function resolveProductImage(
   }
   return getCategoryProductFallback(categoryOrNameHint);
 }
+
+/**
+ * Strips parenthetical descriptors from category names for cleaner UI labels
+ * (e.g. "CPU (Vi xử lý)" -> "CPU", "SSD/HDD (Ổ cứng)" -> "SSD/HDD").
+ */
+export function formatCategoryName(name: string): string {
+  return name.replace(/\s*\([^)]*\)/g, '').trim() || name.trim();
+}

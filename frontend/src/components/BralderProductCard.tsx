@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { AddToCartButton } from './AddToCartButton';
 import { toggleCompareItem, useCompare } from '../lib/compareStore';
-import { resolveProductImage } from '../lib/catalogMedia';
+import { formatCategoryName, resolveProductImage } from '../lib/catalogMedia';
 import { formatPrice } from '../lib/productSearch';
 import type { ProductSummary } from '../lib/productSearch';
 
@@ -66,7 +66,7 @@ export function BralderProductCard({
 
       <div className="flex flex-1 flex-col gap-1.5 pt-3">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-          {product.brandName} · {product.categoryName}
+          {product.brandName} · {formatCategoryName(product.categoryName)}
         </p>
 
         <h2 className="m-0! line-clamp-2 text-sm! font-semibold! leading-snug! tracking-normal! text-zinc-950!">

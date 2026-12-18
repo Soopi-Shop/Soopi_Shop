@@ -1,7 +1,7 @@
 import api from './axios';
 
 /** Public catalog contract — API-CAT-01..03 and API-PROD-01 (SOOPI-API-CON-01, Bảng 21–22). */
-export type SortOption = 'createdAt,desc' | 'salePrice,asc' | 'salePrice,desc';
+export type SortOption = 'soldCount,desc' | 'createdAt,desc' | 'salePrice,asc' | 'salePrice,desc' | 'avgRating,desc';
 
 export interface ProductSummary {
   id: number;
@@ -149,9 +149,11 @@ export interface ProductFilters {
 
 export const PAGE_SIZE = 20;
 export const SORT_OPTIONS: { value: SortOption; label: string }[] = [
-  { value: 'createdAt,desc', label: 'Mới nhất' },
-  { value: 'salePrice,asc', label: 'Giá tăng dần' },
-  { value: 'salePrice,desc', label: 'Giá giảm dần' },
+  { value: 'soldCount,desc', label: 'Tiêu biểu' },
+  { value: 'createdAt,desc', label: 'Hàng mới về' },
+  { value: 'salePrice,asc', label: 'Từ thấp đến cao' },
+  { value: 'salePrice,desc', label: 'Từ cao đến thấp' },
+  { value: 'avgRating,desc', label: 'Xếp hạng cao nhất' },
 ];
 export const EMPTY_FILTERS: ProductFilters = {
   keyword: '', categoryId: null, brandIds: [], minPrice: null, maxPrice: null,

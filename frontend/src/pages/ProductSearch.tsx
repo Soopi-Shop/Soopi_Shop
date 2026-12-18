@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import axios from 'axios';
 import { getApiErrorMessage } from '../lib/apiFeedback';
+import { formatCategoryName } from '../lib/catalogMedia';
 import { BralderProductCard } from '../components/BralderProductCard';
 import {
   SORT_OPTIONS, fetchBrands, fetchCategories, fetchSpecAttributes,
@@ -110,53 +111,56 @@ export function ProductSearch() {
   });
 
   const page = products.data;
-  const categoryName = categories.data?.find(c => c.id === filters.categoryId)?.name;
+  const rawCategoryName = categories.data?.find(c => c.id === filters.categoryId)?.name;
+  const categoryName = rawCategoryName ? formatCategoryName(rawCategoryName) : undefined;
   // A shared/bookmarked URL can point past the last page after the catalog shrinks.
   const beyondLastPage = Boolean(page && page.meta.totalPages > 0 && filters.page >= page.meta.totalPages);
 
   return (
-    <section className="mx-auto max-w-7xl space-y-4 rounded-lg bg-white p-4 text-left text-gray-900">
+    <section className="mx-auto max-w-7xl space-y-6 rounded-lg bg-white p-4 text-left text-gray-900 sm:p-6">
       <header className="space-y-3">
-        {/* index.css styles h1/h2 globally (unlayered), so utilities need `!` to win. */}
-        <h1 className="m-0! text-2xl! font-bold! tracking-normal! text-gray-900!">{categoryName ?? 'Tất cả sản phẩm'}</h1>
-        <KeywordForm key={filters.keyword} keyword={filters.keyword} onSearch={keyword => apply({ keyword })} />
-        {(categories.data?.length ?? 0) > 0 && (
-          <nav aria-label="Danh mục linh kiện" className="flex gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => apply({ categoryId: null, brandIds: [], specs: {} })}
-              aria-pressed={filters.categoryId === null}
-              className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
-                filters.categoryId === null
-                  ? 'border-zinc-950 bg-zinc-950 text-white'
-                  : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 hover:bg-zinc-50'
-              }`}
-            >
-              Tất cả
-            </button>
-            {(categories.data ?? [])
-              .filter(c => c.parentId === null || !categories.data?.some(p => p.id === c.parentId))
-              .map(cat => {
-                const selectedCat = categories.data?.find(c => c.id === filters.categoryId);
-                const active = filters.categoryId === cat.id || selectedCat?.parentId === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => apply({ categoryId: cat.id, brandIds: [], specs: {} })}
-                    aria-pressed={active}
-                    className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
-                      active
-                        ? 'border-zinc-950 bg-zinc-950 text-white'
-                        : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 hover:bg-zinc-50'
-                    }`}
-                  >
-                    {cat.name}
-                  </button>
-                );
-              })}
-          </nav>
-        )}
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-500">
+          <Link to="/" className="transition hover:text-zinc-950">Trang chủ</Link>
+          <span aria-hidden="true">/</span>
+          <Link to="/products" className="transition hover:text-zinc-950">Sản phẩm</Link>
+          {categoryName && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span className="font-semibold text-zinc-950">{categoryName}</span>
+            </>
+          )}
+        </nav>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* index.css styles h1/h2 globally (unlayered), so utilities need `!` to win. */}
+          <h1 className="m-0! text-2xl! font-extrabold! tracking-tight! text-zinc-950! sm:text-3xl!">
+            {categoryName ?? 'Tất cả sản phẩm'}
+          </h1>
+          {(categoryName || filters.keyword) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {categoryName && (
+                <button
+                  type="button"
+                  onClick={() => apply({ categoryId: null, brandIds: [], specs: {} })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:border-zinc-900 hover:bg-white hover:text-zinc-950"
+                >
+                  <span>Danh mục: {categoryName}</span>
+                  <span aria-hidden="true" className="text-sm leading-none">&times;</span>
+                </button>
+              )}
+              {filters.keyword && (
+                <button
+                  type="button"
+                  onClick={() => apply({ keyword: '' })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:border-zinc-900 hover:bg-white hover:text-zinc-950"
+                >
+                  <span>Từ khóa: &ldquo;{filters.keyword}&rdquo;</span>
+                  <span aria-hidden="true" className="text-sm leading-none">&times;</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </header>
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
@@ -257,13 +261,7 @@ export function ProductSearch() {
               {page ? `${page.meta.totalElements} sản phẩm` : products.isPending ? 'Đang tải sản phẩm...' : ''}
               {products.isFetching && page ? ' · Đang cập nhật...' : ''}
             </p>
-            <label className="flex items-center gap-2">
-              Sắp xếp
-              <select className={control} value={filters.sort}
-                onChange={event => apply({ sort: event.target.value as SortOption })}>
-                {SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-            </label>
+            <SortDropdown value={filters.sort} onChange={sort => apply({ sort })} />
           </div>
 
           {products.isError && (
@@ -312,17 +310,96 @@ export function ProductSearch() {
   );
 }
 
-function KeywordForm({ keyword, onSearch }: { keyword: string; onSearch: (keyword: string) => void }) {
-  // Remounted via `key` when the URL keyword changes (back/forward, "Xóa bộ lọc").
-  const [value, setValue] = useState(keyword);
-  const submit = (event: FormEvent) => { event.preventDefault(); onSearch(value.trim()); };
+function SortDropdown({ value, onChange }: { value: SortOption; onChange: (sort: SortOption) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const currentLabel = SORT_OPTIONS.find(option => option.value === value)?.label ?? 'Hàng mới về';
+
   return (
-    <form role="search" className="flex gap-2" onSubmit={submit}>
-      <label className="sr-only" htmlFor="product-keyword">Tìm sản phẩm</label>
-      <input id="product-keyword" type="search" className={`${control} min-w-0 flex-1`} value={value} maxLength={100}
-        placeholder="Tên linh kiện hoặc mã SKU, ví dụ: RTX 4070, 7800X3D" onChange={event => setValue(event.target.value)} />
-      <button type="submit" className={control}>Tìm kiếm</button>
-    </form>
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Sắp xếp theo: ${currentLabel}`}
+        onClick={() => setOpen(prev => !prev)}
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-950 transition hover:text-zinc-700"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          className="h-4 w-4 text-zinc-800"
+          aria-hidden="true"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M8 5v11m0 0-3-3m3 3 3-3M16 5v11m0 0-3-3m3 3 3-3M4 20h16" />
+        </svg>
+        <span className={`pb-0.5 ${open ? 'border-b border-zinc-950' : ''}`}>Sắp xếp theo</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Sắp xếp theo"
+          className="absolute right-0 top-full z-20 mt-3 w-64 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-xl shadow-zinc-900/10"
+        >
+          <div className="divide-y divide-zinc-200">
+            {SORT_OPTIONS.map(option => {
+              const selected = option.value === value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between px-5 py-3.5 text-left text-sm transition hover:bg-zinc-50 ${
+                    selected ? 'font-semibold text-zinc-950' : 'font-normal text-zinc-800'
+                  }`}
+                >
+                  <span>{option.label}</span>
+                  {selected && (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      className="h-4 w-4 text-zinc-950"
+                      aria-hidden="true"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m5 13 4 4L19 7" />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -343,7 +420,7 @@ function CategoryFilter({ categories, selected, onSelect }:
           checked={selected === category.id}
           onChange={() => onSelect(category.id)}
         />
-        <span>{category.name}</span>
+        <span>{formatCategoryName(category.name)}</span>
       </label>
       {children(category.id).length > 0 && (
         <ul className="space-y-1">{children(category.id).map(child => option(child, depth + 1))}</ul>
