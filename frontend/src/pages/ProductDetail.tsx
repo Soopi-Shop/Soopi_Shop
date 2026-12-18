@@ -5,7 +5,7 @@ import { AddToCartButton } from '../components/AddToCartButton';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { getApiErrorMessage } from '../lib/apiFeedback';
 import { toggleCompareItem, useCompare } from '../lib/compareStore';
-import { getCategoryProductFallback, resolveProductImage } from '../lib/catalogMedia';
+import { formatCategoryName, getCategoryProductFallback, resolveProductImage } from '../lib/catalogMedia';
 import { fetchProductDetail, fetchProductReviews, formatPrice } from '../lib/productSearch';
 import type { ImageItem, ProductDetailItem, SpecificationItem, VariantItem } from '../lib/productSearch';
 import { createProductReview, fetchReviewEligibility } from '../lib/reviews';
@@ -443,7 +443,7 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
         <Link to="/products" className="hover:text-blue-700 hover:underline">Sản phẩm</Link>
         <span aria-hidden="true">/</span>
         <Link to={`/products?categoryId=${product.categoryId}`} className="hover:text-blue-700 hover:underline">
-          {product.categoryName}
+          {formatCategoryName(product.categoryName)}
         </Link>
         <span aria-hidden="true">/</span>
         <span className="text-gray-900">{product.name}</span>
@@ -460,7 +460,7 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
         <div className="space-y-5">
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-              {product.brandName} · {product.categoryName}
+              {product.brandName} · {formatCategoryName(product.categoryName)}
             </p>
             <h1 className="m-0! text-2xl! font-bold! tracking-normal! text-gray-900! md:text-3xl!">
               {product.name}

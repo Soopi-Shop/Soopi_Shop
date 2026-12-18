@@ -168,4 +168,8 @@ test('Promotions renders active public vouchers and discounted products', () => 
   assert.match(html, /GPU500K/);
   assert.match(html, /Giảm 500K cho VGA từ 8 triệu/);
   assert.match(html, /VGA ASUS RTX 4070/);
+  assert.doesNotMatch(html, /GPU \(Card màn hình\)/);
+  assert.equal(media.formatCategoryName('CPU (Vi xử lý)'), 'CPU');
+  assert.equal(media.formatCategoryName('SSD/HDD (Ổ cứng)'), 'SSD/HDD');
+  assert.equal(media.formatCategoryName('Tản nhiệt'), 'Tản nhiệt');
 });

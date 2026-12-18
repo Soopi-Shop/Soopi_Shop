@@ -6,6 +6,7 @@ import {
   HERO_SHOWCASE_IMAGE,
   PRIMARY_BENTO_SLUGS,
   computeCatalogRatingSummary,
+  formatCategoryName,
   getCategoryBentoImage,
 } from '../lib/catalogMedia';
 import {
@@ -536,13 +537,13 @@ export function Home() {
               >
                 <img
                   src={getCategoryBentoImage(cat.slug || cat.name)}
-                  alt={cat.name}
+                  alt={formatCategoryName(cat.name)}
                   loading="lazy"
                   className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105"
                 />
                 <div className="bento-scrim absolute inset-0" aria-hidden="true" />
                 <span className="relative z-10 px-4 text-lg font-bold tracking-tight text-white drop-shadow sm:text-xl">
-                  {cat.name}
+                  {formatCategoryName(cat.name)}
                 </span>
               </Link>
             ))}
@@ -557,7 +558,7 @@ export function Home() {
                   to={`/products?categoryId=${cat.id}`}
                   className="rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-1.5 text-xs font-semibold text-zinc-800 transition hover:border-zinc-950 hover:bg-zinc-950 hover:text-white"
                 >
-                  {cat.name}
+                  {formatCategoryName(cat.name)}
                 </Link>
               ))}
             </div>
@@ -624,7 +625,7 @@ export function Home() {
         return (
           <section
             key={cat.id}
-            aria-label={cat.name}
+            aria-label={formatCategoryName(cat.name)}
             className={
               isDark
                 ? 'carbon-grid border-y border-zinc-900 bg-zinc-950 py-10 text-white'
@@ -639,7 +640,7 @@ export function Home() {
                       isDark ? 'text-white' : 'text-zinc-950'
                     }`}
                   >
-                    {cat.name}
+                    {formatCategoryName(cat.name)}
                   </h2>
                   <span
                     className={`rounded-full px-3 py-1 text-xs font-bold ${
