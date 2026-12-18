@@ -22,7 +22,12 @@ const LogoutButton = () => {
   };
 
   return (
-    <button type="button" onClick={logout} disabled={pending} className="rounded border px-3 py-2 disabled:opacity-50">
+    <button
+      type="button"
+      onClick={logout}
+      disabled={pending}
+      className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 transition hover:border-zinc-900 hover:bg-zinc-50 disabled:opacity-50"
+    >
       {pending ? 'Đang đăng xuất…' : 'Đăng xuất'}
     </button>
   );
@@ -35,10 +40,20 @@ export const AuthActions = () => (
     </ClerkFailed>
     <Show when="signed-out">
       <SignInButton mode="modal">
-        <button type="button" className="rounded border px-3 py-2">Đăng nhập</button>
+        <button
+          type="button"
+          className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 transition hover:border-zinc-900 hover:bg-zinc-50"
+        >
+          Đăng nhập
+        </button>
       </SignInButton>
       <SignUpButton mode="modal">
-        <button type="button" className="rounded border px-3 py-2">Đăng ký</button>
+        <button
+          type="button"
+          className="rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800"
+        >
+          Đăng ký
+        </button>
       </SignUpButton>
     </Show>
     <Show when="signed-in">

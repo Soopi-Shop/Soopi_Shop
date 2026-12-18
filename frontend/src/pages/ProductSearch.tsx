@@ -1,18 +1,17 @@
 import { useId, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { getApiErrorMessage } from '../lib/apiFeedback';
-import { toggleCompareItem, useCompare } from '../lib/compareStore';
-import { AddToCartButton } from '../components/AddToCartButton';
+import { BralderProductCard } from '../components/BralderProductCard';
 import {
-  SORT_OPTIONS, fetchBrands, fetchCategories, fetchSpecAttributes, formatPrice,
+  SORT_OPTIONS, fetchBrands, fetchCategories, fetchSpecAttributes,
   hasActiveFilters, parseFilters, searchProducts, toQuery, toggle,
 } from '../lib/productSearch';
-import type { CategoryItem, ProductFilters, ProductSummary, SortOption, SpecAttribute } from '../lib/productSearch';
+import type { CategoryItem, ProductFilters, SortOption, SpecAttribute } from '../lib/productSearch';
 
-const control = 'rounded border border-gray-300 bg-white px-3 py-2 text-gray-900 disabled:opacity-50';
+const control = 'rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-50';
 
 /** Backend validation messages are safe to show (e.g. a spec that no longer exists in the category). */
 function searchError(error: unknown) {
@@ -66,10 +65,10 @@ export function ProductSearch() {
               type="button"
               onClick={() => apply({ categoryId: null, brandIds: [], specs: {} })}
               aria-pressed={filters.categoryId === null}
-              className={`shrink-0 rounded-full border px-3 py-1 text-sm transition ${
+              className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                 filters.categoryId === null
-                  ? 'border-blue-600 bg-blue-50 font-medium text-blue-700'
-                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                  ? 'border-zinc-950 bg-zinc-950 text-white'
+                  : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 hover:bg-zinc-50'
               }`}
             >
               Tất cả
@@ -85,10 +84,10 @@ export function ProductSearch() {
                     type="button"
                     onClick={() => apply({ categoryId: cat.id, brandIds: [], specs: {} })}
                     aria-pressed={active}
-                    className={`shrink-0 rounded-full border px-3 py-1 text-sm transition ${
+                    className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                       active
-                        ? 'border-blue-600 bg-blue-50 font-medium text-blue-700'
-                        : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                        ? 'border-zinc-950 bg-zinc-950 text-white'
+                        : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-900 hover:bg-zinc-50'
                     }`}
                   >
                     {cat.name}
@@ -107,7 +106,7 @@ export function ProductSearch() {
           </button>
         </div>
         <aside id="product-filters" aria-label="Bộ lọc sản phẩm"
-          className={`${showFilters ? 'block' : 'hidden'} w-full shrink-0 space-y-5 rounded-lg border border-gray-200 bg-white p-4 lg:block lg:w-72`}>
+          className={`${showFilters ? 'block' : 'hidden'} w-full shrink-0 space-y-5 rounded-xl border border-zinc-200 bg-white p-4 lg:block lg:w-72`}>
           <CategoryFilter categories={categories.data ?? []} selected={filters.categoryId}
             onSelect={categoryId => apply({ categoryId, brandIds: [], specs: {} })} />
           <fieldset className="space-y-2">
@@ -170,7 +169,7 @@ export function ProductSearch() {
             </div>
           ) : (
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Kết quả tìm kiếm">
-              {page.items.map(product => <ProductCard key={product.id} product={product} />)}
+              {page.items.map(product => <BralderProductCard key={product.id} product={product} />)}
             </ul>
           ))}
 
@@ -295,69 +294,5 @@ function SpecFilterGroup({ attribute, selected, onChange }:
         ))}
       </div>
     </fieldset>
-  );
-}
-
-function ProductCard({ product }: { product: ProductSummary }) {
-  const discounted = product.minListPrice > product.minSalePrice;
-  const detailPath = `/products/${product.slug}`;
-  const { items: compareItems } = useCompare();
-  const inCompare = compareItems.some(item => item.id === product.id);
-  const handleToggleCompare = () => {
-    toggleCompareItem({
-      id: product.id,
-      name: product.name,
-      slug: product.slug,
-      categoryId: product.categoryId,
-      categoryName: product.categoryName,
-      brandName: product.brandName,
-      primaryImageUrl: product.primaryImageUrl,
-      minSalePrice: product.minSalePrice,
-      inStock: product.inStock,
-    });
-  };
-  return (
-    <li className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white transition hover:shadow-md">
-      <Link to={detailPath} className="flex aspect-[4/3] items-center justify-center bg-gray-50">
-        {product.primaryImageUrl
-          ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" className="h-full w-full object-contain" />
-          : <span className="text-sm text-gray-400">Chưa có ảnh</span>}
-      </Link>
-      <div className="flex flex-1 flex-col gap-1 p-3">
-        <p className="text-xs uppercase text-gray-500">{product.brandName} · {product.categoryName}</p>
-        <h2 className="m-0! text-base! font-semibold! leading-snug! tracking-normal! text-gray-900!">
-          <Link to={detailPath} className="hover:text-blue-700 hover:underline">
-            {product.name}
-          </Link>
-        </h2>
-        {product.reviewCount > 0 && (
-          <p className="text-sm text-gray-600" aria-label={`${product.avgRating} trên 5 sao, ${product.reviewCount} đánh giá`}>
-            {`★ ${Number(product.avgRating).toFixed(1)} (${product.reviewCount})`}
-          </p>
-        )}
-        <div className="mt-auto pt-2">
-          <p className="text-lg font-bold text-red-700">{formatPrice(product.minSalePrice)}</p>
-          {discounted && <p className="text-sm text-gray-500 line-through">{formatPrice(product.minListPrice)}</p>}
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <p className={`text-sm ${product.inStock ? 'text-green-700' : 'text-gray-500'}`}>
-              {product.inStock ? 'Còn hàng' : 'Hết hàng'}
-            </p>
-            <button
-              type="button"
-              onClick={handleToggleCompare}
-              aria-pressed={inCompare}
-              className={`rounded border px-2 py-1 text-xs font-medium transition ${
-                inCompare
-                  ? 'border-blue-600 bg-blue-50 text-blue-700'
-                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-              }`}
-            >
-              {inCompare ? '✓ Đang so sánh' : '+ So sánh'}
-            </button>
-          </div>
-          <AddToCartButton productId={product.id} inStock={product.inStock} />
-        </div>
-      </div>
-    </li>
   );
 }

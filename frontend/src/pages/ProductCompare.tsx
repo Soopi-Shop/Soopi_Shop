@@ -11,6 +11,7 @@ import {
   useCompare,
 } from '../lib/compareStore';
 import { fetchCompareProducts, formatPrice } from '../lib/productSearch';
+import { resolveProductImage } from '../lib/catalogMedia';
 import type { CompareProductItem, SpecificationItem, VariantItem } from '../lib/productSearch';
 
 const CONDITION_LABELS: Record<string, string> = {
@@ -328,16 +329,12 @@ export function ProductCompare() {
                       </button>
                     </div>
                     <Link to={`/products/${product.slug}`} className="block">
-                      <div className="flex aspect-[4/3] items-center justify-center rounded bg-white p-2">
-                        {product.primaryImageUrl ? (
-                          <img
-                            src={product.primaryImageUrl}
-                            alt={product.name}
-                            className="h-full w-full object-contain"
-                          />
-                        ) : (
-                          <span className="text-xs text-gray-400">Chưa có ảnh</span>
-                        )}
+                      <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-lg bg-zinc-100 p-2">
+                        <img
+                          src={resolveProductImage(product.primaryImageUrl, `${categoryName} ${product.name}`)}
+                          alt={product.name}
+                          className="h-full w-full object-contain"
+                        />
                       </div>
                       <p className="mt-2 font-semibold text-gray-900 hover:text-blue-700 hover:underline">
                         {product.name}

@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
+import { Home } from './pages/Home';
 import { ProductSearch } from './pages/ProductSearch';
 import { Cart } from './pages/Cart';
 import { AdminLayout } from './layouts/AdminLayout';
@@ -30,7 +31,7 @@ function App() {
       <ApiErrorNotice />
       <Routes>
         <Route path="/" element={<MainLayout />}>
-          <Route index element={<div>Home</div>} />
+          <Route index element={<Home />} />
           <Route path="products" element={<ProductSearch />} />
           <Route
             path="products/:idOrSlug"

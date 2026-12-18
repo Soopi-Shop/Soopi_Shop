@@ -7,6 +7,7 @@ import {
   removeCompareItem,
   useCompare,
 } from '../lib/compareStore';
+import { resolveProductImage } from '../lib/catalogMedia';
 
 export function CompareBar() {
   const { items, error } = useCompare();
@@ -22,7 +23,7 @@ export function CompareBar() {
   return (
     <aside
       aria-label="Thanh so sánh sản phẩm"
-      className="sticky bottom-0 z-30 border-t border-gray-200 bg-white/95 p-3 shadow-lg backdrop-blur"
+      className="sticky bottom-0 z-30 border-t border-zinc-200 bg-white/95 p-3 shadow-2xl backdrop-blur"
     >
       <div className="mx-auto max-w-7xl space-y-2">
         {error && (
@@ -52,7 +53,7 @@ export function CompareBar() {
                 >
                   {item.primaryImageUrl && (
                     <img
-                      src={item.primaryImageUrl}
+                      src={resolveProductImage(item.primaryImageUrl, `${item.categoryName} ${item.name}`)}
                       alt=""
                       className="h-8 w-8 rounded object-contain bg-white"
                     />

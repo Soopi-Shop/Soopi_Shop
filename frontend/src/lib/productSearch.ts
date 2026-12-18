@@ -239,6 +239,13 @@ export async function searchProducts(filters: ProductFilters, signal?: AbortSign
   return { items: response.data.data.items, meta: response.data.meta };
 }
 
+export async function fetchCatalogShowcase(signal?: AbortSignal): Promise<ProductPage> {
+  const response = await api.get<{ data: { items: ProductSummary[] }; meta: PageMeta }>('/products', {
+    params: { size: '100' }, signal, notifyOnError: false,
+  });
+  return { items: response.data.data.items, meta: response.data.meta };
+}
+
 export async function fetchCategories(signal?: AbortSignal): Promise<CategoryItem[]> {
   return (await api.get<{ data: CategoryItem[] }>('/categories', { signal, notifyOnError: false })).data.data;
 }

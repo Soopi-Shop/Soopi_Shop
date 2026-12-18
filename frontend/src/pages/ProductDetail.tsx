@@ -5,6 +5,7 @@ import { AddToCartButton } from '../components/AddToCartButton';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { getApiErrorMessage } from '../lib/apiFeedback';
 import { toggleCompareItem, useCompare } from '../lib/compareStore';
+import { getCategoryProductFallback, resolveProductImage } from '../lib/catalogMedia';
 import { fetchProductDetail, fetchProductReviews, formatPrice } from '../lib/productSearch';
 import type { ImageItem, ProductDetailItem, SpecificationItem, VariantItem } from '../lib/productSearch';
 import { createProductReview, fetchReviewEligibility } from '../lib/reviews';
@@ -24,23 +25,30 @@ function stockLabel(variant: VariantItem) {
   return { text: `Còn hàng (${variant.stockQuantity} sản phẩm)`, className: 'text-green-700 font-medium' };
 }
 
-function ProductGallery({ images, productName }: { images: ImageItem[]; productName: string }) {
+function ProductGallery({
+  images,
+  productName,
+  categoryHint,
+}: {
+  images: ImageItem[];
+  productName: string;
+  categoryHint: string;
+}) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const safeIndex = selectedIndex < images.length ? selectedIndex : 0;
   const activeImage = images[safeIndex];
+  const activeUrl = activeImage
+    ? resolveProductImage(activeImage.imageUrl, categoryHint)
+    : getCategoryProductFallback(categoryHint);
 
   return (
     <div className="space-y-3">
-      <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
-        {activeImage ? (
-          <img
-            src={activeImage.imageUrl}
-            alt={productName}
-            className="h-full w-full object-contain"
-          />
-        ) : (
-          <span className="text-sm text-gray-400">Chưa có hình ảnh</span>
-        )}
+      <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100">
+        <img
+          src={activeUrl}
+          alt={productName}
+          className="h-full w-full object-contain"
+        />
       </div>
       {images.length > 1 && (
         <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="Bộ sưu tập ảnh sản phẩm">
@@ -51,11 +59,16 @@ function ProductGallery({ images, productName }: { images: ImageItem[]; productN
                 onClick={() => setSelectedIndex(idx)}
                 aria-label={`Xem ảnh ${idx + 1}`}
                 aria-pressed={idx === safeIndex}
-                className={`h-16 w-16 overflow-hidden rounded border-2 bg-gray-50 ${
-                  idx === safeIndex ? 'border-blue-600' : 'border-gray-200 hover:border-gray-400'
+                className={`h-16 w-16 overflow-hidden rounded-lg border-2 bg-zinc-100 ${
+                  idx === safeIndex ? 'border-blue-600' : 'border-zinc-200 hover:border-zinc-400'
                 }`}
               >
-                <img src={img.imageUrl} alt={`${productName} - ${idx + 1}`} loading="lazy" className="h-full w-full object-contain" />
+                <img
+                  src={resolveProductImage(img.imageUrl, categoryHint)}
+                  alt={`${productName} - ${idx + 1}`}
+                  loading="lazy"
+                  className="h-full w-full object-contain"
+                />
               </button>
             </li>
           ))}
@@ -437,7 +450,12 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
       </nav>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <ProductGallery key={selectedVariant?.id ?? 'default'} images={displayImages} productName={product.name} />
+        <ProductGallery
+          key={selectedVariant?.id ?? 'default'}
+          images={displayImages}
+          productName={product.name}
+          categoryHint={`${product.categoryName} ${product.name}`}
+        />
 
         <div className="space-y-5">
           <div className="space-y-2">

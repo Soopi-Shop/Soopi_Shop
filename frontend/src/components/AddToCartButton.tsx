@@ -119,7 +119,7 @@ export function AddToCartButton({
           disabled={disabled}
           title={blockedHint}
           onClick={() => { void handlePrimaryClick(); }}
-          className="w-full rounded border border-gray-900 bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:border-gray-300 disabled:bg-gray-200 disabled:text-gray-500"
+          className="w-full rounded-lg border border-zinc-950 bg-zinc-950 px-3 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400"
         >
           {!inStock
             ? 'Hết hàng'
@@ -132,7 +132,7 @@ export function AddToCartButton({
       )}
 
       {variants && (
-        <div className="space-y-2 rounded border border-gray-200 bg-gray-50 p-2.5 text-sm">
+        <div className="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs">
           <label className="block space-y-1">
             <span className="font-medium text-gray-800">Chọn biến thể</span>
             <select

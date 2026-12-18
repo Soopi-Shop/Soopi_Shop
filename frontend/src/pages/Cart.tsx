@@ -5,6 +5,7 @@ import { VoucherApplyBox } from '../components/VoucherApplyBox';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { useCart } from '../hooks/useCart';
 import { isSafeImageUrl, parsePositiveInt } from '../lib/cart';
+import { resolveProductImage } from '../lib/catalogMedia';
 import type { CartItem } from '../lib/cart';
 import { formatPrice } from '../lib/productSearch';
 import type { ApplyVoucherResponse } from '../lib/vouchers';
@@ -342,11 +343,15 @@ function CartItemRow({
 
   return (
     <li className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
-      <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-50">
+      <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100">
         {isSafeImageUrl(item.imageUrl) ? (
-          <img src={item.imageUrl} alt={item.productName} className="h-full w-full object-contain" />
+          <img
+            src={resolveProductImage(item.imageUrl, item.productName)}
+            alt={item.productName}
+            className="h-full w-full object-contain"
+          />
         ) : (
-          <span className="text-xs text-gray-400">Chưa có ảnh</span>
+          <span className="text-xs text-zinc-400">Chưa có ảnh</span>
         )}
       </div>
 
