@@ -58,8 +58,12 @@ test('catalogMedia preserves real URLs and replaces null/placehold.co with studi
 
 test('MainLayout renders 54px nav with Khuyến mãi link to /promotions', () => {
   const html = renderToString(h(MemoryRouter, null, h(MainLayout)));
+  const navMatch = html.match(/<nav aria-label="Main navigation"[\s\S]*?<\/nav>/);
+  assert.ok(navMatch);
   assert.match(html, /href="\/promotions"/);
   assert.match(html, /Khuyến mãi/);
+  assert.doesNotMatch(navMatch[0], /So sánh/);
+  assert.doesNotMatch(html.split('<footer')[0], /So sánh cấu hình/);
 });
 
 test('Home renders real weighted rating metrics, hero carousel controls, budget band, and category bands', () => {

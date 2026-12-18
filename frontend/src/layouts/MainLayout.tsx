@@ -179,7 +179,6 @@ export const MainLayout = () => {
                   HOT
                 </span>
               </Link>
-              <Link to="/compare" className={navLinkClass(pathname.startsWith('/compare'))}>So sánh</Link>
               {isSignedIn && role === 'CUSTOMER' && (
                 <Link to="/orders" className={navLinkClass(pathname.startsWith('/orders'))}>Đơn hàng của tôi</Link>
               )}
@@ -191,13 +190,17 @@ export const MainLayout = () => {
               )}
             </nav>
 
-            <Link
-              to={canAccessPanel ? '/admin' : '/compare'}
-              className="hidden items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 sm:inline-flex"
-            >
-              <span>{canAccessPanel ? 'Bảng quản trị' : 'So sánh cấu hình'}</span>
-              <span aria-hidden="true">→</span>
-            </Link>
+            {canAccessPanel ? (
+              <Link
+                to="/admin"
+                className="hidden items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 sm:inline-flex"
+              >
+                <span>Bảng quản trị</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            ) : (
+              <div className="hidden w-40 sm:block" aria-hidden="true" />
+            )}
           </div>
         </div>
       </header>
