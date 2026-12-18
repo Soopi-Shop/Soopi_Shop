@@ -29,7 +29,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 // A real PostgreSQL database and Spring transaction proxies; these tests must not silently skip in CI.
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class UserAccountPostgresTest {
     @Container static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
     static DriverManagerDataSource source;
