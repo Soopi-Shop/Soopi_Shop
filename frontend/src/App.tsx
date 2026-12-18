@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
 import { Home } from './pages/Home';
+import { Promotions } from './pages/Promotions';
 import { ProductSearch } from './pages/ProductSearch';
 import { Cart } from './pages/Cart';
 import { AdminLayout } from './layouts/AdminLayout';
@@ -32,6 +33,7 @@ function App() {
       <Routes>
         <Route path="/" element={<MainLayout />}>
           <Route index element={<Home />} />
+          <Route path="promotions" element={<Promotions />} />
           <Route path="products" element={<ProductSearch />} />
           <Route
             path="products/:idOrSlug"

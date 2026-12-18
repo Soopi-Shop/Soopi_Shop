@@ -12,7 +12,8 @@ public final class ProductSearchDtos {
     public record ProductSummary(long id, String name, String slug, long categoryId, String categoryName,
                                  long brandId, String brandName, String conditionType, String status,
                                  BigDecimal minSalePrice, BigDecimal minListPrice, String primaryImageUrl,
-                                 BigDecimal avgRating, int reviewCount, boolean inStock, OffsetDateTime createdAt) {}
+                                 BigDecimal avgRating, int reviewCount, boolean inStock, OffsetDateTime createdAt,
+                                 long soldCount) {}
 
     public record ProductList(List<ProductSummary> items) {}
 

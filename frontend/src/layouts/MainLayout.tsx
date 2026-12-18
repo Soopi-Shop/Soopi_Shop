@@ -38,8 +38,8 @@ function Badge({ count }: { count: number }) {
 }
 
 function navLinkClass(active: boolean) {
-  return `rounded-lg px-2.5 py-1.5 transition ${
-    active ? 'bg-zinc-100 font-semibold text-zinc-950' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
+  return `rounded-lg px-3.5 py-2 transition ${
+    active ? 'bg-zinc-100 font-bold text-zinc-950' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
   }`;
 }
 
@@ -53,7 +53,7 @@ export const MainLayout = () => {
 
   const showCartLink = !isSignedIn || role === 'CUSTOMER';
   const canAccessPanel = Boolean(isStaffOrAdmin || isAdmin);
-  const isHome = pathname === '/';
+  const isFullBleed = pathname === '/' || pathname === '/promotions';
 
   const handleHeaderSearch = (event: FormEvent) => {
     event.preventDefault();
@@ -149,12 +149,12 @@ export const MainLayout = () => {
         </div>
 
         <div className="border-t border-zinc-100 bg-white">
-          <div className="mx-auto flex min-h-11 max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-1.5 sm:px-6">
+          <div className="mx-auto flex min-h-[54px] max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
             <Link
               to="/products"
-              className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-900 transition hover:text-blue-600"
+              className="inline-flex items-center gap-2 text-[15px] font-bold text-zinc-950 transition hover:text-blue-600"
             >
-              <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4 text-zinc-900" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4 text-zinc-950" aria-hidden="true">
                 <rect x="3" y="3" width="8" height="8" rx="1.5" />
                 <rect x="13" y="3" width="8" height="8" rx="1.5" />
                 <rect x="3" y="13" width="8" height="8" rx="1.5" />
@@ -163,9 +163,22 @@ export const MainLayout = () => {
               <span>Danh mục linh kiện</span>
             </Link>
 
-            <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1 sm:gap-2 text-xs font-medium">
+            <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1.5 sm:gap-3 text-[15px] font-semibold">
               <Link to="/" className={navLinkClass(pathname === '/')}>Trang chủ</Link>
               <Link to="/products" className={navLinkClass(pathname.startsWith('/products'))}>Sản phẩm</Link>
+              <Link
+                to="/promotions"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                  pathname.startsWith('/promotions')
+                    ? 'bg-red-50 font-bold text-red-700'
+                    : 'text-red-600 hover:bg-red-50'
+                }`}
+              >
+                <span>Khuyến mãi</span>
+                <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-white">
+                  HOT
+                </span>
+              </Link>
               <Link to="/compare" className={navLinkClass(pathname.startsWith('/compare'))}>So sánh</Link>
               {isSignedIn && role === 'CUSTOMER' && (
                 <Link to="/orders" className={navLinkClass(pathname.startsWith('/orders'))}>Đơn hàng của tôi</Link>
@@ -180,7 +193,7 @@ export const MainLayout = () => {
 
             <Link
               to={canAccessPanel ? '/admin' : '/compare'}
-              className="hidden items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 sm:inline-flex"
+              className="hidden items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 sm:inline-flex"
             >
               <span>{canAccessPanel ? 'Bảng quản trị' : 'So sánh cấu hình'}</span>
               <span aria-hidden="true">→</span>
@@ -189,8 +202,8 @@ export const MainLayout = () => {
         </div>
       </header>
 
-      <main className={isHome ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-4 py-6 sm:px-6'}>
-        <div className={isHome ? 'mx-auto max-w-7xl px-4 sm:px-6' : ''}>
+      <main className={isFullBleed ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-4 py-6 sm:px-6'}>
+        <div className={isFullBleed ? 'mx-auto max-w-7xl px-4 sm:px-6' : ''}>
           <AuthStatus />
         </div>
         <Outlet />

@@ -1,5 +1,5 @@
-import { useId, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useMemo, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
@@ -12,6 +12,21 @@ import {
 import type { CategoryItem, ProductFilters, SortOption, SpecAttribute } from '../lib/productSearch';
 
 const control = 'rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-50';
+const PRICE_SLIDER_MAX = 55_000_000;
+const PRICE_PRESETS: { label: string; min: number | null; max: number | null }[] = [
+  { label: 'Dưới 5 triệu', min: 0, max: 5_000_000 },
+  { label: '5 – 10 triệu', min: 5_000_000, max: 10_000_000 },
+  { label: '10 – 20 triệu', min: 10_000_000, max: 20_000_000 },
+  { label: 'Trên 20 triệu', min: 20_000_000, max: null },
+];
+const numFormat = new Intl.NumberFormat('vi-VN');
+
+function parsePriceInput(raw: string): number | null {
+  const cleaned = raw.replace(/[.\s]/g, '').trim();
+  if (cleaned === '') return null;
+  const value = Number(cleaned);
+  return Number.isFinite(value) && value >= 0 ? value : NaN;
+}
 
 /** Backend validation messages are safe to show (e.g. a spec that no longer exists in the category). */
 function searchError(error: unknown) {
@@ -20,6 +35,52 @@ function searchError(error: unknown) {
     if (typeof message === 'string') return `${message}. Hãy điều chỉnh hoặc xóa bộ lọc.`;
   }
   return getApiErrorMessage(error);
+}
+
+function FilterAccordion({
+  title,
+  badge,
+  hasActive,
+  children,
+}: {
+  title: string;
+  badge?: string;
+  hasActive: boolean;
+  children: ReactNode;
+}) {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const isOpen = manualOpen !== null ? manualOpen : hasActive;
+
+  return (
+    <div className="py-4">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setManualOpen(!isOpen)}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <span className="flex items-center gap-2 text-base font-bold text-zinc-950">
+          <span>{title}</span>
+          {badge && (
+            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white">
+              {badge}
+            </span>
+          )}
+        </span>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div className={isOpen ? 'mt-3.5' : 'hidden'}>{children}</div>
+    </div>
+  );
 }
 
 /** N1-32 / BF-02: search by name or SKU, faceted filters, sorting and server-side pagination. */
@@ -98,42 +159,96 @@ export function ProductSearch() {
         )}
       </header>
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <div className="lg:hidden">
           <button type="button" className={control} aria-expanded={showFilters} aria-controls="product-filters"
             onClick={() => setShowFilters(open => !open)}>
             {showFilters ? 'Ẩn bộ lọc' : 'Bộ lọc'}
           </button>
         </div>
-        <aside id="product-filters" aria-label="Bộ lọc sản phẩm"
-          className={`${showFilters ? 'block' : 'hidden'} w-full shrink-0 space-y-5 rounded-xl border border-zinc-200 bg-white p-4 lg:block lg:w-72`}>
-          <CategoryFilter categories={categories.data ?? []} selected={filters.categoryId}
-            onSelect={categoryId => apply({ categoryId, brandIds: [], specs: {} })} />
-          <fieldset className="space-y-2">
-            <legend className="font-semibold">Thương hiệu</legend>
-            {brands.isError && <p className="text-sm text-red-700">Không tải được danh sách thương hiệu.</p>}
-            {(brands.data ?? []).map(brand => (
-              <label key={brand.id} className="flex items-center gap-2">
-                <input type="checkbox" checked={filters.brandIds.includes(brand.id)}
-                  onChange={() => apply({ brandIds: toggle(filters.brandIds, brand.id) })} />
-                <span>{brand.name}</span>
-                {filters.categoryId !== null && <span className="text-sm text-gray-500">({brand.productCount})</span>}
-              </label>
-            ))}
-          </fieldset>
-          <PriceFilter key={`${filters.minPrice}-${filters.maxPrice}`} min={filters.minPrice} max={filters.maxPrice}
-            onApply={(minPrice, maxPrice) => apply({ minPrice, maxPrice })} />
-          <label className="flex items-center gap-2 font-semibold">
-            <input type="checkbox" checked={filters.inStock} onChange={() => apply({ inStock: !filters.inStock })} />
-            Chỉ hiện sản phẩm còn hàng
-          </label>
+
+        <aside
+          id="product-filters"
+          aria-label="Bộ lọc sản phẩm"
+          className={`${showFilters ? 'block' : 'hidden'} w-full shrink-0 divide-y divide-zinc-200 rounded-2xl border border-zinc-200 bg-white px-5 py-2 lg:block lg:w-80`}
+        >
+          <FilterAccordion
+            title="Danh mục"
+            badge={filters.categoryId !== null ? '1' : undefined}
+            hasActive={filters.categoryId !== null}
+          >
+            <CategoryFilter
+              categories={categories.data ?? []}
+              selected={filters.categoryId}
+              onSelect={categoryId => apply({ categoryId, brandIds: [], specs: {} })}
+            />
+          </FilterAccordion>
+
+          <FilterAccordion
+            title="Thương hiệu"
+            badge={filters.brandIds.length > 0 ? String(filters.brandIds.length) : undefined}
+            hasActive={filters.brandIds.length > 0}
+          >
+            <fieldset className="space-y-1.5">
+              <legend className="sr-only">Thương hiệu</legend>
+              {brands.isError && <p className="text-sm text-red-700">Không tải được danh sách thương hiệu.</p>}
+              {(brands.data ?? []).map(brand => (
+                <label
+                  key={brand.id}
+                  className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13.5px] leading-relaxed text-zinc-700 hover:bg-zinc-50 [&_input]:h-4 [&_input]:w-4 [&_input]:accent-zinc-950"
+                >
+                  <input
+                    type="checkbox"
+                    checked={filters.brandIds.includes(brand.id)}
+                    onChange={() => apply({ brandIds: toggle(filters.brandIds, brand.id) })}
+                  /><span>{brand.name}</span>
+                  {filters.categoryId !== null && (
+                    <span className="text-xs text-zinc-400">({brand.productCount})</span>
+                  )}
+                </label>
+              ))}
+            </fieldset>
+          </FilterAccordion>
+
+          <FilterAccordion
+            title="Khoảng giá"
+            badge={filters.minPrice !== null || filters.maxPrice !== null ? 'Lọc' : undefined}
+            hasActive={filters.minPrice !== null || filters.maxPrice !== null}
+          >
+            <PriceFilter
+              key={`${filters.minPrice}-${filters.maxPrice}`}
+              min={filters.minPrice}
+              max={filters.maxPrice}
+              onApply={(minPrice, maxPrice) => apply({ minPrice, maxPrice })}
+            />
+          </FilterAccordion>
+
           {filters.categoryId !== null && (specs.data ?? []).map(attribute => (
-            <SpecFilterGroup key={attribute.id} attribute={attribute} selected={filters.specs[attribute.code] ?? []}
-              onChange={values => apply({ specs: { ...filters.specs, [attribute.code]: values } })} />
+            <SpecFilterGroup
+              key={attribute.id}
+              attribute={attribute}
+              selected={filters.specs[attribute.code] ?? []}
+              onChange={values => apply({ specs: { ...filters.specs, [attribute.code]: values } })}
+            />
           ))}
-          {hasActiveFilters(filters) && (
-            <button type="button" className={`${control} w-full`} onClick={clearAll}>Xóa bộ lọc</button>
-          )}
+
+          <div className="space-y-3 py-4">
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-zinc-900">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded accent-zinc-950"
+                checked={filters.inStock}
+                onChange={() => apply({ inStock: !filters.inStock })}
+              />
+              Chỉ hiện sản phẩm còn hàng
+            </label>
+
+            {hasActiveFilters(filters) && (
+              <button type="button" className={`${control} w-full font-semibold`} onClick={clearAll}>
+                Xóa bộ lọc
+              </button>
+            )}
+          </div>
         </aside>
 
         <div className="min-w-0 flex-1 space-y-4">
@@ -169,7 +284,7 @@ export function ProductSearch() {
             </div>
           ) : (
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Kết quả tìm kiếm">
-              {page.items.map(product => <BralderProductCard key={product.id} product={product} />)}
+              {page.items.map(product => <BralderProductCard key={product.id} product={product} showSold />)}
             </ul>
           ))}
 
@@ -217,21 +332,38 @@ function CategoryFilter({ categories, selected, onSelect }:
   const children = (id: number) => categories.filter(c => c.parentId === id);
   const option = (category: CategoryItem, depth: number) => (
     <li key={category.id}>
-      <label className="flex items-center gap-2" style={{ paddingLeft: `${depth * 1}rem` }}>
-        <input type="radio" name="category" checked={selected === category.id} onChange={() => onSelect(category.id)} />
-        {category.name}
+      <label
+        className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13.5px] leading-relaxed text-zinc-700 hover:bg-zinc-50"
+        style={{ paddingLeft: `${0.5 + depth * 1}rem` }}
+      >
+        <input
+          type="radio"
+          name="category"
+          className="h-4 w-4 accent-zinc-950"
+          checked={selected === category.id}
+          onChange={() => onSelect(category.id)}
+        />
+        <span>{category.name}</span>
       </label>
-      {children(category.id).length > 0 && <ul>{children(category.id).map(child => option(child, depth + 1))}</ul>}
+      {children(category.id).length > 0 && (
+        <ul className="space-y-1">{children(category.id).map(child => option(child, depth + 1))}</ul>
+      )}
     </li>
   );
   return (
-    <fieldset className="space-y-2">
-      <legend className="font-semibold">Danh mục</legend>
+    <fieldset className="space-y-1.5">
+      <legend className="sr-only">Danh mục</legend>
       <ul className="space-y-1">
         <li>
-          <label className="flex items-center gap-2">
-            <input type="radio" name="category" checked={selected === null} onChange={() => onSelect(null)} />
-            Tất cả danh mục
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13.5px] leading-relaxed text-zinc-700 hover:bg-zinc-50">
+            <input
+              type="radio"
+              name="category"
+              className="h-4 w-4 accent-zinc-950"
+              checked={selected === null}
+              onChange={() => onSelect(null)}
+            />
+            <span>Tất cả danh mục</span>
           </label>
         </li>
         {roots.map(category => option(category, 0))}
@@ -242,15 +374,20 @@ function CategoryFilter({ categories, selected, onSelect }:
 
 function PriceFilter({ min, max, onApply }:
   { min: number | null; max: number | null; onApply: (min: number | null, max: number | null) => void }) {
-  const [from, setFrom] = useState(min === null ? '' : String(min));
-  const [to, setTo] = useState(max === null ? '' : String(max));
+  const [from, setFrom] = useState(min === null ? '' : numFormat.format(min));
+  const [to, setTo] = useState(max === null ? '' : numFormat.format(max));
+  const [sliderMin, setSliderMin] = useState(min ?? 0);
+  const [sliderMax, setSliderMax] = useState(max !== null ? Math.min(max, PRICE_SLIDER_MAX) : PRICE_SLIDER_MAX);
   const [error, setError] = useState('');
-  const id = useId();
+
+  const leftPct = Math.max(0, Math.min(100, (sliderMin / PRICE_SLIDER_MAX) * 100));
+  const rightPct = Math.max(0, Math.min(100, 100 - (sliderMax / PRICE_SLIDER_MAX) * 100));
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const lower = from.trim() === '' ? null : Number(from);
-    const upper = to.trim() === '' ? null : Number(to);
-    if ((lower !== null && (!Number.isFinite(lower) || lower < 0)) || (upper !== null && (!Number.isFinite(upper) || upper < 0))) {
+    const lower = parsePriceInput(from);
+    const upper = parsePriceInput(to);
+    if ((lower !== null && !Number.isFinite(lower)) || (upper !== null && !Number.isFinite(upper))) {
       setError('Giá phải là số không âm.');
       return;
     }
@@ -261,18 +398,100 @@ function PriceFilter({ min, max, onApply }:
     setError('');
     onApply(lower, upper);
   };
+
+  const commitSlider = (nextMin: number, nextMax: number) => {
+    onApply(nextMin > 0 ? nextMin : null, nextMax < PRICE_SLIDER_MAX ? nextMax : null);
+  };
+
   return (
-    <form className="space-y-2" onSubmit={submit} aria-labelledby={`${id}-legend`}>
-      <p id={`${id}-legend`} className="font-semibold">Khoảng giá (VNĐ)</p>
+    <form className="space-y-4" onSubmit={submit} aria-label="Lọc theo khoảng giá">
       <div className="flex items-center gap-2">
-        <input aria-label="Giá từ" inputMode="numeric" className={`${control} w-full min-w-0`} value={from}
-          placeholder="Từ" onChange={event => setFrom(event.target.value)} />
-        <span aria-hidden="true">–</span>
-        <input aria-label="Giá đến" inputMode="numeric" className={`${control} w-full min-w-0`} value={to}
-          placeholder="Đến" onChange={event => setTo(event.target.value)} />
+        <div className="flex min-w-0 flex-1 items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 focus-within:border-zinc-900 focus-within:bg-white">
+          <input
+            aria-label="Giá từ"
+            inputMode="numeric"
+            className="w-full min-w-0 bg-transparent text-[13.5px] font-medium text-zinc-900 tabular-nums focus:outline-none"
+            value={from}
+            placeholder="0"
+            onChange={event => setFrom(event.target.value)}
+          />
+          <span className="ml-1 shrink-0 text-xs font-semibold text-zinc-500 underline">đ</span>
+        </div>
+        <span className="shrink-0 text-zinc-400" aria-hidden="true">—</span>
+        <div className="flex min-w-0 flex-1 items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 focus-within:border-zinc-900 focus-within:bg-white">
+          <input
+            aria-label="Giá đến"
+            inputMode="numeric"
+            className="w-full min-w-0 bg-transparent text-[13.5px] font-medium text-zinc-900 tabular-nums focus:outline-none"
+            value={to}
+            placeholder={numFormat.format(PRICE_SLIDER_MAX)}
+            onChange={event => setTo(event.target.value)}
+          />
+          <span className="ml-1 shrink-0 text-xs font-semibold text-zinc-500 underline">đ</span>
+        </div>
       </div>
+
+      <div className="range-slider-wrap">
+        <div className="range-track-bg" />
+        <div className="range-track-fill" style={{ left: `${leftPct}%`, right: `${rightPct}%` }} />
+        <input
+          type="range"
+          min={0}
+          max={PRICE_SLIDER_MAX}
+          step={100_000}
+          value={sliderMin}
+          aria-label="Thanh trượt giá tối thiểu"
+          className="range-input"
+          onChange={event => {
+            const next = Math.min(Number(event.target.value), sliderMax - 500_000);
+            setSliderMin(Math.max(0, next));
+            setFrom(numFormat.format(Math.max(0, next)));
+          }}
+          onMouseUp={() => commitSlider(sliderMin, sliderMax)}
+          onTouchEnd={() => commitSlider(sliderMin, sliderMax)}
+          onKeyUp={() => commitSlider(sliderMin, sliderMax)}
+        />
+        <input
+          type="range"
+          min={0}
+          max={PRICE_SLIDER_MAX}
+          step={100_000}
+          value={sliderMax}
+          aria-label="Thanh trượt giá tối đa"
+          className="range-input"
+          onChange={event => {
+            const next = Math.max(Number(event.target.value), sliderMin + 500_000);
+            setSliderMax(Math.min(PRICE_SLIDER_MAX, next));
+            setTo(numFormat.format(Math.min(PRICE_SLIDER_MAX, next)));
+          }}
+          onMouseUp={() => commitSlider(sliderMin, sliderMax)}
+          onTouchEnd={() => commitSlider(sliderMin, sliderMax)}
+          onKeyUp={() => commitSlider(sliderMin, sliderMax)}
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        {PRICE_PRESETS.map(preset => {
+          const active = (min ?? 0) === (preset.min ?? 0) && max === preset.max;
+          return (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => onApply(preset.min, preset.max)}
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                active
+                  ? 'border-red-600 bg-red-50 text-red-700'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-400 hover:bg-white'
+              }`}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <button type="submit" className={`${control} w-full`}>Áp dụng giá</button>
+      <button type="submit" className={`${control} w-full font-semibold`}>Áp dụng giá</button>
     </form>
   );
 }
@@ -280,19 +499,31 @@ function PriceFilter({ min, max, onApply }:
 function SpecFilterGroup({ attribute, selected, onChange }:
   { attribute: SpecAttribute; selected: string[]; onChange: (values: string[]) => void }) {
   if (attribute.options.length === 0) return null;
+  const title = `${attribute.name}${attribute.unit ? ` (${attribute.unit})` : ''}`;
   return (
-    <fieldset className="space-y-2">
-      <legend className="font-semibold">{attribute.name}{attribute.unit ? ` (${attribute.unit})` : ''}</legend>
-      <div className="max-h-48 space-y-1 overflow-y-auto">
-        {attribute.options.map(option => (
-          <label key={option.value} className="flex items-center gap-2">
-            <input type="checkbox" checked={selected.includes(option.value)}
-              onChange={() => onChange(toggle(selected, option.value))} />
-            <span>{option.label}</span>
-            <span className="text-sm text-gray-500">({option.productCount})</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <FilterAccordion
+      title={title}
+      badge={selected.length > 0 ? String(selected.length) : undefined}
+      hasActive={selected.length > 0}
+    >
+      <fieldset className="space-y-1.5">
+        <legend className="sr-only">{title}</legend>
+        <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+          {attribute.options.map(option => (
+            <label
+              key={option.value}
+              className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13.5px] leading-relaxed text-zinc-700 hover:bg-zinc-50 [&_input]:h-4 [&_input]:w-4 [&_input]:accent-zinc-950"
+            >
+              <input
+                type="checkbox"
+                checked={selected.includes(option.value)}
+                onChange={() => onChange(toggle(selected, option.value))}
+              /><span>{option.label}</span>
+              <span className="text-xs text-zinc-400">({option.productCount})</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    </FilterAccordion>
   );
 }

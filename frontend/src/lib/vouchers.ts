@@ -64,6 +64,27 @@ export interface ApplyVoucherResponse {
   finalTotal: number;
 }
 
+export interface PublicVoucherView {
+  code: string;
+  name: string;
+  discountType: DiscountType;
+  discountValue: number;
+  maxDiscountAmount: number | null;
+  minOrderValue: number;
+  applicableCategoryId: number | null;
+  applicableCategoryName: string | null;
+  startAt: string;
+  endAt: string;
+}
+
+export async function fetchActiveVouchers(signal?: AbortSignal): Promise<PublicVoucherView[]> {
+  const response = await api.get<{ data: PublicVoucherView[] }>('/vouchers/active', {
+    signal,
+    notifyOnError: false,
+  });
+  return response.data.data;
+}
+
 async function authorization(getToken: () => Promise<string | null>) {
   const token = await getToken();
   if (!token) throw new Error('Vui lòng đăng nhập lại.');

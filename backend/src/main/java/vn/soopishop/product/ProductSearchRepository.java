@@ -58,6 +58,10 @@ public class ProductSearchRepository {
                        (SELECT i.image_url FROM product_images i
                          WHERE i.product_id = p.id
                          ORDER BY i.is_primary DESC, i.sort_order, i.id LIMIT 1) AS primary_image_url,
+                       COALESCE((SELECT SUM(oi.quantity)
+                                 FROM order_items oi
+                                 JOIN orders o ON o.id = oi.order_id
+                                 WHERE oi.product_id = p.id AND o.status = 'COMPLETED'), 0) AS sold_count,
                        COUNT(*) OVER () AS total_elements
                 FROM matched m
                 JOIN products p ON p.id = m.product_id
@@ -75,7 +79,8 @@ public class ProductSearchRepository {
                     rs.getString("brand_name"), rs.getString("condition_type"), rs.getString("status"),
                     rs.getBigDecimal("min_sale_price"), rs.getBigDecimal("min_list_price"),
                     rs.getString("primary_image_url"), rs.getBigDecimal("avg_rating"), rs.getInt("review_count"),
-                    rs.getBoolean("in_stock"), rs.getObject("created_at", OffsetDateTime.class));
+                    rs.getBoolean("in_stock"), rs.getObject("created_at", OffsetDateTime.class),
+                    rs.getLong("sold_count"));
         }).list();
 
         if (total[0] < 0) {

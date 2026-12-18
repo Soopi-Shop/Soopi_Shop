@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -39,6 +40,11 @@ public class VoucherService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         return vouchers.search(query.strip(), active, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PublicVoucherView> listPublicActive() {
+        return vouchers.findPublicActive(OffsetDateTime.now(clock));
     }
 
     @Transactional(readOnly = true)

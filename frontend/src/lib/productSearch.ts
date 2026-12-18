@@ -20,6 +20,7 @@ export interface ProductSummary {
   reviewCount: number;
   inStock: boolean;
   createdAt: string;
+  soldCount?: number;
 }
 export interface PageMeta { page: number; size: number; totalElements: number; totalPages: number; sort: string }
 export interface ProductPage { items: ProductSummary[]; meta: PageMeta }

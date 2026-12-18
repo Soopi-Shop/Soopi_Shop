@@ -28,6 +28,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static vn.soopishop.voucher.VoucherDtos.*;
@@ -52,6 +53,24 @@ class VoucherControllerTest {
         when(decoder.decode("customer")).thenReturn(Jwt.withTokenValue("customer").header("alg", "RS256")
                 .subject("user_customer").issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build());
         when(accounts.loadOrProvision("user_customer")).thenReturn(customer);
+    }
+
+    @Test
+    void guestCanListActivePromotionalVouchers() throws Exception {
+        when(vouchers.listPublicActive()).thenReturn(List.of(
+                new PublicVoucherView("SOOPI10", "Giảm 10% tối đa 500K", DiscountType.PERCENT,
+                        new BigDecimal("10"), new BigDecimal("500000"), new BigDecimal("2000000"),
+                        null, null,
+                        java.time.OffsetDateTime.parse("2026-12-01T00:00:00Z"),
+                        java.time.OffsetDateTime.parse("2026-12-31T23:59:59Z"))
+        ));
+
+        mvc.perform(get("/api/v1/vouchers/active"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data[0].code").value("SOOPI10"))
+                .andExpect(jsonPath("$.data[0].usageLimit").doesNotExist());
+        verifyNoInteractions(decoder);
     }
 
     @Test

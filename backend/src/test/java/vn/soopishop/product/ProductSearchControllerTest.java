@@ -45,7 +45,7 @@ class ProductSearchControllerTest {
     private static ProductSummary product() {
         return new ProductSummary(1, "CPU AMD Ryzen 7 7800X3D", "cpu-amd-ryzen-7-7800x3d", 1, "CPU", 2, "AMD",
                 "NEW_FULLBOX", "ACTIVE", new BigDecimal("9890000"), new BigDecimal("10990000"), null,
-                new BigDecimal("4.90"), 12, true, OffsetDateTime.parse("2026-11-21T09:16:00Z"));
+                new BigDecimal("4.90"), 12, true, OffsetDateTime.parse("2026-11-21T09:16:00Z"), 5L);
     }
 
     @Test void guestSearchReturnsItemsWithRootLevelPageMeta() throws Exception {
@@ -59,6 +59,7 @@ class ProductSearchControllerTest {
                 .andExpect(jsonPath("$.data.items[0].slug").value("cpu-amd-ryzen-7-7800x3d"))
                 .andExpect(jsonPath("$.data.items[0].minSalePrice").value(9890000))
                 .andExpect(jsonPath("$.data.items[0].inStock").value(true))
+                .andExpect(jsonPath("$.data.items[0].soldCount").value(5))
                 .andExpect(jsonPath("$.meta.page").value(0))
                 .andExpect(jsonPath("$.meta.size").value(20))
                 .andExpect(jsonPath("$.meta.totalElements").value(45))

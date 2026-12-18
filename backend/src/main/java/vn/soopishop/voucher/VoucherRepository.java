@@ -246,4 +246,34 @@ public class VoucherRepository {
                 .update();
         return updated == 0 ? Optional.empty() : findById(id);
     }
+
+    public List<PublicVoucherView> findPublicActive(OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT v.code, v.name, v.discount_type, v.discount_value, v.max_discount_amount,
+                       v.min_order_value, v.applicable_category_id, c.name AS applicable_category_name,
+                       v.start_at, v.end_at
+                FROM vouchers v
+                LEFT JOIN categories c ON c.id = v.applicable_category_id
+                WHERE v.is_active = TRUE
+                  AND v.start_at <= :now
+                  AND v.end_at >= :now
+                  AND v.used_count < v.usage_limit
+                  AND (v.applicable_category_id IS NULL OR c.is_active = TRUE)
+                ORDER BY v.end_at ASC, v.id ASC
+                """)
+                .param("now", now)
+                .query((rs, rowNum) -> new PublicVoucherView(
+                        rs.getString("code"),
+                        rs.getString("name"),
+                        DiscountType.valueOf(rs.getString("discount_type")),
+                        rs.getBigDecimal("discount_value"),
+                        rs.getBigDecimal("max_discount_amount"),
+                        rs.getBigDecimal("min_order_value"),
+                        rs.getObject("applicable_category_id", Long.class),
+                        rs.getString("applicable_category_name"),
+                        rs.getObject("start_at", OffsetDateTime.class),
+                        rs.getObject("end_at", OffsetDateTime.class)
+                ))
+                .list();
+    }
 }

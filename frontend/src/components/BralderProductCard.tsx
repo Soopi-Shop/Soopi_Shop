@@ -5,7 +5,13 @@ import { resolveProductImage } from '../lib/catalogMedia';
 import { formatPrice } from '../lib/productSearch';
 import type { ProductSummary } from '../lib/productSearch';
 
-export function BralderProductCard({ product }: { product: ProductSummary }) {
+export function BralderProductCard({
+  product,
+  showSold = false,
+}: {
+  product: ProductSummary;
+  showSold?: boolean;
+}) {
   const discounted = product.minListPrice > product.minSalePrice;
   const discountPercent =
     discounted && product.minListPrice > 0
@@ -18,6 +24,7 @@ export function BralderProductCard({ product }: { product: ProductSummary }) {
     product.primaryImageUrl,
     `${product.categoryName} ${product.name}`,
   );
+  const soldCount = product.soldCount ?? 0;
 
   const handleToggleCompare = () => {
     toggleCompareItem({
@@ -34,10 +41,10 @@ export function BralderProductCard({ product }: { product: ProductSummary }) {
   };
 
   return (
-    <li className="group flex flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white p-3 transition duration-200 hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-lg">
+    <li className="group flex flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white p-3 transition duration-200 hover:-translate-y-0.5 hover:border-red-500 hover:shadow-xl">
       <Link
         to={detailPath}
-        className="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-lg bg-zinc-100"
+        className="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-zinc-100"
       >
         <img
           src={imageSrc}
@@ -46,8 +53,13 @@ export function BralderProductCard({ product }: { product: ProductSummary }) {
           className="h-full w-full object-contain transition duration-300 group-hover:scale-105"
         />
         {discountPercent > 0 && (
-          <span className="font-mono-tech absolute right-2 top-2 rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
+          <span className="font-mono-tech absolute left-2 top-2 rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white shadow">
             -{discountPercent}%
+          </span>
+        )}
+        {showSold && soldCount > 0 && (
+          <span className="absolute right-2 top-2 rounded-md bg-zinc-950/85 px-2 py-0.5 text-[10px] font-bold text-amber-300 backdrop-blur">
+            Đã bán {soldCount}
           </span>
         )}
       </Link>
@@ -58,7 +70,7 @@ export function BralderProductCard({ product }: { product: ProductSummary }) {
         </p>
 
         <h2 className="m-0! line-clamp-2 text-sm! font-semibold! leading-snug! tracking-normal! text-zinc-950!">
-          <Link to={detailPath} className="hover:text-blue-600 hover:underline">
+          <Link to={detailPath} className="transition group-hover:text-red-600 hover:underline">
             {product.name}
           </Link>
         </h2>
@@ -74,7 +86,7 @@ export function BralderProductCard({ product }: { product: ProductSummary }) {
 
         <div className="mt-auto pt-2">
           <div className="flex flex-wrap items-baseline gap-2">
-            <p className="text-base font-extrabold text-zinc-950 tabular-nums">
+            <p className="text-base font-extrabold text-red-600 tabular-nums">
               {formatPrice(product.minSalePrice)}
             </p>
             {discounted && (
@@ -86,10 +98,16 @@ export function BralderProductCard({ product }: { product: ProductSummary }) {
 
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <p
-              className={`text-xs font-semibold ${
+              className={`inline-flex items-center gap-1 text-xs font-semibold ${
                 product.inStock ? 'text-emerald-700' : 'text-zinc-400'
               }`}
             >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  product.inStock ? 'bg-emerald-500' : 'bg-zinc-400'
+                }`}
+                aria-hidden="true"
+              />
               {product.inStock ? 'Còn hàng' : 'Hết hàng'}
             </p>
             <button

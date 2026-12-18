@@ -76,4 +76,17 @@ public final class VoucherDtos {
             BigDecimal shippingFee,
             BigDecimal finalTotal
     ) {}
+
+    public record PublicVoucherView(
+            String code,
+            String name,
+            DiscountType discountType,
+            BigDecimal discountValue,
+            BigDecimal maxDiscountAmount,
+            BigDecimal minOrderValue,
+            Long applicableCategoryId,
+            String applicableCategoryName,
+            OffsetDateTime startAt,
+            OffsetDateTime endAt
+    ) {}
 }
