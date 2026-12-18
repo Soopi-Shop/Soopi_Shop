@@ -118,7 +118,7 @@ export function ProductSearch() {
 
   return (
     <section className="mx-auto max-w-7xl space-y-6 rounded-lg bg-white p-4 text-left text-gray-900 sm:p-6">
-      <header className="mb-2 space-y-5 border-b border-zinc-200 pb-6">
+      <header className="space-y-3">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-500">
           <Link to="/" className="transition hover:text-zinc-950">Trang chủ</Link>
           <span aria-hidden="true">/</span>
@@ -136,19 +136,31 @@ export function ProductSearch() {
           <h1 className="m-0! text-2xl! font-extrabold! tracking-tight! text-zinc-950! sm:text-3xl!">
             {categoryName ?? 'Tất cả sản phẩm'}
           </h1>
-          {categoryName && (
-            <button
-              type="button"
-              onClick={() => apply({ categoryId: null, brandIds: [], specs: {} })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:border-zinc-900 hover:bg-white hover:text-zinc-950"
-            >
-              <span>Danh mục: {categoryName}</span>
-              <span aria-hidden="true" className="text-sm leading-none">&times;</span>
-            </button>
+          {(categoryName || filters.keyword) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {categoryName && (
+                <button
+                  type="button"
+                  onClick={() => apply({ categoryId: null, brandIds: [], specs: {} })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:border-zinc-900 hover:bg-white hover:text-zinc-950"
+                >
+                  <span>Danh mục: {categoryName}</span>
+                  <span aria-hidden="true" className="text-sm leading-none">&times;</span>
+                </button>
+              )}
+              {filters.keyword && (
+                <button
+                  type="button"
+                  onClick={() => apply({ keyword: '' })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:border-zinc-900 hover:bg-white hover:text-zinc-950"
+                >
+                  <span>Từ khóa: &ldquo;{filters.keyword}&rdquo;</span>
+                  <span aria-hidden="true" className="text-sm leading-none">&times;</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
-
-        <KeywordForm key={filters.keyword} keyword={filters.keyword} onSearch={keyword => apply({ keyword })} />
       </header>
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
@@ -388,49 +400,6 @@ function SortDropdown({ value, onChange }: { value: SortOption; onChange: (sort:
         </div>
       )}
     </div>
-  );
-}
-
-function KeywordForm({ keyword, onSearch }: { keyword: string; onSearch: (keyword: string) => void }) {
-  // Remounted via `key` when the URL keyword changes (back/forward, "Xóa bộ lọc").
-  const [value, setValue] = useState(keyword);
-  const submit = (event: FormEvent) => { event.preventDefault(); onSearch(value.trim()); };
-  return (
-    <form
-      role="search"
-      className="flex flex-col gap-2 rounded-2xl border border-zinc-200 bg-zinc-50/80 p-2 sm:flex-row sm:items-center"
-      onSubmit={submit}
-    >
-      <label className="sr-only" htmlFor="product-keyword">Tìm sản phẩm</label>
-      <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 focus-within:border-zinc-950 focus-within:ring-2 focus-within:ring-zinc-950/10">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          className="h-4 w-4 shrink-0 text-zinc-400"
-          aria-hidden="true"
-        >
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-        </svg>
-        <input
-          id="product-keyword"
-          type="search"
-          className="min-w-0 flex-1 bg-transparent text-sm text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
-          value={value}
-          maxLength={100}
-          placeholder="Tên linh kiện hoặc mã SKU, ví dụ: RTX 4070, 7800X3D"
-          onChange={event => setValue(event.target.value)}
-        />
-      </div>
-      <button
-        type="submit"
-        className="shrink-0 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800"
-      >
-        Tìm kiếm
-      </button>
-    </form>
   );
 }
 

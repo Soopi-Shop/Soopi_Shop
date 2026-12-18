@@ -122,7 +122,7 @@ test('results show price, discount, stock and rating', () => {
   assert.match(html, /Hết hàng/);
   assert.match(html, /★ 4\.5 \(3\)/);
   assert.match(html, /src="https:\/\/img\/2\.png"/);
-  assert.match(html, /value="ryzen"/);
+  assert.match(html, /Từ khóa:.*ryzen/);
   assert.doesNotMatch(html, /Không tìm thấy sản phẩm phù hợp/);
 });
 
