@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { cartQueryKey } from '../hooks/useCart';
 import {
@@ -33,10 +33,14 @@ function newIdempotencyKey() {
 export function Checkout() {
   const { getToken, isLoaded, isSignedIn, role, currentUserId, profileError } = useAuthContext();
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const initialVoucherCode = typeof (location.state as { voucherCode?: unknown } | null)?.voucherCode === 'string'
+    ? (location.state as { voucherCode: string }).voucherCode.trim()
+    : '';
   const [addressId, setAddressId] = useState<number | null>(null);
   const [useNewAddress, setUseNewAddress] = useState(false);
   const [newAddress, setNewAddress] = useState<InlineAddress>(emptyAddress);
-  const [voucherCode, setVoucherCode] = useState('');
+  const [voucherCode, setVoucherCode] = useState(initialVoucherCode);
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'SANDBOX'>('COD');
   const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);

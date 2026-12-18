@@ -46,6 +46,8 @@ jobs:
               'order.CheckoutIdempotencyRedisTest',
               'order.OrderPostgresTest',
               'payment.PaymentPostgresTest',
+              'review.ReviewPostgresTest',
+              'user.UserAccountPostgresTest',
               'user.UserProfilePostgresTest',
           ):
               report = ET.parse(f'target/surefire-reports/TEST-vn.soopishop.{suite}.xml').getroot()

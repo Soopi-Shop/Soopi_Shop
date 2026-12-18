@@ -104,6 +104,31 @@ test('checkout renders saved addresses, inline address option, totals and paymen
   assert.match(html, /Đặt mua/);
 });
 
+test('checkout pre-fills voucherCode forwarded from Cart router state', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['checkout-context', 12], {
+    addresses: [{
+      id: 4, recipientName: 'Nguyễn An', recipientPhone: '0900000000',
+      province: 'Hồ Chí Minh', district: 'Quận 1', ward: 'Phường 1',
+      streetAddress: '1 Đường A', isDefault: true,
+    }],
+    items: [{
+      productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
+      listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
+    }],
+    subtotal: 2000000,
+  });
+  const auth = {
+    isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, role: 'CUSTOMER', currentUserId: 12,
+    profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+  };
+  const html = renderToString(h(AuthContext.Provider, { value: auth },
+    h(QueryClientProvider, { client },
+      h(MemoryRouter, { initialEntries: [{ pathname: '/checkout', state: { voucherCode: 'SOOPI10' } }] }, h(Checkout)))));
+
+  assert.match(html, /value="SOOPI10"/);
+});
+
 test('submitting checkout order invalidates cart cache and shows order confirmation', async () => {
   const { JSDOM } = await import('jsdom');
   const { act } = await import('react');

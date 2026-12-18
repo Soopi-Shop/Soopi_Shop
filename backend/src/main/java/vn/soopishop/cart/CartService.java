@@ -378,6 +378,9 @@ public class CartService {
 
     private User customer(String clerkUserId) {
         User user = accounts.loadOrProvision(clerkUserId);
+        if (user.getStatus() == User.Status.LOCKED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
         if (user.getRole() != User.Role.CUSTOMER) {
             throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
         }
