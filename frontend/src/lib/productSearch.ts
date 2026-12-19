@@ -21,6 +21,7 @@ export interface ProductSummary {
   inStock: boolean;
   createdAt: string;
   soldCount?: number;
+  accessoryType?: string | null;
 }
 export interface PageMeta { page: number; size: number; totalElements: number; totalPages: number; sort: string }
 export interface ProductPage { items: ProductSummary[]; meta: PageMeta }

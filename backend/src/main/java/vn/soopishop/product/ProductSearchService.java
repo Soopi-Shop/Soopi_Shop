@@ -238,6 +238,10 @@ public class ProductSearchService {
             throw new BusinessException(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY,
                     "Chỉ có thể so sánh các sản phẩm cùng danh mục", Map.of("field", field));
         }
+        if (lookup.status() == CompareLookupResult.Status.DIFFERENT_ACCESSORY_TYPE) {
+            throw new BusinessException(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY,
+                    "Chỉ có thể so sánh các phụ kiện cùng loại phụ kiện", Map.of("field", field));
+        }
         List<CompareProductRow> rows = lookup.rows();
 
         long categoryId = rows.get(0).categoryId();

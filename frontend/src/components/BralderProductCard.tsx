@@ -37,6 +37,7 @@ export function BralderProductCard({
       primaryImageUrl: product.primaryImageUrl,
       minSalePrice: product.minSalePrice,
       inStock: product.inStock,
+      accessoryType: product.accessoryType ?? null,
     });
   };
 

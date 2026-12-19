@@ -320,3 +320,18 @@ test('CompareBar renders category mismatch alert', async () => {
   const rootEl = document.getElementById('root');
   assert.match(rootEl.querySelector('[role="alert"]').textContent, /cùng danh mục/);
 });
+
+test('compareStore requires same accessoryType when comparing Phụ kiện products', async () => {
+  const kb1 = { ...item(101, 9, 'Phụ kiện'), accessoryType: 'Bàn phím cơ' };
+  const kb2 = { ...item(102, 9, 'Phụ kiện'), accessoryType: 'Bàn phím cơ' };
+  const mouse = { ...item(103, 9, 'Phụ kiện'), accessoryType: 'Chuột gaming' };
+
+  assert.equal((await compareStore.toggleCompareItem(kb1)).ok, true);
+  const mismatch = await compareStore.toggleCompareItem(mouse);
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.error, /phụ kiện cùng loại/i);
+  assert.equal(compareStore.getCompareSnapshot().items.length, 1);
+
+  assert.equal((await compareStore.toggleCompareItem(kb2)).ok, true);
+  assert.equal(compareStore.getCompareSnapshot().items.length, 2);
+});
