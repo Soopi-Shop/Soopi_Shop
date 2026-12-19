@@ -64,6 +64,13 @@ public class ProductSearchRepository {
                                  FROM order_items oi
                                  JOIN orders o ON o.id = oi.order_id
                                  WHERE oi.product_id = p.id AND o.status = 'COMPLETED'), 0) AS sold_count,
+                       (SELECT ps.value_text
+                        FROM product_specifications ps
+                        JOIN category_spec_attributes csa ON csa.id = ps.spec_attribute_id
+                        WHERE ps.product_id = p.id
+                          AND ps.variant_id IS NULL
+                          AND csa.code = 'accessory_type'
+                        ORDER BY ps.id ASC LIMIT 1) AS accessory_type,
                        COUNT(*) OVER () AS total_elements
                 FROM matched m
                 JOIN products p ON p.id = m.product_id
@@ -82,7 +89,7 @@ public class ProductSearchRepository {
                     rs.getBigDecimal("min_sale_price"), rs.getBigDecimal("min_list_price"),
                     rs.getString("primary_image_url"), rs.getBigDecimal("avg_rating"), rs.getInt("review_count"),
                     rs.getBoolean("in_stock"), rs.getObject("created_at", OffsetDateTime.class),
-                    rs.getLong("sold_count"));
+                    rs.getLong("sold_count"), rs.getString("accessory_type"));
         }).list();
 
         if (total[0] < 0) {
@@ -470,7 +477,7 @@ public class ProductSearchRepository {
                                  BigDecimal valueNumber) {}
 
     public record CompareLookupResult(Status status, List<CompareProductRow> rows) {
-        public enum Status { OK, NOT_FOUND, DIFFERENT_CATEGORY }
+        public enum Status { OK, NOT_FOUND, DIFFERENT_CATEGORY, DIFFERENT_ACCESSORY_TYPE }
     }
 
     public CompareLookupResult findProductsForComparison(List<Long> productIds) {
@@ -548,6 +555,10 @@ public class ProductSearchRepository {
                 rs.getString("value_text"), rs.getBigDecimal("value_number")
         )).list().stream().collect(java.util.stream.Collectors.groupingBy(CompareSpecRow::productId));
 
+        if (hasMixedAccessoryTypes(headers.get(0).categoryName(), headers, specsByProduct)) {
+            return new CompareLookupResult(CompareLookupResult.Status.DIFFERENT_ACCESSORY_TYPE, List.of());
+        }
+
         Map<Long, ProductHeader> byId = new java.util.LinkedHashMap<>();
         headers.forEach(h -> byId.put(h.id(), h));
 
@@ -565,5 +576,49 @@ public class ProductSearchRepository {
             }
         }
         return new CompareLookupResult(CompareLookupResult.Status.OK, result);
+    }
+
+    private static boolean hasMixedAccessoryTypes(String categoryName, List<ProductHeader> headers,
+                                                Map<Long, List<CompareSpecRow>> specsByProduct) {
+        boolean accessoryCategory = isAccessoryCategoryName(categoryName);
+        boolean anyHasAccessoryType = headers.stream().anyMatch(h -> extractAccessoryType(specsByProduct.get(h.id())) != null);
+        if (!accessoryCategory && !anyHasAccessoryType) {
+            return false;
+        }
+        String expectedType = null;
+        for (ProductHeader h : headers) {
+            String type = extractAccessoryType(specsByProduct.get(h.id()));
+            if (type == null) {
+                return true;
+            }
+            if (expectedType == null) {
+                expectedType = type;
+            } else if (!expectedType.equals(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String extractAccessoryType(List<CompareSpecRow> specs) {
+        if (specs == null || specs.isEmpty()) return null;
+        return specs.stream()
+                .filter(s -> "accessory_type".equalsIgnoreCase(s.code()) && s.valueText() != null)
+                .map(s -> s.valueText().trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT))
+                .filter(v -> !v.isEmpty())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean isAccessoryCategoryName(String name) {
+        if (name == null) return false;
+        String stripped = name.replaceAll("\\s*\\([^)]*\\)", "").trim();
+        String normalized = java.text.Normalizer.normalize(stripped, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'D')
+                .toLowerCase(java.util.Locale.ROOT)
+                .trim();
+        return "phu kien".equals(normalized);
     }
 }

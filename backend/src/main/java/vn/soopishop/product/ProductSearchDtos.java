@@ -13,7 +13,17 @@ public final class ProductSearchDtos {
                                  long brandId, String brandName, String conditionType, String status,
                                  BigDecimal minSalePrice, BigDecimal minListPrice, String primaryImageUrl,
                                  BigDecimal avgRating, int reviewCount, boolean inStock, OffsetDateTime createdAt,
-                                 long soldCount) {}
+                                 long soldCount, String accessoryType) {
+        public ProductSummary(long id, String name, String slug, long categoryId, String categoryName,
+                              long brandId, String brandName, String conditionType, String status,
+                              BigDecimal minSalePrice, BigDecimal minListPrice, String primaryImageUrl,
+                              BigDecimal avgRating, int reviewCount, boolean inStock, OffsetDateTime createdAt,
+                              long soldCount) {
+            this(id, name, slug, categoryId, categoryName, brandId, brandName, conditionType, status,
+                    minSalePrice, minListPrice, primaryImageUrl, avgRating, reviewCount, inStock, createdAt,
+                    soldCount, null);
+        }
+    }
 
     public record ProductList(List<ProductSummary> items) {}
 
