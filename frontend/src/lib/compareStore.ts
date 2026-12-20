@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { formatCategoryName } from './catalogMedia';
 
 export const MIN_COMPARE_ITEMS = 2;
 export const MAX_COMPARE_ITEMS = 4;
@@ -219,6 +220,23 @@ export interface CompareItem {
   primaryImageUrl: string | null;
   minSalePrice: number;
   inStock: boolean;
+  accessoryType?: string | null;
+}
+
+function normalizeAccessoryType(value?: string | null): string {
+  return value ? value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
+function isAccessoryCategory(categoryName?: string | null): boolean {
+  if (!categoryName) return false;
+  const normalized = formatCategoryName(categoryName)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+  return normalized === 'phu kien';
 }
 
 interface CompareState {
@@ -303,9 +321,23 @@ export async function toggleCompareItem(item: CompareItem): Promise<{ ok: boolea
         return { ok: true };
       }
       if (currentItems.length > 0 && currentItems[0].categoryId !== item.categoryId) {
-        const error = `Chỉ có thể so sánh các sản phẩm cùng danh mục (đang chọn: ${currentItems[0].categoryName}, vừa chọn: ${item.categoryName}).`;
+        const error = `Chỉ có thể so sánh các sản phẩm cùng danh mục (đang chọn: ${formatCategoryName(currentItems[0].categoryName)}, vừa chọn: ${formatCategoryName(item.categoryName)}).`;
         emit({ items: currentItems, error }, false);
         return { ok: false, error };
+      }
+      if (currentItems.length > 0) {
+        const firstType = normalizeAccessoryType(currentItems[0].accessoryType);
+        const nextType = normalizeAccessoryType(item.accessoryType);
+        const checkAccessory =
+          isAccessoryCategory(currentItems[0].categoryName)
+          || isAccessoryCategory(item.categoryName)
+          || Boolean(firstType)
+          || Boolean(nextType);
+        if (checkAccessory && (!firstType || !nextType || firstType !== nextType)) {
+          const error = `Chỉ có thể so sánh các phụ kiện cùng loại (đang chọn: ${currentItems[0].accessoryType?.trim() || 'Chưa phân loại'}, vừa chọn: ${item.accessoryType?.trim() || 'Chưa phân loại'}).`;
+          emit({ items: currentItems, error }, false);
+          return { ok: false, error };
+        }
       }
       if (currentItems.length >= MAX_COMPARE_ITEMS) {
         const error = `Chỉ có thể so sánh tối đa ${MAX_COMPARE_ITEMS} sản phẩm cùng lúc.`;

@@ -7,7 +7,7 @@ import {
   removeCompareItem,
   useCompare,
 } from '../lib/compareStore';
-import { resolveProductImage } from '../lib/catalogMedia';
+import { formatCategoryName, resolveProductImage } from '../lib/catalogMedia';
 
 export function CompareBar() {
   const { items, error } = useCompare();
@@ -71,7 +71,7 @@ export function CompareBar() {
               ))}
               {items.length < MIN_COMPARE_ITEMS && (
                 <span className="shrink-0 text-xs text-gray-500">
-                  Chọn thêm ít nhất {MIN_COMPARE_ITEMS - items.length} sản phẩm cùng danh mục ({items[0].categoryName})
+                  Chọn thêm ít nhất {MIN_COMPARE_ITEMS - items.length} sản phẩm cùng danh mục ({formatCategoryName(items[0].categoryName)})
                 </span>
               )}
             </div>

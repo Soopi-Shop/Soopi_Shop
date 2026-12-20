@@ -131,6 +131,7 @@ export function ProductCompare() {
       primaryImageUrl: product.primaryImageUrl,
       minSalePrice: product.variants[0]?.salePrice ?? 0,
       inStock: product.inStock,
+      accessoryType: product.specifications.find(s => s.variantId === null && s.attributeCode === 'accessory_type')?.valueText ?? null,
     })));
   }, [compareQuery.data]);
 

@@ -423,6 +423,8 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
   const primaryImg = product.images.find(img => img.primaryImage)?.imageUrl ?? product.images[0]?.imageUrl ?? null;
   const minSalePrice = product.variants[0]?.salePrice ?? 0;
   const inStock = product.variants.some(v => v.stockQuantity > 0);
+  const accessoryType =
+    product.specifications.find(s => s.variantId === null && s.attributeCode === 'accessory_type')?.valueText ?? null;
   const handleToggleCompare = () => {
     toggleCompareItem({
       id: product.id,
@@ -434,6 +436,7 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
       primaryImageUrl: primaryImg,
       minSalePrice,
       inStock,
+      accessoryType,
     });
   };
 
