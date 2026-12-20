@@ -603,7 +603,9 @@ public class ProductSearchRepository {
     private static String extractAccessoryType(List<CompareSpecRow> specs) {
         if (specs == null || specs.isEmpty()) return null;
         return specs.stream()
-                .filter(s -> "accessory_type".equalsIgnoreCase(s.code()) && s.valueText() != null)
+                .filter(s -> s.variantId() == null
+                        && "accessory_type".equalsIgnoreCase(s.code())
+                        && s.valueText() != null)
                 .map(s -> s.valueText().trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT))
                 .filter(v -> !v.isEmpty())
                 .findFirst()

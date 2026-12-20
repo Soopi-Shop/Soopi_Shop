@@ -476,4 +476,48 @@ class ProductSearchPostgresTest {
         var missingId = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(ryzen, 999999L)));
         assertEquals(ErrorCode.CATALOG_NOT_FOUND, missingId.code());
     }
+
+    @Test void compareAccessoriesRequiresSameProductLevelAccessoryType() {
+        long accessories = category("Phụ kiện", "phu-kien", null, true);
+        long accTypeAttr = attribute(accessories, "accessory_type", "TEXT", true);
+
+        long kb1 = product(accessories, amd, "Keychron K2 Pro", "ACTIVE", "2026-11-21");
+        variant(kb1, "ACC-KB-1", "2450000", "2690000", 5, true);
+        spec(kb1, null, accTypeAttr, "Bàn phím cơ", null);
+
+        long kb2 = product(accessories, intel, "Logitech G Pro X TKL", "ACTIVE", "2026-11-22");
+        variant(kb2, "ACC-KB-2", "4190000", "4490000", 5, true);
+        spec(kb2, null, accTypeAttr, "  bàn phím cơ ", null);
+
+        long mouse = product(accessories, intel, "Logitech G304", "ACTIVE", "2026-11-23");
+        variant(mouse, "ACC-MS-1", "790000", "990000", 5, true);
+        spec(mouse, null, accTypeAttr, "Chuột gaming", null);
+
+        long untyped1 = product(accessories, amd, "Untyped Accessory 1", "ACTIVE", "2026-11-24");
+        long untyped1Var = variant(untyped1, "ACC-UT-1", "200000", "250000", 5, true);
+        // Variant-level accessory_type must not be treated as product-level accessory_type.
+        spec(untyped1, untyped1Var, accTypeAttr, "Bàn phím cơ", null);
+
+        long untyped2 = product(accessories, intel, "Untyped Accessory 2", "ACTIVE", "2026-11-25");
+        variant(untyped2, "ACC-UT-2", "300000", "350000", 5, true);
+
+        // Same product-level accessory_type -> allowed, and search exposes accessoryType
+        var ok = service.compareProducts(List.of(kb1, kb2));
+        assertEquals(2, ok.products().size());
+        var searchResult = search("categoryId", String.valueOf(accessories));
+        assertEquals("Bàn phím cơ", item(searchResult, kb1).accessoryType());
+        assertEquals(null, item(searchResult, untyped1).accessoryType());
+
+        // Different accessory_type -> 422 CAT_COMPARE_DIFFERENT_CATEGORY
+        var diffType = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(kb1, mouse)));
+        assertEquals(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY, diffType.code());
+
+        // One missing product-level accessory_type (even with variant-level spec) -> 422
+        var oneMissing = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(kb1, untyped1)));
+        assertEquals(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY, oneMissing.code());
+
+        // Both missing product-level accessory_type -> 422
+        var bothMissing = assertThrows(BusinessException.class, () -> service.compareProducts(List.of(untyped1, untyped2)));
+        assertEquals(ErrorCode.CAT_COMPARE_DIFFERENT_CATEGORY, bothMissing.code());
+    }
 }

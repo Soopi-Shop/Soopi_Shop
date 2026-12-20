@@ -325,6 +325,8 @@ test('compareStore requires same accessoryType when comparing Phụ kiện produ
   const kb1 = { ...item(101, 9, 'Phụ kiện'), accessoryType: 'Bàn phím cơ' };
   const kb2 = { ...item(102, 9, 'Phụ kiện'), accessoryType: 'Bàn phím cơ' };
   const mouse = { ...item(103, 9, 'Phụ kiện'), accessoryType: 'Chuột gaming' };
+  const untyped1 = { ...item(104, 9, 'Phụ kiện'), accessoryType: null };
+  const untyped2 = { ...item(105, 9, 'Phụ kiện'), accessoryType: null };
 
   assert.equal((await compareStore.toggleCompareItem(kb1)).ok, true);
   const mismatch = await compareStore.toggleCompareItem(mouse);
@@ -332,6 +334,18 @@ test('compareStore requires same accessoryType when comparing Phụ kiện produ
   assert.match(mismatch.error, /phụ kiện cùng loại/i);
   assert.equal(compareStore.getCompareSnapshot().items.length, 1);
 
+  const oneMissing = await compareStore.toggleCompareItem(untyped1);
+  assert.equal(oneMissing.ok, false);
+  assert.match(oneMissing.error, /phụ kiện cùng loại/i);
+  assert.equal(compareStore.getCompareSnapshot().items.length, 1);
+
   assert.equal((await compareStore.toggleCompareItem(kb2)).ok, true);
   assert.equal(compareStore.getCompareSnapshot().items.length, 2);
+
+  await compareStore.clearCompareItems();
+  assert.equal((await compareStore.toggleCompareItem(untyped1)).ok, true);
+  const bothMissing = await compareStore.toggleCompareItem(untyped2);
+  assert.equal(bothMissing.ok, false);
+  assert.match(bothMissing.error, /phụ kiện cùng loại/i);
+  assert.equal(compareStore.getCompareSnapshot().items.length, 1);
 });

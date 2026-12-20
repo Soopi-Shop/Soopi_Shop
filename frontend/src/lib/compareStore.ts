@@ -333,7 +333,7 @@ export async function toggleCompareItem(item: CompareItem): Promise<{ ok: boolea
           || isAccessoryCategory(item.categoryName)
           || Boolean(firstType)
           || Boolean(nextType);
-        if (checkAccessory && ((firstType && nextType && firstType !== nextType) || Boolean(firstType) !== Boolean(nextType))) {
+        if (checkAccessory && (!firstType || !nextType || firstType !== nextType)) {
           const error = `Chỉ có thể so sánh các phụ kiện cùng loại (đang chọn: ${currentItems[0].accessoryType?.trim() || 'Chưa phân loại'}, vừa chọn: ${item.accessoryType?.trim() || 'Chưa phân loại'}).`;
           emit({ items: currentItems, error }, false);
           return { ok: false, error };
