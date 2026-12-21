@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
@@ -44,6 +44,7 @@ export function Checkout() {
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'SANDBOX'>('COD');
   const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);
+  const autoPreviewedVoucherRef = useRef(false);
   const lastAttemptRef = useRef<{ signature: string; key: string } | null>(null);
 
   const isNonCustomerSignedIn = isLoaded && isSignedIn && role != null && role !== 'CUSTOMER';
@@ -60,6 +61,21 @@ export function Checkout() {
     mutationFn: (code: string) => previewCheckout(getToken, code),
     onSuccess: setPricePreview,
   });
+  const { mutate: runPreview, reset: resetPreview } = preview;
+
+  useEffect(() => {
+    if (
+      !initialVoucherCode
+      || autoPreviewedVoucherRef.current
+      || !canLoadContext
+      || !context.isSuccess
+      || context.data.items.length === 0
+    ) {
+      return;
+    }
+    autoPreviewedVoucherRef.current = true;
+    runPreview(initialVoucherCode);
+  }, [initialVoucherCode, canLoadContext, context.isSuccess, context.data, runPreview]);
 
   const order = useMutation({
     mutationFn: ({ request, key }: { request: CheckoutRequest; key: string }) =>
@@ -236,7 +252,7 @@ export function Checkout() {
         <div className="flex gap-2">
           <label className="sr-only" htmlFor="voucher-code">Mã voucher</label>
           <input id="voucher-code" className={fieldClass} maxLength={50} placeholder="Mã voucher"
-            value={voucherCode} onChange={event => { setVoucherCode(event.target.value); setPricePreview(null); }} />
+            value={voucherCode} onChange={event => { setVoucherCode(event.target.value); setPricePreview(null); resetPreview(); }} />
           <button type="button" className={buttonClass} disabled={preview.isPending}
             onClick={() => preview.mutate(voucherCode)}>
             Áp dụng
