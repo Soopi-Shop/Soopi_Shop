@@ -396,6 +396,8 @@ test('AdminReviews steps back from out-of-range page when filtered results shrin
   await act(async () => { hideBtn.click(); });
   await settle();
 
-  assert.equal(requests.some((r) => r.url === '/admin/reviews' && r.params?.page === 0), true);
+  const adminReviewGets = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+  assert.equal(adminReviewGets.at(-1)?.params?.page, 0);
+  assert.ok(adminReviewGets.filter((r) => r.params?.page === 0).length >= 2);
   assert.match(document.body.textContent, /SOOPI-2026-0001/);
 });

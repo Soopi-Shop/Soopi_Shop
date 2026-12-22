@@ -7,7 +7,7 @@ import { cartQueryKey } from '../hooks/useCart';
 import {
   checkoutError, createCheckoutOrder, fetchCheckoutContext, previewCheckout,
 } from '../lib/checkout';
-import type { CheckoutAddress, CheckoutPreview, CheckoutRequest } from '../lib/checkout';
+import type { CheckoutAddress, CheckoutRequest } from '../lib/checkout';
 import { PaymentActionPanel } from '../components/PaymentActionPanel';
 
 const fieldClass = 'w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900';
@@ -43,7 +43,6 @@ export function Checkout() {
   const [voucherCode, setVoucherCode] = useState(initialVoucherCode);
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'SANDBOX'>('COD');
-  const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);
   const autoPreviewedVoucherRef = useRef(false);
   const lastAttemptRef = useRef<{ signature: string; key: string } | null>(null);
 
@@ -59,8 +58,8 @@ export function Checkout() {
 
   const preview = useMutation({
     mutationFn: (code: string) => previewCheckout(getToken, code),
-    onSuccess: setPricePreview,
   });
+  const pricePreview = preview.data ?? null;
   const { mutate: runPreview, reset: resetPreview } = preview;
 
   useEffect(() => {
@@ -252,7 +251,7 @@ export function Checkout() {
         <div className="flex gap-2">
           <label className="sr-only" htmlFor="voucher-code">Mã voucher</label>
           <input id="voucher-code" className={fieldClass} maxLength={50} placeholder="Mã voucher"
-            value={voucherCode} onChange={event => { setVoucherCode(event.target.value); setPricePreview(null); resetPreview(); }} />
+            value={voucherCode} onChange={event => { setVoucherCode(event.target.value); resetPreview(); }} />
           <button type="button" className={buttonClass} disabled={preview.isPending}
             onClick={() => preview.mutate(voucherCode)}>
             Áp dụng
