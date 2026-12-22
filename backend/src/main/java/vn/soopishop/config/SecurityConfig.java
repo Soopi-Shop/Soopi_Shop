@@ -48,6 +48,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/products/*/reviews/eligibility").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories/**", "/api/v1/brands/**", "/api/v1/products/**", "/api/v1/vouchers/active").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/cart/quote").permitAll()
+                        // Defense-in-depth URL-layer RBAC (runs before JSON deserialization & @Valid).
+                        .requestMatchers("/api/v1/admin/orders/**").hasAnyRole("STAFF", "ADMIN")
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/staff/**", "/api/v1/inventory/**").hasAnyRole("STAFF", "ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/orders/*/status").hasAnyRole("STAFF", "ADMIN")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter))

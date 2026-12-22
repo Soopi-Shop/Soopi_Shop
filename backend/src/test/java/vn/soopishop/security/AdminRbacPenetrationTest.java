@@ -1,0 +1,287 @@
+package vn.soopishop.security;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import vn.soopishop.catalog.AdminCatalogController;
+import vn.soopishop.catalog.CatalogService;
+import vn.soopishop.common.GlobalExceptionHandler;
+import vn.soopishop.common.TraceIdFilter;
+import vn.soopishop.config.SecurityConfig;
+import vn.soopishop.dashboard.DashboardController;
+import vn.soopishop.dashboard.DashboardService;
+import vn.soopishop.inventory.InventoryController;
+import vn.soopishop.inventory.InventoryService;
+import vn.soopishop.order.AdminOrderController;
+import vn.soopishop.order.OrderController;
+import vn.soopishop.order.OrderService;
+import vn.soopishop.review.AdminReviewController;
+import vn.soopishop.review.ReviewService;
+import vn.soopishop.seed.DatabaseSeeder;
+import vn.soopishop.user.AdminUserController;
+import vn.soopishop.user.AdminUserService;
+import vn.soopishop.user.User;
+import vn.soopishop.user.UserAccountService;
+import vn.soopishop.voucher.AdminVoucherController;
+import vn.soopishop.voucher.VoucherService;
+
+import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * N1-48 System Security Penetration Test (QM-SEC-03, BR-AUTH-02):
+ * Covers 100% of Admin & Staff endpoints across all 8 management controllers against 6 security actors:
+ * Guest, Forged JWT, Expired JWT, Customer (including spoofed JWT role claim), Locked Admin, Staff, and Admin.
+ * Dynamically verifies via RequestMappingHandlerMapping that no management endpoint can be added without coverage.
+ */
+@WebMvcTest(controllers = {
+        AdminCatalogController.class,
+        AdminUserController.class,
+        AdminVoucherController.class,
+        AdminReviewController.class,
+        AdminOrderController.class,
+        OrderController.class,
+        InventoryController.class,
+        DashboardController.class
+})
+@Import({
+        SecurityConfig.class,
+        ClerkJwtAuthenticationConverter.class,
+        SecurityErrorHandler.class,
+        GlobalExceptionHandler.class,
+        TraceIdFilter.class
+})
+class AdminRbacPenetrationTest {
+
+    enum AccessLevel { ADMIN_ONLY, STAFF_OR_ADMIN }
+
+    record EndpointSpec(HttpMethod method, String pattern, String samplePath, AccessLevel access, String body) {
+        String key() {
+            return method.name() + " " + pattern;
+        }
+    }
+
+    private static final List<EndpointSpec> MANAGEMENT_ENDPOINTS = List.of(
+            // AdminCatalogController (20 endpoints — ADMIN only)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/categories", "/api/v1/admin/categories", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/categories", "/api/v1/admin/categories", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/categories/{id}", "/api/v1/admin/categories/1", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.DELETE, "/api/v1/admin/categories/{id}", "/api/v1/admin/categories/1", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/brands", "/api/v1/admin/brands", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/brands", "/api/v1/admin/brands", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/brands/{id}", "/api/v1/admin/brands/1", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.DELETE, "/api/v1/admin/brands/{id}", "/api/v1/admin/brands/1", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/categories/{categoryId}/attributes", "/api/v1/admin/categories/1/attributes", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/categories/{categoryId}/attributes", "/api/v1/admin/categories/1/attributes", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/categories/{categoryId}/attributes/{id}", "/api/v1/admin/categories/1/attributes/2", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.DELETE, "/api/v1/admin/categories/{categoryId}/attributes/{id}", "/api/v1/admin/categories/1/attributes/2", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/products", "/api/v1/admin/products", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/products/{id}", "/api/v1/admin/products/1", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/products", "/api/v1/admin/products", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/products/{id}", "/api/v1/admin/products/1", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.DELETE, "/api/v1/admin/products/{id}", "/api/v1/admin/products/1", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/products/{productId}/variants", "/api/v1/admin/products/1/variants", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/products/{productId}/variants/{id}", "/api/v1/admin/products/1/variants/2", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.DELETE, "/api/v1/admin/products/{productId}/variants/{id}", "/api/v1/admin/products/1/variants/2", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/products/{productId}/images", "/api/v1/admin/products/1/images", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/products/{productId}/specifications", "/api/v1/admin/products/1/specifications", AccessLevel.ADMIN_ONLY, "{}"),
+            // AdminUserController (3 endpoints — ADMIN only)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/users", "/api/v1/admin/users", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.PATCH, "/api/v1/admin/users/{id}/role", "/api/v1/admin/users/1/role", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PATCH, "/api/v1/admin/users/{id}/status", "/api/v1/admin/users/1/status", AccessLevel.ADMIN_ONLY, "{}"),
+            // AdminVoucherController (5 endpoints — ADMIN only)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/vouchers", "/api/v1/admin/vouchers", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/vouchers/{id}", "/api/v1/admin/vouchers/1", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/vouchers", "/api/v1/admin/vouchers", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/vouchers/{id}", "/api/v1/admin/vouchers/1", AccessLevel.ADMIN_ONLY, "{}"),
+            new EndpointSpec(HttpMethod.PATCH, "/api/v1/admin/vouchers/{id}/status", "/api/v1/admin/vouchers/1/status", AccessLevel.ADMIN_ONLY, "{}"),
+            // AdminReviewController (2 endpoints — ADMIN only)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/reviews", "/api/v1/admin/reviews", AccessLevel.ADMIN_ONLY, null),
+            new EndpointSpec(HttpMethod.PATCH, "/api/v1/admin/reviews/{reviewId}/visibility", "/api/v1/admin/reviews/1/visibility", AccessLevel.ADMIN_ONLY, "{}"),
+            // AdminOrderController (3 endpoints — STAFF or ADMIN)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/orders", "/api/v1/admin/orders", AccessLevel.STAFF_OR_ADMIN, null),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/admin/orders/{orderId}", "/api/v1/admin/orders/1", AccessLevel.STAFF_OR_ADMIN, null),
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/orders/{orderId}/status", "/api/v1/admin/orders/1/status", AccessLevel.STAFF_OR_ADMIN, "{}"),
+            // OrderController status transition (1 endpoint — STAFF or ADMIN)
+            new EndpointSpec(HttpMethod.PUT, "/api/v1/orders/{orderId}/status", "/api/v1/orders/1/status", AccessLevel.STAFF_OR_ADMIN, "{}"),
+            // InventoryController (4 endpoints — STAFF or ADMIN)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/inventory/skus", "/api/v1/inventory/skus", AccessLevel.STAFF_OR_ADMIN, null),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/inventory/stock-in", "/api/v1/inventory/stock-in", AccessLevel.STAFF_OR_ADMIN, "{}"),
+            new EndpointSpec(HttpMethod.POST, "/api/v1/inventory/adjustments", "/api/v1/inventory/adjustments", AccessLevel.STAFF_OR_ADMIN, "{}"),
+            new EndpointSpec(HttpMethod.GET, "/api/v1/inventory/transactions", "/api/v1/inventory/transactions", AccessLevel.STAFF_OR_ADMIN, null),
+            // DashboardController (1 endpoint — STAFF or ADMIN)
+            new EndpointSpec(HttpMethod.GET, "/api/v1/staff/dashboard/summary", "/api/v1/staff/dashboard/summary", AccessLevel.STAFF_OR_ADMIN, null)
+    );
+
+    @Autowired MockMvc mvc;
+    @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping;
+    @MockitoBean JwtDecoder jwtDecoder;
+    @MockitoBean UserAccountService accounts;
+    @MockitoBean CatalogService catalogService;
+    @MockitoBean AdminUserService adminUserService;
+    @MockitoBean VoucherService voucherService;
+    @MockitoBean ReviewService reviewService;
+    @MockitoBean OrderService orderService;
+    @MockitoBean InventoryService inventoryService;
+    @MockitoBean DashboardService dashboardService;
+    @MockitoBean DatabaseSeeder seeder;
+    @MockitoBean vn.soopishop.verify.DatabaseVerifier dbVerifier;
+
+    @BeforeEach
+    void configureActors() {
+        for (User.Role role : User.Role.values()) {
+            String token = role.name().toLowerCase();
+            when(jwtDecoder.decode(token)).thenReturn(jwt("user_" + token, Map.of()));
+            when(accounts.loadOrProvision("user_" + token)).thenReturn(user(role, User.Status.ACTIVE));
+        }
+        // Customer token carrying spoofed ADMIN claims in JWT payload: DB role must win (BR-AUTH-02).
+        when(jwtDecoder.decode("customer-spoofed-admin"))
+                .thenReturn(jwt("user_customer", Map.of("role", "ADMIN", "roles", List.of("ROLE_ADMIN"))));
+        when(jwtDecoder.decode("locked-admin")).thenReturn(jwt("user_locked_admin", Map.of()));
+        when(accounts.loadOrProvision("user_locked_admin")).thenReturn(user(User.Role.ADMIN, User.Status.LOCKED));
+        when(jwtDecoder.decode("forged")).thenThrow(new BadJwtException("Invalid signature"));
+        when(jwtDecoder.decode("expired")).thenThrow(new BadJwtException("Jwt expired at 2026-11-30T00:00:00Z"));
+    }
+
+    @Test
+    void penetrationMatrixCovers100PercentOfRegisteredManagementEndpoints() {
+        Set<String> registered = new LinkedHashSet<>();
+        for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
+            Set<String> patterns = info.getPatternValues();
+            Set<RequestMethod> methods = info.getMethodsCondition().getMethods();
+            for (String pattern : patterns) {
+                boolean isManagement = pattern.startsWith("/api/v1/admin/")
+                        || pattern.startsWith("/api/v1/staff/")
+                        || pattern.startsWith("/api/v1/inventory/")
+                        || pattern.equals("/api/v1/orders/{orderId}/status");
+                if (isManagement) {
+                    for (RequestMethod m : methods) {
+                        registered.add(m.name() + " " + pattern);
+                    }
+                }
+            }
+        }
+        Set<String> covered = new LinkedHashSet<>();
+        for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
+            covered.add(spec.key());
+        }
+        assertEquals(registered, covered,
+                "Every Admin/Staff endpoint registered in Spring MVC must be listed in MANAGEMENT_ENDPOINTS");
+    }
+
+    @Test
+    void unauthenticatedForgedAndExpiredRequestsAreBlockedOn100PercentOfManagementEndpoints() throws Exception {
+        for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
+            mvc.perform(buildRequest(spec, null))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_UNAUTHORIZED"));
+
+            mvc.perform(buildRequest(spec, "forged"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_UNAUTHORIZED"));
+
+            mvc.perform(buildRequest(spec, "expired"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_TOKEN_EXPIRED"));
+        }
+    }
+
+    @Test
+    void customerSpoofedAdminAndLockedAdminAreBlockedOn100PercentOfManagementEndpoints() throws Exception {
+        for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
+            mvc.perform(buildRequest(spec, "customer"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+
+            mvc.perform(buildRequest(spec, "customer-spoofed-admin"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+
+            mvc.perform(buildRequest(spec, "locked-admin"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_ACCOUNT_LOCKED"));
+        }
+    }
+
+    @Test
+    void staffIsBlockedFromAdminOnlyEndpointsAndAllowedOnStaffEndpoints() throws Exception {
+        for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
+            if (spec.access() == AccessLevel.ADMIN_ONLY) {
+                mvc.perform(buildRequest(spec, "staff"))
+                        .andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
+            } else {
+                int statusCode = mvc.perform(buildRequest(spec, "staff"))
+                        .andReturn().getResponse().getStatus();
+                assertNotEquals(401, statusCode, "Staff must not get 401 on " + spec.key());
+                assertNotEquals(403, statusCode, "Staff must not get 403 on " + spec.key());
+            }
+        }
+    }
+
+    @Test
+    void adminPassesSecurityOn100PercentOfManagementEndpoints() throws Exception {
+        for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
+            int statusCode = mvc.perform(buildRequest(spec, "admin"))
+                    .andReturn().getResponse().getStatus();
+            assertNotEquals(401, statusCode, "Admin must not get 401 on " + spec.key());
+            assertNotEquals(403, statusCode, "Admin must not get 403 on " + spec.key());
+        }
+    }
+
+    private static MockHttpServletRequestBuilder buildRequest(EndpointSpec spec, String bearerToken) {
+        MockHttpServletRequestBuilder req = request(spec.method(), spec.samplePath());
+        if (bearerToken != null) {
+            req.header("Authorization", "Bearer " + bearerToken);
+        }
+        if (spec.body() != null) {
+            req.contentType(MediaType.APPLICATION_JSON).content(spec.body());
+        }
+        return req;
+    }
+
+    private static Jwt jwt(String sub, Map<String, Object> extraClaims) {
+        Jwt.Builder builder = Jwt.withTokenValue("t")
+                .header("alg", "RS256")
+                .subject(sub)
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60));
+        extraClaims.forEach(builder::claim);
+        return builder.build();
+    }
+
+    private static User user(User.Role role, User.Status status) {
+        User u = new User();
+        u.setId(1L);
+        u.setClerkUserId("user_" + role.name().toLowerCase());
+        u.setFullName("Test " + role);
+        u.setEmail(role.name().toLowerCase() + "@example.com");
+        u.setRole(role);
+        u.setStatus(status);
+        return u;
+    }
+}

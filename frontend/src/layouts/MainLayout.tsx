@@ -148,6 +148,32 @@ export const MainLayout = () => {
           </div>
         </div>
 
+        <form role="search" onSubmit={handleHeaderSearch} className="border-t border-zinc-100 px-4 py-2 md:hidden" aria-label="Tìm kiếm linh kiện trên di động">
+          <label htmlFor="mobile-header-product-search" className="sr-only">Tìm kiếm linh kiện</label>
+          <div className="flex w-full items-center gap-2 rounded-full border border-zinc-200 bg-zinc-100 px-3.5 py-1.5 text-sm transition focus-within:border-zinc-900 focus-within:bg-white">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="h-4 w-4 shrink-0 text-zinc-400"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              id="mobile-header-product-search"
+              type="search"
+              maxLength={100}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Tìm CPU, VGA, RAM, SSD..."
+              className="w-full min-w-0 bg-transparent text-sm text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
+            />
+          </div>
+        </form>
+
         <div className="border-t border-zinc-100 bg-white">
           <div className="mx-auto flex min-h-[54px] max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
             <Link
