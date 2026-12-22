@@ -42,7 +42,10 @@ class RepoSecretHygieneTest {
         List<Path> scanRoots = List.of(
                 repoRoot.resolve("backend/src/main"),
                 repoRoot.resolve("frontend/src"),
-                repoRoot.resolve(".github/workflows")
+                repoRoot.resolve(".github/workflows"),
+                repoRoot.resolve("docs"),
+                repoRoot.resolve("backend/.env.example"),
+                repoRoot.resolve("frontend/.env.example")
         );
 
         List<String> findings = new ArrayList<>();

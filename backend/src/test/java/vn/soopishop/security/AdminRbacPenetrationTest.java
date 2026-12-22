@@ -86,7 +86,7 @@ class AdminRbacPenetrationTest {
     }
 
     private static final List<EndpointSpec> MANAGEMENT_ENDPOINTS = List.of(
-            // AdminCatalogController (20 endpoints — ADMIN only)
+            // AdminCatalogController (22 endpoints — ADMIN only)
             new EndpointSpec(HttpMethod.GET, "/api/v1/admin/categories", "/api/v1/admin/categories", AccessLevel.ADMIN_ONLY, null),
             new EndpointSpec(HttpMethod.POST, "/api/v1/admin/categories", "/api/v1/admin/categories", AccessLevel.ADMIN_ONLY, "{}"),
             new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/categories/{id}", "/api/v1/admin/categories/1", AccessLevel.ADMIN_ONLY, "{}"),
@@ -163,6 +163,8 @@ class AdminRbacPenetrationTest {
                 .thenReturn(jwt("user_customer", Map.of("role", "ADMIN", "roles", List.of("ROLE_ADMIN"))));
         when(jwtDecoder.decode("locked-admin")).thenReturn(jwt("user_locked_admin", Map.of()));
         when(accounts.loadOrProvision("user_locked_admin")).thenReturn(user(User.Role.ADMIN, User.Status.LOCKED));
+        when(jwtDecoder.decode("locked-staff")).thenReturn(jwt("user_locked_staff", Map.of()));
+        when(accounts.loadOrProvision("user_locked_staff")).thenReturn(user(User.Role.STAFF, User.Status.LOCKED));
         when(jwtDecoder.decode("forged")).thenThrow(new BadJwtException("Invalid signature"));
         when(jwtDecoder.decode("expired")).thenThrow(new BadJwtException("Jwt expired at 2026-11-30T00:00:00Z"));
     }
@@ -198,6 +200,8 @@ class AdminRbacPenetrationTest {
         for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
             mvc.perform(buildRequest(spec, null))
                     .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.traceId").isNotEmpty())
                     .andExpect(jsonPath("$.error.code").value("AUTH_UNAUTHORIZED"));
 
             mvc.perform(buildRequest(spec, "forged"))
@@ -215,6 +219,8 @@ class AdminRbacPenetrationTest {
         for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
             mvc.perform(buildRequest(spec, "customer"))
                     .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.traceId").isNotEmpty())
                     .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
 
             mvc.perform(buildRequest(spec, "customer-spoofed-admin"))
@@ -222,6 +228,10 @@ class AdminRbacPenetrationTest {
                     .andExpect(jsonPath("$.error.code").value("AUTH_FORBIDDEN"));
 
             mvc.perform(buildRequest(spec, "locked-admin"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_ACCOUNT_LOCKED"));
+
+            mvc.perform(buildRequest(spec, "locked-staff"))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error.code").value("AUTH_ACCOUNT_LOCKED"));
         }

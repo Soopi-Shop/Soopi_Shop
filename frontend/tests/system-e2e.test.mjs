@@ -77,7 +77,13 @@ beforeEach(() => {
 test('E2E purchase flow API chain: Search -> Detail -> Cart -> Checkout -> Order -> Review', async () => {
   const getToken = CUSTOMER_AUTH.getToken;
   api.defaults.adapter = async (config) => {
-    requests.push({ method: config.method?.toUpperCase(), url: config.url, params: config.params });
+    requests.push({
+      method: config.method?.toUpperCase(),
+      url: config.url,
+      params: config.params,
+      auth: config.headers?.get?.('Authorization') ?? config.headers?.Authorization ?? null,
+      idempotencyKey: config.headers?.get?.('Idempotency-Key') ?? config.headers?.['Idempotency-Key'] ?? null,
+    });
     if (config.url === '/products') {
       return {
         config, status: 200, statusText: 'OK', headers: {},
@@ -198,6 +204,13 @@ test('E2E purchase flow API chain: Search -> Detail -> Cart -> Checkout -> Order
       'POST /products/101/reviews',
     ],
   );
+  // Public storefront reads must not require auth; all customer-scoped mutations/reads must carry Bearer JWT
+  assert.equal(requests[0].auth, null);
+  assert.equal(requests[1].auth, null);
+  for (const r of requests.slice(2)) {
+    assert.equal(r.auth, 'Bearer e2e-customer-jwt', `Missing Bearer token on ${r.method} ${r.url}`);
+  }
+  assert.equal(requests[4].idempotencyKey, 'e2e-fe-key-1');
 });
 
 test('MainLayout exposes both desktop and mobile search forms and responsive navigation landmarks', () => {

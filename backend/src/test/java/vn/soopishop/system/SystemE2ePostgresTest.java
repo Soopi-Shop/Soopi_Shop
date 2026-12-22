@@ -223,7 +223,8 @@ class SystemE2ePostgresTest {
         orderService.transition("clerk_e2e_staff", orderId, Status.CONFIRMED, "Xac nhan don");
         orderService.transition("clerk_e2e_staff", orderId, Status.SHIPPING, "Ban giao don vi van chuyen");
         OrderDetail completed = orderService.transition("clerk_e2e_staff", orderId, Status.COMPLETED, "Giao thanh cong");
-        assertEquals("COMPLETED", completed.status());
+        assertEquals(Status.COMPLETED, completed.status());
+        assertEquals("PAID", completed.paymentStatus());
 
         // 7. Dashboard revenue reflects COMPLETED order only (BR-OMS-02)
         DashboardSummary summary = dashboardService.summary("clerk_e2e_admin", null, null, 5, 5);
@@ -258,12 +259,12 @@ class SystemE2ePostgresTest {
         assertEquals(1, jdbc.queryForObject("SELECT used_count FROM vouchers WHERE id = ?", Integer.class, voucherId));
 
         OrderDetail cancelled = orderService.cancelCustomerOrder("clerk_e2e_customer", orderId, "Doi y mua mau khac");
-        assertEquals("CANCELLED", cancelled.status());
+        assertEquals(Status.CANCELLED, cancelled.status());
 
         assertEquals(10, jdbc.queryForObject("SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
         assertEquals(0, jdbc.queryForObject("SELECT used_count FROM vouchers WHERE id = ?", Integer.class, voucherId));
 
-        InventoryTransactionPage restoreTxs = inventoryService.listTransactions("clerk_e2e_staff", variantId, null, "ORDER_RESTORE", 0, 10);
+        InventoryTransactionPage restoreTxs = inventoryService.listTransactions("clerk_e2e_staff", variantId, null, "ORDER_CANCEL_RESTOCK", 0, 10);
         assertEquals(1, restoreTxs.items().size());
         assertEquals(2, restoreTxs.items().get(0).quantityChange());
 

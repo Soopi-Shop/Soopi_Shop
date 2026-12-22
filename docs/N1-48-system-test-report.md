@@ -39,7 +39,7 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
   8. `DashboardService.summary` xác nhận `totalRevenue == 18,000,000` (`BR-OMS-02`).
   9. `ReviewService.createReview` sau `COMPLETED` thành công (`isVerifiedPurchase = true`), `ProductSearchService.getProductDetail` cập nhật `reviewCount = 1`, `avgRating = 5.00`.
 - **Kịch bản 2 — Luồng hủy đơn & hoàn kho (`cancelPendingOrderRestoresStockAndVoucherAndKeepsReviewBlocked`):**
-  - Hủy đơn `PENDING` hoàn tồn kho `8 → 10` (ghi bút toán `ORDER_RESTORE (+2)`), hoàn `vouchers.used_count` về `0`, `DashboardService.totalRevenue == 0`, và tiếp tục chặn Review `403 REV_NOT_VERIFIED_PURCHASE`.
+  - Hủy đơn `PENDING` hoàn tồn kho `8 → 10` (ghi bút toán `ORDER_CANCEL_RESTOCK (+2)`), hoàn `vouchers.used_count` về `0`, `DashboardService.totalRevenue == 0`, và tiếp tục chặn Review `403 REV_NOT_VERIFIED_PURCHASE`.
 
 ### 3.2. Frontend E2E Contract (`frontend/tests/system-e2e.test.mjs`)
 - Xác minh chuỗi API Client nối tiếp `GET /products → GET /products/{slug} → POST /cart/items → POST /checkout/preview → POST /checkout/orders → GET /orders/{id} → GET /products/{id}/reviews/eligibility → POST /products/{id}/reviews` truyền đúng Bearer JWT và `Idempotency-Key`.
@@ -49,7 +49,7 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 ## 4. Kiểm thử Bảo mật & RBAC Penetration Test (`QM-SEC-03`, `BR-AUTH-02`)
 
 ### 4.1. Ma trận RBAC Penetration Test trên 100% API Admin/Staff (`AdminRbacPenetrationTest.java`)
-- **Cơ chế chống bỏ sót:** Quét động `RequestMappingHandlerMapping` của Spring MVC khẳng định **39/39 endpoints** quản trị thuộc 8 controller đều nằm trong bảng kiểm thử (tự động fail CI nếu thêm endpoint quản trị mới mà thiếu test).
+- **Cơ chế chống bỏ sót:** Quét động `RequestMappingHandlerMapping` của Spring MVC khẳng định **41/41 endpoints** quản trị thuộc 8 controller đều nằm trong bảng kiểm thử (tự động fail CI nếu thêm endpoint quản trị mới mà thiếu test).
 
 | Controller | Số Endpoints | Guest / Forged / Expired | Customer (+ JWT giả claim `ADMIN`) | Locked Admin | Staff | Admin |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
