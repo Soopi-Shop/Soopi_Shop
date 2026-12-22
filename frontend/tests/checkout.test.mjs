@@ -104,6 +104,137 @@ test('checkout renders saved addresses, inline address option, totals and paymen
   assert.match(html, /Đặt mua/);
 });
 
+test('checkout pre-fills voucherCode forwarded from Cart router state', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['checkout-context', 12], {
+    addresses: [{
+      id: 4, recipientName: 'Nguyễn An', recipientPhone: '0900000000',
+      province: 'Hồ Chí Minh', district: 'Quận 1', ward: 'Phường 1',
+      streetAddress: '1 Đường A', isDefault: true,
+    }],
+    items: [{
+      productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
+      listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
+    }],
+    subtotal: 2000000,
+  });
+  const auth = {
+    isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, role: 'CUSTOMER', currentUserId: 12,
+    profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+  };
+  const html = renderToString(h(AuthContext.Provider, { value: auth },
+    h(QueryClientProvider, { client },
+      h(MemoryRouter, { initialEntries: [{ pathname: '/checkout', state: { voucherCode: 'SOOPI10' } }] }, h(Checkout)))));
+
+  assert.match(html, /value="SOOPI10"/);
+});
+
+test('checkout auto-previews forwarded voucherCode once after context loads and shows discount or error', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { act } = await import('react');
+
+  const runCase = async (previewShouldFail) => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173/checkout' });
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const prevHTMLElement = globalThis.HTMLElement;
+    const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
+
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+    let root;
+    const previewCalls = [];
+    try {
+      const { createRoot } = await import('react-dom/client');
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const contextData = {
+        addresses: [{
+          id: 4, recipientName: 'Nguyễn An', recipientPhone: '0900000000',
+          province: 'Hồ Chí Minh', district: 'Quận 1', ward: 'Phường 1',
+          streetAddress: '1 Đường A', isDefault: true,
+        }],
+        items: [{
+          productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
+          listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
+        }],
+        subtotal: 2000000,
+      };
+      client.setQueryData(['checkout-context', 12], contextData);
+
+      api.defaults.adapter = async config => {
+        requests.push(config);
+        if (config.url === '/checkout/context') {
+          return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: contextData } };
+        }
+        if (config.url === '/checkout/preview') {
+          previewCalls.push(JSON.parse(config.data));
+          if (previewShouldFail) {
+            const err = new Error('Invalid voucher');
+            err.isAxiosError = true;
+            err.response = {
+              status: 409,
+              data: { error: { code: 'CHECKOUT_VOUCHER_INVALID', message: 'Voucher không áp dụng cho danh mục này.' } },
+            };
+            throw err;
+          }
+          return {
+            config,
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            data: {
+              success: true,
+              data: { subtotal: 2000000, voucherDiscount: 200000, shippingFee: 0, finalTotal: 1800000 },
+            },
+          };
+        }
+        return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+      };
+
+      const auth = {
+        isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, role: 'CUSTOMER', currentUserId: 12,
+        profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+      };
+
+      root = createRoot(dom.window.document.getElementById('root'));
+      await act(async () => {
+        root.render(h(AuthContext.Provider, { value: auth },
+          h(QueryClientProvider, { client },
+            h(MemoryRouter, { initialEntries: [{ pathname: '/checkout', state: { voucherCode: 'SOOPI10' } }] }, h(Checkout)))));
+      });
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      });
+
+      assert.deepEqual(previewCalls, [{ voucherCode: 'SOOPI10' }]);
+      const text = dom.window.document.body.textContent ?? '';
+      if (previewShouldFail) {
+        assert.match(text, /Voucher không áp dụng cho danh mục này\./);
+        assert.match(text, /2\.000\.000 ₫/);
+      } else {
+        assert.match(text, /Đã cập nhật voucher\./);
+        assert.match(text, /-200\.000 ₫/);
+        assert.match(text, /1\.800\.000 ₫/);
+      }
+    } finally {
+      if (root) {
+        await act(async () => { root.unmount(); });
+      }
+      dom.window.close();
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+      globalThis.HTMLElement = prevHTMLElement;
+      globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  };
+
+  await runCase(false);
+  await runCase(true);
+});
+
 test('submitting checkout order invalidates cart cache and shows order confirmation', async () => {
   const { JSDOM } = await import('jsdom');
   const { act } = await import('react');

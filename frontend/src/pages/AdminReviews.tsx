@@ -76,6 +76,10 @@ export function AdminReviews() {
   };
 
   const data = reviewsQuery.data;
+  const lastPage = Math.max(0, (data?.meta.totalPages ?? 1) - 1);
+  if (data && filters.page > lastPage && !reviewsQuery.isError) {
+    setFilters(prev => ({ ...prev, page: lastPage }));
+  }
 
   return (
     <section className="space-y-5 text-left text-gray-900">

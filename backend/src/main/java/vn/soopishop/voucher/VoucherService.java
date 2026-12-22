@@ -36,10 +36,11 @@ public class VoucherService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public VoucherPage list(String query, Boolean active, int page, int size) {
-        if (page < 0 || size < 1 || size > 100 || query.length() > 150) {
+        String normalizedQuery = query == null ? "" : query.strip();
+        if (page < 0 || size < 1 || size > 100 || normalizedQuery.length() > 150) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-        return vouchers.search(query.strip(), active, page, size);
+        return vouchers.search(normalizedQuery, active, page, size);
     }
 
     @Transactional(readOnly = true)
@@ -165,7 +166,7 @@ public class VoucherService {
         // This is the provisional G-01 estimate. Checkout must recalculate the quote.
         BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(2_000_000)) >= 0
                 ? BigDecimal.ZERO : BigDecimal.valueOf(30_000);
-        BigDecimal finalTotal = subtotal.subtract(discount).add(shippingFee);
+        BigDecimal finalTotal = subtotal.subtract(discount).max(BigDecimal.ZERO).add(shippingFee);
 
         return new ApplyVoucherResponse(
                 new AppliedVoucher(voucher.id(), voucher.code(), voucher.name(), voucher.discountType(),

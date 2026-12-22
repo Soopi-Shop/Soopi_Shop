@@ -39,6 +39,7 @@ jobs:
           import xml.etree.ElementTree as ET
           for suite in (
               'catalog.CatalogPostgresTest',
+              'dashboard.DashboardPostgresTest',
               'voucher.VoucherPostgresTest',
               'cart.CartPostgresTest',
               'inventory.InventoryPostgresTest',
@@ -46,6 +47,9 @@ jobs:
               'order.CheckoutIdempotencyRedisTest',
               'order.OrderPostgresTest',
               'payment.PaymentPostgresTest',
+              'product.ProductSearchPostgresTest',
+              'review.ReviewPostgresTest',
+              'user.UserAccountPostgresTest',
               'user.UserProfilePostgresTest',
           ):
               report = ET.parse(f'target/surefire-reports/TEST-vn.soopishop.{suite}.xml').getroot()

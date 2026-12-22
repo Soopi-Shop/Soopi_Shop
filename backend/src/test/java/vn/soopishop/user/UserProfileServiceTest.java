@@ -216,6 +216,55 @@ class UserProfileServiceTest {
         verify(repository).markDefault(2L, 10L);
     }
 
+    @Test
+    void profileAndAddressFieldLengthAndPhoneBoundaries() {
+        when(accounts.loadOrProvision("user_cust")).thenReturn(customer);
+
+        String maxName = "A".repeat(150);
+        String overName = "A".repeat(151);
+        when(repository.updateProfile(10L, maxName, "0321234567")).thenReturn(Optional.of(
+                new MeResponse(10L, "user_cust", maxName, "a@example.com", "0321234567",
+                        User.Role.CUSTOMER, User.Status.ACTIVE)));
+        assertEquals(maxName, service.updateProfile("user_cust", new UpdateProfileRequest(maxName, "0321234567")).fullName());
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.updateProfile("user_cust", new UpdateProfileRequest(overName, "0321234567"))).code());
+
+        // Invalid VN mobile prefixes/lengths
+        for (String badPhone : new String[]{"0281234567", "090123456", "09012345678"}) {
+            assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                    () -> service.updateProfile("user_cust", new UpdateProfileRequest("Nguyen Van A", badPhone))).code());
+        }
+
+        // Street address max 255 vs 256
+        String maxStreet = "S".repeat(255);
+        String overStreet = "S".repeat(256);
+        when(repository.countByUserId(10L)).thenReturn((long) (UserProfileService.MAX_ADDRESSES_PER_USER - 1));
+        when(repository.insert(10L, "Nguyen Van A", "0901234567", "TP.HCM", "Thủ Đức", "Linh Trung", maxStreet, false))
+                .thenReturn(addr(20L, false));
+        assertEquals(20L, service.createAddress("user_cust", new AddressRequest(
+                "Nguyen Van A", "0901234567", "TP.HCM", "Thủ Đức", "Linh Trung", maxStreet, false)).id());
+
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.createAddress("user_cust", new AddressRequest(
+                        "Nguyen Van A", "0901234567", "TP.HCM", "Thủ Đức", "Linh Trung", overStreet, false))).code());
+    }
+
+    @Test
+    void unsettingDefaultOnOnlyAddressKeepsItDefault() {
+        when(accounts.loadOrProvision("user_cust")).thenReturn(customer);
+        when(repository.findByIdAndUserId(1L, 10L)).thenReturn(Optional.of(addr(1L, true)));
+        when(repository.findLatestAddressIdExcluding(10L, 1L)).thenReturn(Optional.empty());
+        when(repository.update(1L, 10L, "Nguyen Van A", "0901234567",
+                "TP.HCM", "Thủ Đức", "Linh Trung", "123 Võ Văn Ngân", true))
+                .thenReturn(Optional.of(addr(1L, true)));
+
+        AddressResponse updated = service.updateAddress("user_cust", 1L, new AddressRequest(
+                "Nguyen Van A", "0901234567", "TP.HCM", "Thủ Đức", "Linh Trung", "123 Võ Văn Ngân", false));
+        assertTrue(updated.isDefault());
+        verify(repository).update(1L, 10L, "Nguyen Van A", "0901234567",
+                "TP.HCM", "Thủ Đức", "Linh Trung", "123 Võ Văn Ngân", true);
+    }
+
     private static AddressResponse addr(long id, boolean isDefault) {
         OffsetDateTime now = OffsetDateTime.now();
         return new AddressResponse(id, "Nguyen Van A", "0901234567",
