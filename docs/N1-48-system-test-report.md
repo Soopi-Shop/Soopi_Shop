@@ -35,7 +35,7 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
   4. `CheckoutService.preview` & `placeOrder` với `Idempotency-Key` tạo đơn `PENDING`; gọi lặp lại cùng `Idempotency-Key` trả đúng `orderId` cũ, không trừ kho 2 lần.
   5. `InventoryService.listSkus` xác nhận tồn kho giảm `10 → 8`; `listTransactions` ghi nhận đúng 1 bút toán `ORDER_DEDUCT (-2)`.
   6. `ReviewService.eligibility` & `createReview` bị chặn `403 REV_NOT_VERIFIED_PURCHASE` khi đơn chưa `COMPLETED`.
-  7. `OrderService.transition` chạy đủ vòng đời `PENDING → CONFIRMED → SHIPPING → COMPLETED`.
+  7. `OrderService.transition` chạy đủ vòng đời `PENDING → CONFIRMED → PROCESSING → SHIPPING → COMPLETED`.
   8. `DashboardService.summary` xác nhận `totalRevenue == 18,000,000` (`BR-OMS-02`).
   9. `ReviewService.createReview` sau `COMPLETED` thành công (`isVerifiedPurchase = true`), `ProductSearchService.getProductDetail` cập nhật `reviewCount = 1`, `avgRating = 5.00`.
 - **Kịch bản 2 — Luồng hủy đơn & hoàn kho (`cancelPendingOrderRestoresStockAndVoucherAndKeepsReviewBlocked`):**
@@ -86,9 +86,11 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 ## 6. Đo Hiệu năng Cơ bản (`QM-PERF-01`)
 
 ### 6.1. Backend API Search / Filter (`<= 500ms`)
-- Được kiểm chứng tự động trong `SystemE2ePostgresTest.searchFilterAndDetailMeet500msPerformanceSla`:
-  - Seed **201 sản phẩm / 401 SKU** trên PostgreSQL 16 (có chỉ mục `pg_trgm` và composite index), warm-up 5 lượt, đo 15 lượt truy vấn tìm kiếm từ khóa + lọc danh mục/hãng/tồn kho + sắp xếp giá và xem chi tiết sản phẩm.
-  - Khẳng định `p95 <= 500ms` cho cả Search+Filter và Product Detail (chạy bắt buộc trên GitHub Actions CI).
+- Kết quả đo thực tế trên GitHub Actions CI (`ubuntu-latest`, PostgreSQL 16.16 + Flyway `V1–V6`):
+  - `ProductSearchPostgresTest` (5,000 sản phẩm): median **`40 ms`** (`[39, 39, 40, 41, 53] ms`) — **Đạt (`<< 500ms`)**.
+  - `SystemE2ePostgresTest` (201 sản phẩm / 401 SKU, warm-up 5 lượt + 15 lượt đo):
+    - Search + Filter + Sort (`keyword`, `categoryId`, `brandIds`, `inStock`, `salePrice,asc`): `min=21ms`, `p50=21ms`, **`p95=24ms`**, `max=24ms` — **Đạt (`<< 500ms`)**.
+    - Product Detail: `min=40ms`, `p50=41ms`, **`p95=47ms`**, `max=47ms` — **Đạt (`<< 500ms`)**.
 
 ### 6.2. Frontend Tải trang & Tối ưu Bundle (`<= 2s`)
 - **Tối ưu Code-Splitting (`frontend/src/App.tsx`):** Chuyển toàn bộ 10 module Admin và 4 trang phụ (`Checkout`, `PaymentResult`, `AccountProfile`, `CustomerOrders`) sang `React.lazy` + `Suspense`:

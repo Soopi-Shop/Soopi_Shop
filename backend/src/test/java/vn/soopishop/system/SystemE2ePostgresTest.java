@@ -219,8 +219,9 @@ class SystemE2ePostgresTest {
                 reviewService.createReview("clerk_e2e_customer", productId, new CreateReviewRequest(orderId, 5, "Som qua")));
         assertEquals(ErrorCode.REV_NOT_VERIFIED_PURCHASE, blocked.code());
 
-        // 6. Order lifecycle transitions (PENDING -> CONFIRMED -> SHIPPING -> COMPLETED)
+        // 6. Order lifecycle transitions (PENDING -> CONFIRMED -> PROCESSING -> SHIPPING -> COMPLETED)
         orderService.transition("clerk_e2e_staff", orderId, Status.CONFIRMED, "Xac nhan don");
+        orderService.transition("clerk_e2e_staff", orderId, Status.PROCESSING, "Dong goi san pham");
         orderService.transition("clerk_e2e_staff", orderId, Status.SHIPPING, "Ban giao don vi van chuyen");
         OrderDetail completed = orderService.transition("clerk_e2e_staff", orderId, Status.COMPLETED, "Giao thanh cong");
         assertEquals(Status.COMPLETED, completed.status());
