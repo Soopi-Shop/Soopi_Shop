@@ -24,7 +24,9 @@ import java.util.List;
 import static org.springframework.security.config.Customizer.withDefaults;
 
 /**
- * RBAC (BR-AUTH-02) is enforced at controller methods. Protected APIs require a Clerk JWT,
+ * RBAC (BR-AUTH-02) is enforced with defense-in-depth at both the HTTP filter layer
+ * ({@link SecurityFilterChain} URL rules, before JSON deserialization and {@code @Valid})
+ * and controller method layer ({@code @PreAuthorize}). Protected APIs require a Clerk JWT,
  * except Guest catalog reads and signed webhooks.
  */
 @Configuration

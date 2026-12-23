@@ -64,7 +64,7 @@ export const MainLayout = () => {
   return (
     <div className="min-h-screen flex flex-col bg-white text-zinc-950">
       <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/95 backdrop-blur" aria-label="Main header">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 md:h-16">
           <Link to="/" className="inline-flex shrink-0 items-center gap-2.5 text-zinc-950 no-underline">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-950 text-sm font-extrabold tracking-tight text-white">
               S
@@ -148,7 +148,7 @@ export const MainLayout = () => {
           </div>
         </div>
 
-        <form role="search" onSubmit={handleHeaderSearch} className="border-t border-zinc-100 px-4 py-2 md:hidden" aria-label="Tìm kiếm linh kiện trên di động">
+        <form role="search" onSubmit={handleHeaderSearch} className="border-t border-zinc-100 px-4 py-1.5 md:hidden" aria-label="Tìm kiếm linh kiện trên di động">
           <label htmlFor="mobile-header-product-search" className="sr-only">Tìm kiếm linh kiện</label>
           <div className="flex w-full items-center gap-2 rounded-full border border-zinc-200 bg-zinc-100 px-3.5 py-1.5 text-sm transition focus-within:border-zinc-900 focus-within:bg-white">
             <svg
@@ -173,8 +173,9 @@ export const MainLayout = () => {
             />
           </div>
         </form>
+      </header>
 
-        <div className="border-t border-zinc-100 bg-white">
+      <div className="border-b border-zinc-100 bg-white">
           <div className="mx-auto flex min-h-[54px] max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
             <Link
               to="/products"
@@ -228,8 +229,7 @@ export const MainLayout = () => {
               <div className="hidden w-40 sm:block" aria-hidden="true" />
             )}
           </div>
-        </div>
-      </header>
+      </div>
 
       <main className={isFullBleed ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-4 py-6 sm:px-6'}>
         <div className={isFullBleed ? 'mx-auto max-w-7xl px-4 sm:px-6' : ''}>

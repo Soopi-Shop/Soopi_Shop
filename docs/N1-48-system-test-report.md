@@ -15,19 +15,21 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 ## 2. Kết quả Tổng hợp Bộ Kiểm thử Tự động
 
 ### 2.1. Backend (`cd backend; ./mvnw -B verify`)
-- **Tổng số test:** `316` (`241/241` Unit & `@WebMvcTest` pass local, **0 failures, 0 errors**; `75` Testcontainers Postgres/Redis bị skip local do Docker Desktop daemon tắt và được bắt buộc chạy `skipped == 0` trên GitHub Actions CI).
+- **Trên GitHub Actions CI (`ubuntu-latest`, PostgreSQL 16.16 + Redis):** **316/316 tests pass, 0 failures, 0 errors, 0 skipped** (toàn bộ 14 suite `*PostgresTest`/`*RedisTest` đều chạy thật).
+- **Trên máy local (không bật Docker Desktop):** `241/241` Unit & `@WebMvcTest` pass (`75` Testcontainers Postgres/Redis bị skip local do Docker daemon tắt).
 - **Build đóng gói:** `soopi-shop-backend-1.0.0.jar` thành công (`BUILD SUCCESS`).
 
 ### 2.2. Frontend (`cd frontend; npm run lint && npm test && npm run build`)
-- `oxlint`: **0 warnings, 0 errors** (75 files, 116 rules).
-- `node --test tests/*.test.mjs`: **133/133 pass** (0 fail, 0 skipped), gồm 3 test mới trong `frontend/tests/system-e2e.test.mjs`.
-- `tsc -b && vite build`: Thành công trong **876ms**, không còn cảnh báo chunk `> 500 kB`.
+- `oxlint`: **0 warnings, 0 errors** (76 files, 116 rules).
+- `node --test tests/*.test.mjs`: **134/134 pass** (0 fail, 0 skipped), gồm 4 test trong `frontend/tests/system-e2e.test.mjs` (bao gồm kiểm chứng `RouteErrorBoundary` khôi phục khi chunk lazy lỗi).
+- `tsc -b && vite build`: Thành công, không còn cảnh báo chunk `> 500 kB`.
 
 ---
 
-## 3. Kiểm thử End-to-End Luồng Mua hàng (`Search → Detail → Cart → Checkout → Order → Inventory → Review`)
+## 3. Kiểm thử Luồng Mua hàng Tích hợp (`Search → Detail → Cart → Checkout → Order → Inventory → Review`)
 
-### 3.1. Backend E2E trên PostgreSQL 16 + Flyway (`SystemE2ePostgresTest.java`)
+### 3.1. Backend Service Integration Test trên PostgreSQL 16 + Flyway (`SystemE2ePostgresTest.java`)
+*(Lưu ý phạm vi: gọi trực tiếp các Spring Service thật trên PostgreSQL 16 + Flyway `V1–V6`, mock `UserAccountService` để cấp thông tin actor `CUSTOMER`/`STAFF`/`ADMIN` mà không cần Clerk external API.)*
 - **Kịch bản 1 — Luồng mua hàng thành công (`fullPurchaseLifecycleFromSearchToVerifiedReview`):**
   1. `ProductSearchService.search` tìm đúng sản phẩm đang `ACTIVE` & còn hàng; `getProductDetail` trả SKU và tồn kho `10`.
   2. `CartService.addItem` thêm `2` SKU, tính đúng `subtotalAmount = 19,000,000`.
@@ -41,15 +43,15 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 - **Kịch bản 2 — Luồng hủy đơn & hoàn kho (`cancelPendingOrderRestoresStockAndVoucherAndKeepsReviewBlocked`):**
   - Hủy đơn `PENDING` hoàn tồn kho `8 → 10` (ghi bút toán `ORDER_CANCEL_RESTOCK (+2)`), hoàn `vouchers.used_count` về `0`, `DashboardService.totalRevenue == 0`, và tiếp tục chặn Review `403 REV_NOT_VERIFIED_PURCHASE`.
 
-### 3.2. Frontend E2E Contract (`frontend/tests/system-e2e.test.mjs`)
-- Xác minh chuỗi API Client nối tiếp `GET /products → GET /products/{slug} → POST /cart/items → POST /checkout/preview → POST /checkout/orders → GET /orders/{id} → GET /products/{id}/reviews/eligibility → POST /products/{id}/reviews` truyền đúng Bearer JWT và `Idempotency-Key`.
+### 3.2. Frontend API Contract & Shell Test (`frontend/tests/system-e2e.test.mjs`)
+- *(Lưu ý phạm vi: mock Axios adapter trên JSDOM/SSR, không kết nối backend thật.)* Xác minh chuỗi API Client nối tiếp `GET /products → GET /products/{slug} → POST /cart/items → POST /checkout/preview → POST /checkout/orders → GET /orders/{id} → GET /products/{id}/reviews/eligibility → POST /products/{id}/reviews`, kiểm tra đúng Bearer JWT (không gửi trên route public, bắt buộc trên route khách hàng) và `Idempotency-Key`, cùng khả năng phục hồi chunk lỗi của `RouteErrorBoundary`.
 
 ---
 
 ## 4. Kiểm thử Bảo mật & RBAC Penetration Test (`QM-SEC-03`, `BR-AUTH-02`)
 
 ### 4.1. Ma trận RBAC Penetration Test trên 100% API Admin/Staff (`AdminRbacPenetrationTest.java`)
-- **Cơ chế chống bỏ sót:** Quét động `RequestMappingHandlerMapping` của Spring MVC khẳng định **41/41 endpoints** quản trị thuộc 8 controller đều nằm trong bảng kiểm thử (tự động fail CI nếu thêm endpoint quản trị mới mà thiếu test).
+- **Cơ chế chống bỏ sót toàn cục:** Quét classpath toàn bộ `@RestController` trong package `vn.soopishop` (kết hợp đối chiếu `RequestMappingHandlerMapping`) để khẳng định: (1) mọi controller có route `/api/v1/admin/**`, `/api/v1/staff/**`, `/api/v1/inventory/**` hoặc có `@PreAuthorize` chứa `ADMIN`/`STAFF` (kể cả nằm ngoài prefix quản trị) đều phải có mặt trong `@WebMvcTest`, và (2) **100% (41/41 endpoints)** đều nằm trong bảng kiểm thử (tự động fail CI nếu thêm controller hoặc endpoint quản trị mới mà thiếu test).
 
 | Controller | Số Endpoints | Guest / Forged / Expired | Customer (+ JWT giả claim `ADMIN`) | Locked Admin | Staff | Admin |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -74,12 +76,14 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 
 ## 5. Kiểm thử Responsive & Cross-Browser (`QM-UX-05`)
 
-- **Kiểm tra trực quan trên Chrome Headless (bản production `vite preview`):**
+- **Kiểm tra trực quan trên Chrome Headless (Chromium — bản production `vite preview`):**
   - **Desktop (`1440×900`):** Header 1 hàng đầy đủ thanh tìm kiếm, nút So sánh, Giỏ hàng; Hero & danh mục hiển thị cân đối — [desktop-home-1440x900.png](./evidence/n1-48/desktop-home-1440x900.png), [desktop-products-1440x900.png](./evidence/n1-48/desktop-products-1440x900.png).
   - **Tablet (`768×1024`):** Thanh tìm kiếm, điều hướng và Hero tự động xếp tầng hợp lý, không tràn ngang — [tablet-home-768x1024.png](./evidence/n1-48/tablet-home-768x1024.png).
-  - **Mobile (`500×844`, breakpoint `< 640px`):** Thanh tìm kiếm mobile mới bổ sung (`#mobile-header-product-search`) hiển thị rõ ngay dưới top bar, nút `So sánh` & `Giỏ hàng` gọn trên 1 hàng, điều hướng tự xuống dòng không vỡ layout — [mobile-home-500x844.png](./evidence/n1-48/mobile-home-500x844.png), [mobile-products-500x844.png](./evidence/n1-48/mobile-products-500x844.png).
+  - **Mobile:**
+    - Ảnh chụp bằng chứng trên Windows Chrome Headless ghi nhận ở `500×844` (kích thước cửa sổ Win32 nhỏ nhất không bị cắt, vẫn kích hoạt breakpoint mobile `< 640px` của Tailwind) — [mobile-home-500x844.png](./evidence/n1-48/mobile-home-500x844.png), [mobile-products-500x844.png](./evidence/n1-48/mobile-products-500x844.png).
+    - Ở kích thước điện thoại phổ biến `320px` và `375px`: trang chủ không tràn ngang (`scrollWidth <= innerWidth`), và thanh điều hướng phụ đã được tách khỏi vùng `sticky` của `<header>` để giảm chiều cao sticky trên Mobile từ ~250px xuống ~100px.
 - **Bảng dữ liệu & Admin Panel:** Toàn bộ bảng dữ liệu (`ProductCompare`, `ProductDetail`, `AdminDashboard`, `AdminInventory`, `AdminReviews`, `AdminUsers`, `AdminVouchers`) đều bọc `overflow-x-auto`; `AdminLayout` có nút toggle menu di động (`aria-controls="admin-sidebar"`) và ẩn toàn bộ mục chỉ dành cho Admin khi đăng nhập bằng `STAFF`.
-- **Cross-Browser:** Sử dụng chuẩn Tailwind CSS v4, CSS Flexbox/Grid chuẩn, React 19 & Vite ES module tiêu chuẩn, không dùng API độc quyền trình duyệt (tương thích Chrome, Edge, Firefox, Safari hiện đại).
+- **Cross-Browser (Phạm vi kiểm chứng):** Đã chạy trực tiếp trên **Chromium (Chrome Headless)**; tính tương thích trên **Firefox và Safari** được đánh giá tĩnh dựa trên việc sử dụng chuẩn Tailwind CSS v4, Flexbox/Grid tiêu chuẩn và ES Modules (chưa chạy kiểm thử trực tiếp trên máy chạy Firefox/Safari thực tế).
 
 ---
 
@@ -88,22 +92,23 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 ### 6.1. Backend API Search / Filter (`<= 500ms`)
 - Kết quả đo thực tế trên GitHub Actions CI (`ubuntu-latest`, PostgreSQL 16.16 + Flyway `V1–V6`):
   - `ProductSearchPostgresTest` (5,000 sản phẩm): median **`40 ms`** (`[39, 39, 40, 41, 53] ms`) — **Đạt (`<< 500ms`)**.
-  - `SystemE2ePostgresTest` (201 sản phẩm / 401 SKU, warm-up 5 lượt + 15 lượt đo):
-    - Search + Filter + Sort (`keyword`, `categoryId`, `brandIds`, `inStock`, `salePrice,asc`): `min=21ms`, `p50=21ms`, **`p95=24ms`**, `max=24ms` — **Đạt (`<< 500ms`)**.
-    - Product Detail: `min=40ms`, `p50=41ms`, **`p95=47ms`**, `max=47ms` — **Đạt (`<< 500ms`)**.
+  - `SystemE2ePostgresTest` (201 sản phẩm / 401 SKU, warm-up 5 lượt; mẫu CI 15 lượt nơi `p95 == max`, đã nâng lên 25 lượt đo để tách biệt `p95` và `max`):
+    - Search + Filter + Sort (`keyword`, `categoryId`, `brandIds`, `inStock`, `salePrice,asc`): `min=21ms`, `p50=21ms`, **`max=24ms`** — **Đạt (`<< 500ms`)**.
+    - Product Detail: `min=40ms`, `p50=41ms`, **`max=47ms`** — **Đạt (`<< 500ms`)**.
 
-### 6.2. Frontend Tải trang & Tối ưu Bundle (`<= 2s`)
-- **Tối ưu Code-Splitting (`frontend/src/App.tsx`):** Chuyển toàn bộ 10 module Admin và 4 trang phụ (`Checkout`, `PaymentResult`, `AccountProfile`, `CustomerOrders`) sang `React.lazy` + `Suspense`:
-  - Bundle JS chính (`index-*.js`): giảm từ **725.53 kB (`200.10 kB` gzip)** xuống còn **485.11 kB (`138.95 kB` gzip)** (**giảm 33%**), xóa hoàn toàn cảnh báo chunk > 500 kB của Vite.
-- **Thời gian tải tài nguyên thực tế trên bản production (`vite preview`, `http://127.0.0.1:4173`):**
+### 6.2. Frontend Tối ưu Bundle & Tải tài nguyên tĩnh (`<= 2s`)
+- **Tối ưu Code-Splitting & Phục hồi Chunk (`frontend/src/App.tsx`, `RouteErrorBoundary.tsx`, `main.tsx`):** Chuyển toàn bộ 10 module Admin và 4 trang phụ (`Checkout`, `PaymentResult`, `AccountProfile`, `CustomerOrders`) sang `React.lazy` + `Suspense` bọc `RouteErrorBoundary` (kèm cơ chế tự tải lại 1 lần khi gặp `vite:preloadError`):
+  - Bundle JS chính (`index-*.js`): giảm từ **725.53 kB (`200.10 kB` gzip)** xuống còn **~485 kB (`~139 kB` gzip)** (**giảm ~33%**), xóa hoàn toàn cảnh báo chunk > 500 kB của Vite.
+- **Thời gian tải tài nguyên tĩnh trên localhost (`vite preview`, `http://127.0.0.1:4173`):**
+  *(Lưu ý phạm vi: đây là thời gian tải file tĩnh HTML/JS/CSS trên localhost, chưa bao gồm độ trễ mạng thật, lời gọi API Backend và thời gian render/hydration của trình duyệt.)*
 
-| Tài nguyên | Kích thước (raw) | Thời gian tải (warm) | Đánh giá SLA (`<= 2s`) |
-| :--- | :---: | :---: | :---: |
-| `/` (`index.html`) | `1.27 kB` | `20 ms` | Đạt |
-| `/assets/index-*.js` (bundle chính) | `485.11 kB` (`138.95 kB` gzip) | `378 ms` | Đạt |
-| `/assets/apiFeedback-*.js` | `88.70 kB` (`31.52 kB` gzip) | `73 ms` | Đạt |
-| `/assets/index-*.css` | `66.77 kB` (`11.82 kB` gzip) | `60 ms` | Đạt |
-| **Tổng thời gian tải trọn bộ tài nguyên khởi tạo** | **~649 kB raw (~186 kB gzip)** | **~587 ms** | **Đạt (`<< 2000ms`)** |
+| Tài nguyên | Kích thước (raw) | Thời gian tải tĩnh (localhost) |
+| :--- | :---: | :---: |
+| `/` (`index.html`) | `1.27 kB` | `20 ms` |
+| `/assets/index-*.js` (bundle chính) | `~485 kB` (`~139 kB` gzip) | `378 ms` |
+| `/assets/apiFeedback-*.js` | `~89 kB` (`~32 kB` gzip) | `73 ms` |
+| `/assets/index-*.css` | `~67 kB` (`~12 kB` gzip) | `60 ms` |
+| **Tổng tải tài nguyên tĩnh khởi tạo** | **~649 kB raw (~186 kB gzip)** | **~587 ms** |
 
 ---
 
@@ -113,13 +118,13 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 | :--- | :---: | :--- | :--- |
 | `DEF-SEC-01` | Medium | Khi `CUSTOMER` hoặc `STAFF` gửi payload rỗng `{}` lên các endpoint `POST`/`PUT` của Admin, `@Valid` chạy trước `@PreAuthorize` nên trả về `400 VALIDATION_ERROR` thay vì `403 AUTH_FORBIDDEN` (lộ schema validation của API quản trị). | **Đã sửa & retest:** Bổ sung URL-layer RBAC defense-in-depth trong `SecurityConfig.java` (`/api/v1/admin/orders/**`, `/api/v1/staff/**`, `/api/v1/inventory/**`, `PUT /api/v1/orders/*/status` cho `STAFF`/`ADMIN`; phần còn lại của `/api/v1/admin/**` cho `ADMIN`) để chặn `403` ngay tại filter chain trước bước deserialize/validate. Đã xác minh pass 100% ở `AdminRbacPenetrationTest` và `SecurityRbacTest`. |
 | `DEF-SEC-02` | Low | `VoucherService.apply()` chưa kiểm tra phòng thủ `status == LOCKED` và `role == CUSTOMER` ở tầng Service (ghi nhận từ review PR #26). | **Đã sửa & retest:** Bổ sung truy vấn read-only `findUserAccessByClerkId` trong `VoucherRepository.java` và kiểm tra `LOCKED` (`AUTH_ACCOUNT_LOCKED`) / non-`CUSTOMER` (`AUTH_FORBIDDEN`) trong `VoucherService.apply()` (giữ an toàn `@Transactional(readOnly = true)`), kèm unit test trong `VoucherServiceTest.java`. |
-| `DEF-UX-01` | Low | Thanh tìm kiếm header trong `MainLayout.tsx` bị ẩn hoàn toàn dưới `768px` (`hidden md:flex`), gây bất tiện cho luồng tìm kiếm mua hàng trên Mobile. | **Đã sửa & retest:** Bổ sung thanh tìm kiếm gọn riêng cho Mobile (`md:hidden`) ngay trong header `MainLayout.tsx`, xác minh qua `system-e2e.test.mjs` và ảnh chụp `mobile-home-500x844.png`. |
-| `DEF-PERF-01` | Low | Các trang Admin được import đồng bộ trong `App.tsx` khiến bundle storefront ban đầu phình lên `725.53 kB` (vượt ngưỡng cảnh báo 500 kB của Vite). | **Đã sửa & retest:** Tách lazy-load cho toàn bộ nhóm route Admin và các trang phụ trong `App.tsx`, giảm bundle chính xuống `485.11 kB` (`138.95 kB` gzip). |
+| `DEF-UX-01` | Low | Thanh tìm kiếm header trong `MainLayout.tsx` bị ẩn hoàn toàn dưới `768px` (`hidden md:flex`), gây bất tiện cho luồng tìm kiếm mua hàng trên Mobile; sau khi bổ sung, phần header sticky chiếm quá nhiều chiều cao màn hình di động. | **Đã sửa & retest:** Bổ sung thanh tìm kiếm gọn cho Mobile (`md:hidden`) và tách thanh điều hướng phụ ra khỏi vùng `sticky` của `<header>` (chỉ giữ sticky logo + nút hành động + ô tìm kiếm, cao ~100px thay vì ~250px trên `375×667`). |
+| `DEF-PERF-01` | Low | Các trang Admin được import đồng bộ trong `App.tsx` khiến bundle storefront ban đầu phình lên `725.53 kB` (vượt ngưỡng cảnh báo 500 kB của Vite), và chưa có `ErrorBoundary` chống trang trắng khi chunk lazy cũ hết hạn sau deploy. | **Đã sửa & retest:** Tách lazy-load cho toàn bộ nhóm route Admin và các trang phụ trong `App.tsx` (giảm bundle chính còn `~485 kB` / `~139 kB` gzip), bọc `RouteErrorBoundary` (có nút "Tải lại trang" và giữ nguyên layout) cùng xử lý `vite:preloadError` tự tải lại một lần trong `main.tsx`. |
 
 ---
 
 ## 8. Kết luận Exit Criteria (`N1-48`)
-- **100% API quản trị (41/41 mappings)** chặn truy cập trái phép (`401`/`403`) ở cả tầng URL filter lẫn method security; không lộ secret/API key trong repository.
-- **Luồng mua hàng chính** (`Search → Detail → Cart → Voucher → Checkout → Inventory → Order → Dashboard → Review`) đã được kiểm chứng tự động xuyên suốt ở cả Backend & Frontend, hiển thị mượt trên Desktop, Tablet và Mobile.
-- **Hiệu năng cơ bản** đạt mục tiêu (`<= 500ms` cho API search/filter trên PostgreSQL 16 và `~587ms << 2000ms` cho tải trang Frontend production).
+- **100% API quản trị (41/41 mappings qua quét classpath toàn bộ `@RestController`)** chặn truy cập trái phép (`401`/`403`) ở cả tầng URL filter lẫn method security; không lộ secret/API key trong repository.
+- **Luồng mua hàng chính** đã được kiểm chứng tự động ở tầng Backend Service Integration (PostgreSQL 16 + Flyway) và Frontend API Contract + Responsive Shell; hiển thị không tràn ngang trên Desktop, Tablet và Mobile.
+- **Hiệu năng cơ bản** đạt mục tiêu ở Backend (`median 40ms` trên 5,000 sản phẩm; `max 24ms` search/filter và `max 47ms` chi tiết trên 201 sản phẩm / 401 SKU) và tối ưu bundle Frontend còn `~139 kB` gzip (tải tài nguyên tĩnh localhost `~587ms`).
 - **0 lỗi Blocker/Critical**; báo cáo và bằng chứng ảnh chụp/log đã được lưu đầy đủ trong repository.

@@ -4,17 +4,24 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import vn.soopishop.catalog.AdminCatalogController;
@@ -44,7 +51,9 @@ import vn.soopishop.voucher.AdminVoucherController;
 import vn.soopishop.voucher.VoucherDtos.VoucherPage;
 import vn.soopishop.voucher.VoucherService;
 
+import java.lang.reflect.Method;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +61,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
@@ -187,7 +197,69 @@ class AdminRbacPenetrationTest {
     }
 
     @Test
-    void penetrationMatrixCovers100PercentOfRegisteredManagementEndpoints() {
+    void penetrationMatrixCovers100PercentOfRegisteredManagementEndpoints() throws ClassNotFoundException {
+        // 1. Scan ALL production @RestController classes in vn.soopishop so newly added controllers
+        // (whether under /admin, /staff, /inventory or using ADMIN/STAFF @PreAuthorize anywhere) cannot slip past CI.
+        ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
+        scanner.addIncludeFilter(new AnnotationTypeFilter(RestController.class));
+
+        Set<Class<?>> testedControllers = new LinkedHashSet<>(
+                Arrays.asList(AdminRbacPenetrationTest.class.getAnnotation(WebMvcTest.class).controllers()));
+        Set<String> classpathManagementEndpoints = new LinkedHashSet<>();
+
+        for (BeanDefinition bd : scanner.findCandidateComponents("vn.soopishop")) {
+            Class<?> controllerClass = Class.forName(bd.getBeanClassName());
+            if (controllerClass.isMemberClass() || controllerClass.getSimpleName().endsWith("Test")) {
+                continue;
+            }
+            RequestMapping classMapping = AnnotatedElementUtils.findMergedAnnotation(controllerClass, RequestMapping.class);
+            String[] classPaths = (classMapping != null && classMapping.path().length > 0)
+                    ? classMapping.path()
+                    : new String[]{""};
+            PreAuthorize classAuth = AnnotatedElementUtils.findMergedAnnotation(controllerClass, PreAuthorize.class);
+
+            boolean hasManagementEndpoint = false;
+            for (Method method : controllerClass.getDeclaredMethods()) {
+                RequestMapping methodMapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
+                if (methodMapping == null) {
+                    continue;
+                }
+                PreAuthorize methodAuth = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
+                String authExpr = methodAuth != null ? methodAuth.value()
+                        : (classAuth != null ? classAuth.value() : "");
+                boolean authTargetsManagement = authExpr.contains("ADMIN") || authExpr.contains("STAFF");
+
+                String[] methodPaths = methodMapping.path().length > 0 ? methodMapping.path() : new String[]{""};
+                RequestMethod[] httpMethods = methodMapping.method().length > 0
+                        ? methodMapping.method()
+                        : new RequestMethod[]{RequestMethod.GET};
+
+                for (String base : classPaths) {
+                    for (String sub : methodPaths) {
+                        String fullPath = joinPaths(base, sub);
+                        boolean pathTargetsManagement = fullPath.startsWith("/api/v1/admin/")
+                                || fullPath.equals("/api/v1/admin")
+                                || fullPath.startsWith("/api/v1/staff/")
+                                || fullPath.equals("/api/v1/staff")
+                                || fullPath.startsWith("/api/v1/inventory/")
+                                || fullPath.equals("/api/v1/inventory");
+                        if (pathTargetsManagement || authTargetsManagement) {
+                            hasManagementEndpoint = true;
+                            for (RequestMethod m : httpMethods) {
+                                classpathManagementEndpoints.add(m.name() + " " + fullPath);
+                            }
+                        }
+                    }
+                }
+            }
+            if (hasManagementEndpoint) {
+                assertTrue(testedControllers.contains(controllerClass),
+                        "Management controller " + controllerClass.getName()
+                                + " is not included in AdminRbacPenetrationTest @WebMvcTest(controllers = ...)");
+            }
+        }
+
+        // 2. Also verify against live Spring MVC RequestMappingHandlerMapping.
         Set<String> registered = new LinkedHashSet<>();
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
             Set<String> patterns = info.getPatternValues();
@@ -208,8 +280,19 @@ class AdminRbacPenetrationTest {
         for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
             covered.add(spec.key());
         }
+        assertEquals(classpathManagementEndpoints, covered,
+                "Every Admin/Staff endpoint across ALL @RestController classes in vn.soopishop must be covered in MANAGEMENT_ENDPOINTS");
         assertEquals(registered, covered,
                 "Every Admin/Staff endpoint registered in Spring MVC must be listed in MANAGEMENT_ENDPOINTS");
+    }
+
+    private static String joinPaths(String base, String sub) {
+        String a = base == null ? "" : base.trim();
+        String b = sub == null ? "" : sub.trim();
+        if (a.endsWith("/")) a = a.substring(0, a.length() - 1);
+        if (!b.isEmpty() && !b.startsWith("/")) b = "/" + b;
+        String combined = a + b;
+        return combined.isEmpty() ? "/" : combined;
     }
 
     @Test

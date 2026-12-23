@@ -317,7 +317,7 @@ class SystemE2ePostgresTest {
             assertNotNull(searchService.getProductDetail("perf-prod-100"));
         }
 
-        int iterations = 15;
+        int iterations = 25;
         long[] searchMs = new long[iterations];
         long[] detailMs = new long[iterations];
         for (int i = 0; i < iterations; i++) {

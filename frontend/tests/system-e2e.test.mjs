@@ -6,13 +6,15 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { createServer } from 'vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { JSDOM } from 'jsdom';
 
 /**
- * N1-48 System Test (Frontend E2E Contract + Responsive Shell):
- * Verifies the connected storefront journey (Search -> Detail -> Cart -> Checkout -> Orders -> Review)
- * and responsive mobile/tablet/desktop shell contracts (MainLayout mobile search, AdminLayout mobile drawer).
+ * N1-48 System Test (Frontend API Contract + Responsive Shell + Chunk Error Recovery):
+ * Verifies the connected storefront journey (Search -> Detail -> Cart -> Checkout -> Orders -> Review),
+ * responsive mobile/tablet/desktop shell contracts (MainLayout compact sticky header, AdminLayout mobile drawer),
+ * and RouteErrorBoundary fallback when a lazy-loaded route chunk fails.
  */
-let server, api, AuthContext, MainLayout, AdminLayout;
+let server, api, AuthContext, MainLayout, AdminLayout, RouteErrorBoundary;
 let searchLib, cartLib, checkoutLib, orderLib, reviewLib;
 let requests;
 
@@ -59,6 +61,7 @@ before(async () => {
   ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
   ({ MainLayout } = await server.ssrLoadModule('/src/layouts/MainLayout.tsx'));
   ({ AdminLayout } = await server.ssrLoadModule('/src/layouts/AdminLayout.tsx'));
+  ({ RouteErrorBoundary } = await server.ssrLoadModule('/src/components/RouteErrorBoundary.tsx'));
   searchLib = await server.ssrLoadModule('/src/lib/productSearch.ts');
   cartLib = await server.ssrLoadModule('/src/lib/cart.ts');
   checkoutLib = await server.ssrLoadModule('/src/lib/checkout.ts');
@@ -258,4 +261,66 @@ test('AdminLayout renders mobile menu toggle with aria-controls and hides admin-
   assert.match(html, /Kho hàng/);
   assert.doesNotMatch(html, /Tài khoản/);
   assert.doesNotMatch(html, /Voucher/);
+});
+
+test('RouteErrorBoundary catches failed lazy chunk renders and exposes reload recovery without losing layout', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/checkout',
+  });
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevConsoleError = console.error;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  console.error = () => {};
+
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const root = createRoot(dom.window.document.getElementById('root'));
+
+  let reloadCount = 0;
+  function BrokenChunkPage() {
+    throw new Error('Failed to fetch dynamically imported module: /assets/Checkout-stale.js');
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ['/checkout'] },
+          h(
+            'div',
+            null,
+            h('header', { 'data-testid': 'shell-header' }, 'SOOPI'),
+            h(
+              RouteErrorBoundary,
+              { key: '/checkout', onReload: () => { reloadCount += 1; } },
+              h(BrokenChunkPage),
+            ),
+          ),
+        ),
+      );
+    });
+
+    const container = dom.window.document.getElementById('root');
+    assert.match(container.textContent, /SOOPI/);
+    assert.match(container.textContent, /Không thể tải nội dung trang/);
+    const reloadBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent.includes('Tải lại trang'));
+    assert.ok(reloadBtn, 'Expected reload recovery button');
+
+    await act(async () => {
+      reloadBtn.click();
+    });
+    assert.equal(reloadCount, 1);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    console.error = prevConsoleError;
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    dom.window.close();
+  }
 });

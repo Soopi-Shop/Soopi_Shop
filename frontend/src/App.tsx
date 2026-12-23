@@ -1,6 +1,6 @@
 import { Suspense, lazy } from 'react';
 import type { ReactNode } from 'react';
-import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
 import { Home } from './pages/Home';
 import { Promotions } from './pages/Promotions';
@@ -9,6 +9,7 @@ import { Cart } from './pages/Cart';
 import { RequireAdmin } from './components/RequireAdmin';
 import { RequireStaffOrAdmin } from './components/RequireStaffOrAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 
 const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
 const ProductCompare = lazy(() => import('./pages/ProductCompare').then(m => ({ default: m.ProductCompare })));
@@ -29,10 +30,13 @@ const AdminReviews = lazy(() => import('./pages/AdminReviews').then(m => ({ defa
 const AdminOrders = lazy(() => import('./pages/AdminOrders').then(m => ({ default: m.AdminOrders })));
 
 function LazyRoute({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
   return (
-    <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
-      {children}
-    </Suspense>
+    <RouteErrorBoundary key={pathname}>
+      <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
+        {children}
+      </Suspense>
+    </RouteErrorBoundary>
   );
 }
 
