@@ -304,9 +304,9 @@ class SystemE2ePostgresTest {
         MultiValueMap<String, String> searchParams = new LinkedMultiValueMap<>();
         searchParams.add("keyword", "RTX 4070");
         searchParams.add("categoryId", String.valueOf(gpuCat));
-        searchParams.add("brandId", String.valueOf(nvidiaBrand));
+        searchParams.add("brandIds", String.valueOf(nvidiaBrand));
         searchParams.add("inStock", "true");
-        searchParams.add("sort", "price,asc");
+        searchParams.add("sort", "salePrice,asc");
         searchParams.add("size", "20");
 
         // Warm up JIT & PostgreSQL query planner

@@ -20,16 +20,20 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import vn.soopishop.catalog.AdminCatalogController;
 import vn.soopishop.catalog.CatalogService;
 import vn.soopishop.common.GlobalExceptionHandler;
+import vn.soopishop.common.PageMeta;
 import vn.soopishop.common.TraceIdFilter;
 import vn.soopishop.config.SecurityConfig;
 import vn.soopishop.dashboard.DashboardController;
 import vn.soopishop.dashboard.DashboardService;
 import vn.soopishop.inventory.InventoryController;
+import vn.soopishop.inventory.InventoryDtos.InventorySkuPage;
+import vn.soopishop.inventory.InventoryDtos.InventoryTransactionPage;
 import vn.soopishop.inventory.InventoryService;
 import vn.soopishop.order.AdminOrderController;
 import vn.soopishop.order.OrderController;
 import vn.soopishop.order.OrderService;
 import vn.soopishop.review.AdminReviewController;
+import vn.soopishop.review.ReviewDtos.AdminReviewList;
 import vn.soopishop.review.ReviewService;
 import vn.soopishop.seed.DatabaseSeeder;
 import vn.soopishop.user.AdminUserController;
@@ -37,6 +41,7 @@ import vn.soopishop.user.AdminUserService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 import vn.soopishop.voucher.AdminVoucherController;
+import vn.soopishop.voucher.VoucherDtos.VoucherPage;
 import vn.soopishop.voucher.VoucherService;
 
 import java.time.Instant;
@@ -47,6 +52,8 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -167,6 +174,16 @@ class AdminRbacPenetrationTest {
         when(accounts.loadOrProvision("user_locked_staff")).thenReturn(user(User.Role.STAFF, User.Status.LOCKED));
         when(jwtDecoder.decode("forged")).thenThrow(new BadJwtException("Invalid signature"));
         when(jwtDecoder.decode("expired")).thenThrow(new BadJwtException("Jwt expired at 2026-11-30T00:00:00Z"));
+
+        // Stub list endpoints so authorized probes return clean 200 responses instead of NPE 500 stacktraces.
+        when(voucherService.list(any(), any(), anyInt(), anyInt()))
+                .thenReturn(new VoucherPage(List.of(), 0, 20, 0, 0));
+        when(reviewService.listAdminReviews(any(), any(), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(new ReviewService.AdminReviewResult(new AdminReviewList(List.of()), PageMeta.of(0, 20, 0, "createdAt,desc")));
+        when(inventoryService.listSkus(any(), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(new InventorySkuPage(List.of(), 0, 20, 0, 0, 0, 0));
+        when(inventoryService.listTransactions(any(), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(new InventoryTransactionPage(List.of(), 0, 20, 0, 0));
     }
 
     @Test
