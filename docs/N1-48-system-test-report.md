@@ -6,23 +6,23 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 
 ## 1. Phạm vi & Môi trường Kiểm thử
 
-- **Nhánh kiểm thử:** `test/system-e2e-security-responsive-perf` (tách từ `main` tại `a8ca1e2`).
-- **Môi trường local:** Windows, JDK 21 (`Temurin 21.0.11`), Spring Boot `3.4.3`, Node.js `v24.21.0`, Vite `8.3.8`, Chrome Headless (production preview `vite preview`).
-- **Môi trường CI:** GitHub Actions (`ubuntu-latest`) chạy PostgreSQL 16 + Redis Testcontainers với quy định bắt buộc `tests > 0` và `skipped == 0` cho toàn bộ **14 suite** tích hợp (bao gồm `system.SystemE2ePostgresTest`).
+- **Nhánh kiểm thử:** `test/system-e2e-security-responsive-perf` (tách từ `main` tại `a8ca1e2`, đã merge vào `main` tại `c227556` sau PR #29 `N1-47`), và đợt xác minh bổ sung sau merge trên nhánh `docs/n1-48-post-merge-verification`.
+- **Môi trường local:** Windows, JDK 21 (`Temurin 21.0.11`), Spring Boot `3.4.3`, Node.js `v24.21.0`, Vite `8.3.8`, Google Chrome `159` & Microsoft Edge `159` (CDP Headless trên bản production preview `vite preview`).
+- **Môi trường CI:** GitHub Actions (`ubuntu-latest`, run `51734531997` trên `main`) chạy PostgreSQL 16 + Redis Testcontainers với quy định bắt buộc `tests > 0` và `skipped == 0` cho toàn bộ **14 suite** tích hợp (bao gồm `system.SystemE2ePostgresTest`).
 
 ---
 
 ## 2. Kết quả Tổng hợp Bộ Kiểm thử Tự động
 
 ### 2.1. Backend (`cd backend; ./mvnw -B verify`)
-- **Trên GitHub Actions CI (`ubuntu-latest`, PostgreSQL 16.16 + Redis):** **316/316 tests pass, 0 failures, 0 errors, 0 skipped** (toàn bộ 14 suite `*PostgresTest`/`*RedisTest` đều chạy thật).
-- **Trên máy local (không bật Docker Desktop):** `241/241` Unit & `@WebMvcTest` pass (`75` Testcontainers Postgres/Redis bị skip local do Docker daemon tắt).
+- **Trên GitHub Actions CI (`ubuntu-latest`, run `51734531997` trên `main`, PostgreSQL 16.16 + Redis):** **320/320 tests pass, 0 failures, 0 errors, 0 skipped** (toàn bộ 14 suite `*PostgresTest`/`*RedisTest` đều chạy thật sau khi merge cả `N1-47` và `N1-48`).
+- **Trên máy local (không bật Docker Desktop):** `242/242` Unit & `@WebMvcTest` pass (`76` Testcontainers Postgres/Redis bị skip local do Docker daemon tắt).
 - **Build đóng gói:** `soopi-shop-backend-1.0.0.jar` thành công (`BUILD SUCCESS`).
 
 ### 2.2. Frontend (`cd frontend; npm run lint && npm test && npm run build`)
 - `oxlint`: **0 warnings, 0 errors** (76 files, 116 rules).
-- `node --test tests/*.test.mjs`: **134/134 pass** (0 fail, 0 skipped), gồm 4 test trong `frontend/tests/system-e2e.test.mjs` (bao gồm kiểm chứng `RouteErrorBoundary` khôi phục khi chunk lazy lỗi).
-- `tsc -b && vite build`: Thành công, không còn cảnh báo chunk `> 500 kB`.
+- `node --test tests/*.test.mjs`: **135/135 pass** (0 fail, 0 skipped), gồm 5 test trong `frontend/tests/system-e2e.test.mjs` (bao gồm kiểm chứng `RouteErrorBoundary` khôi phục khi chunk lazy lỗi và giữ state qua chuyển route).
+- `tsc -b && vite build`: Thành công (`672ms`), bundle chính `486.88 kB` (`139.52 kB` gzip), không còn cảnh báo chunk `> 500 kB`.
 
 ---
 
@@ -80,10 +80,10 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
   - **Desktop (`1440×900`):** Header 1 hàng đầy đủ thanh tìm kiếm, nút So sánh, Giỏ hàng; Hero & danh mục hiển thị cân đối — [desktop-home-1440x900.png](./evidence/n1-48/desktop-home-1440x900.png), [desktop-products-1440x900.png](./evidence/n1-48/desktop-products-1440x900.png).
   - **Tablet (`768×1024`):** Thanh tìm kiếm, điều hướng và Hero tự động xếp tầng hợp lý, không tràn ngang — [tablet-home-768x1024.png](./evidence/n1-48/tablet-home-768x1024.png).
   - **Mobile:**
-    - Ảnh chụp bằng chứng trên Windows Chrome Headless ghi nhận ở `500×844` (kích thước cửa sổ Win32 nhỏ nhất không bị cắt, vẫn kích hoạt breakpoint mobile `< 640px` của Tailwind) — [mobile-home-500x844.png](./evidence/n1-48/mobile-home-500x844.png), [mobile-products-500x844.png](./evidence/n1-48/mobile-products-500x844.png).
-    - Ở kích thước điện thoại phổ biến `320px` và `375px`: trang chủ không tràn ngang (`scrollWidth <= innerWidth`), và thanh điều hướng phụ đã được tách khỏi vùng `sticky` của `<header>` để giảm chiều cao sticky trên Mobile từ ~250px xuống ~100px.
+    - Đã kiểm thử bằng CDP Device Emulation ở kích thước điện thoại tiêu chuẩn **`375×812`** (`deviceScaleFactor: 2`, `mobile: true`): `scrollWidth == 375` (`overflowPx = 0`), chiều cao `<header>` sticky là **`104px`** trên toàn bộ 4 route (`/`, `/products`, `/compare`, `/cart`), 0 runtime exception — [mobile-home-375x812.png](./evidence/n1-48/mobile-home-375x812.png), [mobile-products-375x812.png](./evidence/n1-48/mobile-products-375x812.png).
+    - Ảnh chụp bổ sung ở `500×844` — [mobile-home-500x844.png](./evidence/n1-48/mobile-home-500x844.png), [mobile-products-500x844.png](./evidence/n1-48/mobile-products-500x844.png).
 - **Bảng dữ liệu & Admin Panel:** Toàn bộ bảng dữ liệu (`ProductCompare`, `ProductDetail`, `AdminDashboard`, `AdminInventory`, `AdminReviews`, `AdminUsers`, `AdminVouchers`) đều bọc `overflow-x-auto`; `AdminLayout` có nút toggle menu di động (`aria-controls="admin-sidebar"`) và ẩn toàn bộ mục chỉ dành cho Admin khi đăng nhập bằng `STAFF`.
-- **Cross-Browser (Phạm vi kiểm chứng):** Đã chạy trực tiếp trên **Chromium (Chrome Headless)**; tính tương thích trên **Firefox và Safari** được đánh giá tĩnh dựa trên việc sử dụng chuẩn Tailwind CSS v4, Flexbox/Grid tiêu chuẩn và ES Modules (chưa chạy kiểm thử trực tiếp trên máy chạy Firefox/Safari thực tế).
+- **Cross-Browser (Phạm vi kiểm chứng):** Đã chạy trực tiếp **24/24 tổ hợp** (3 viewport `375×812`, `768×1024`, `1440×900` × 4 route `/`, `/products`, `/compare`, `/cart`) trên cả **Google Chrome `159.0.8154.113`** và **Microsoft Edge `159.0.4402.78`** — đều đạt `overflowPx = 0` và `0` uncaught runtime exception. Tính tương thích trên **Firefox và Safari** được đánh giá tĩnh dựa trên Tailwind CSS v4, Flexbox/Grid tiêu chuẩn và ES Modules (máy kiểm thử Windows chưa cài Firefox/Safari).
 
 ---
 
@@ -92,9 +92,9 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 ### 6.1. Backend API Search / Filter (`<= 500ms`)
 - Kết quả đo thực tế trên GitHub Actions CI (`ubuntu-latest`, PostgreSQL 16.16 + Flyway `V1–V6`):
   - `ProductSearchPostgresTest` (5,000 sản phẩm): median **`40 ms`** (`[39, 39, 40, 41, 53] ms`) — **Đạt (`<< 500ms`)**.
-  - `SystemE2ePostgresTest` (201 sản phẩm / 401 SKU, warm-up 5 lượt; mẫu CI 15 lượt nơi `p95 == max`, đã nâng lên 25 lượt đo để tách biệt `p95` và `max`):
-    - Search + Filter + Sort (`keyword`, `categoryId`, `brandIds`, `inStock`, `salePrice,asc`): `min=21ms`, `p50=21ms`, **`max=24ms`** — **Đạt (`<< 500ms`)**.
-    - Product Detail: `min=40ms`, `p50=41ms`, **`max=47ms`** — **Đạt (`<< 500ms`)**.
+  - `SystemE2ePostgresTest` (201 sản phẩm / 401 SKU, warm-up 5 lượt, 25 lượt đo trên CI run `51734531997`):
+    - Search + Filter + Sort (`keyword`, `categoryId`, `brandIds`, `inStock`, `salePrice,asc`): `min=16ms`, `p50=17ms`, **`p95=19ms`**, **`max=19ms`** — **Đạt (`<< 500ms`)**.
+    - Product Detail: `min=32ms`, `p50=35ms`, **`p95=39ms`**, **`max=39ms`** — **Đạt (`<< 500ms`)**.
 
 ### 6.2. Frontend Tối ưu Bundle & Tải tài nguyên tĩnh (`<= 2s`)
 - **Tối ưu Code-Splitting & Phục hồi Chunk (`frontend/src/App.tsx`, `RouteErrorBoundary.tsx`, `main.tsx`):** Chuyển toàn bộ 10 module Admin và 4 trang phụ (`Checkout`, `PaymentResult`, `AccountProfile`, `CustomerOrders`) sang `React.lazy` + `Suspense` bọc `RouteErrorBoundary` (kèm cơ chế tự tải lại 1 lần khi gặp `vite:preloadError`):
@@ -109,6 +109,15 @@ Tham chiếu: `Schedule A30 (M9) | WBS 1.5.2.3, 1.5.2.4, 1.5.3.1 | QM-PERF-01, Q
 | `/assets/apiFeedback-*.js` | `~89 kB` (`~32 kB` gzip) | `73 ms` |
 | `/assets/index-*.css` | `~67 kB` (`~12 kB` gzip) | `60 ms` |
 | **Tổng tải tài nguyên tĩnh khởi tạo** | **~649 kB raw (~186 kB gzip)** | **~587 ms** |
+
+- **Đo Navigation & Paint Timing thực tế trên trình duyệt (`vite preview`, `1440×900`):**
+
+| Trình duyệt | Route | `DOMContentLoaded` | `Load` | `First Contentful Paint (FCP)` | Ngưỡng SLA (`<= 2000ms`) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| Google Chrome `159` | `/` | `339 ms` | `345 ms` | `724 ms` | **Đạt** |
+| Google Chrome `159` | `/products` | `64 ms` | `65 ms` | `148 ms` | **Đạt** |
+| Microsoft Edge `159` | `/` | `566 ms` | `566 ms` | `860 ms` | **Đạt** |
+| Microsoft Edge `159` | `/products` | `49 ms` | `52 ms` | `116 ms` | **Đạt** |
 
 ---
 
