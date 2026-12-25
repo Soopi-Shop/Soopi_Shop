@@ -1,9 +1,11 @@
 package vn.soopishop.order;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.voucher.VoucherRepository;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
@@ -94,6 +96,11 @@ public class CheckoutRepository {
                 WHERE UPPER(code) = UPPER(?)
                 """ + (lock ? " FOR UPDATE" : "");
         return jdbc.query(sql, this::voucherRow, code.trim()).stream().findFirst();
+    }
+
+    public List<Long> activeCategoryTree(long categoryId) {
+        return JdbcClient.create(jdbc).sql(VoucherRepository.ACTIVE_CATEGORY_TREE)
+                .param("id", categoryId).query(Long.class).list();
     }
 
     public long countCustomerVoucherOrders(long userId, long voucherId) {

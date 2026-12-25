@@ -9,7 +9,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 let dom, server, createRoot, root, client, AuthContext, RequireAdmin, AdminLayout, AdminReviews, ProductDetail, api, requests;
 
-const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 35)); }); };
+// Wait for queries and mutations to finish instead of a fixed delay, which failed on a busy machine.
+const settle = async () => {
+  const deadline = Date.now() + 5000;
+  do {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 35)); });
+  } while ((client.isFetching() || client.isMutating()) && Date.now() < deadline);
+};
 
 before(async () => {
   dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173/products/ryzen-7800x3d' });

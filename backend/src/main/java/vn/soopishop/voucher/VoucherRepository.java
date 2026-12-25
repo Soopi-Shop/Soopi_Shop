@@ -35,6 +35,18 @@ public class VoucherRepository {
             rs.getObject("created_at", OffsetDateTime.class)
     );
 
+    /** A category and its active descendants; checkout uses the same query so both accept the same items. */
+    public static final String ACTIVE_CATEGORY_TREE = """
+            WITH RECURSIVE category_tree AS (
+                SELECT id FROM categories WHERE id = :id AND is_active
+                UNION
+                SELECT child.id FROM categories child
+                JOIN category_tree parent ON child.parent_id = parent.id
+                WHERE child.is_active
+            )
+            SELECT id FROM category_tree
+            """;
+
     private static final String FROM_VOUCHERS = """
              FROM vouchers v
              LEFT JOIN categories c ON c.id = v.applicable_category_id
@@ -155,16 +167,7 @@ public class VoucherRepository {
     }
 
     public List<Long> activeCategoryTree(long categoryId) {
-        return jdbc.sql("""
-                WITH RECURSIVE category_tree AS (
-                    SELECT id FROM categories WHERE id = :id AND is_active
-                    UNION
-                    SELECT child.id FROM categories child
-                    JOIN category_tree parent ON child.parent_id = parent.id
-                    WHERE child.is_active
-                )
-                SELECT id FROM category_tree
-                """).param("id", categoryId).query(Long.class).list();
+        return jdbc.sql(ACTIVE_CATEGORY_TREE).param("id", categoryId).query(Long.class).list();
     }
 
     public int countActiveUserOrdersWithVoucher(long userId, long voucherId) {

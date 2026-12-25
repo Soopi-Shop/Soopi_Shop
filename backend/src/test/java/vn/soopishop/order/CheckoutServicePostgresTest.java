@@ -23,6 +23,9 @@ import vn.soopishop.order.CheckoutDtos.PaymentMethod;
 import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
+import vn.soopishop.voucher.VoucherDtos.ApplyVoucherRequest;
+import vn.soopishop.voucher.VoucherRepository;
+import vn.soopishop.voucher.VoucherService;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -110,7 +113,7 @@ class CheckoutServicePostgresTest {
         assertMoney("100.00", item.listPrice());
         assertMoney("80.00", item.unitPrice());
         assertMoney("160.00", item.lineSubtotal());
-        assertMoney("144.00", jdbc.queryForObject(
+        assertMoney("30144.00", jdbc.queryForObject(
                 "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
         assertEquals(2, jdbc.queryForObject(
                 "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
@@ -135,8 +138,59 @@ class CheckoutServicePostgresTest {
         assertEquals("Test Product", item.productName());
         assertEquals("Test Variant", item.variantName());
         assertMoney("80.00", item.unitPrice());
-        assertMoney("144.00", jdbc.queryForObject(
+        assertMoney("30144.00", jdbc.queryForObject(
                 "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+    }
+
+    @Test
+    void parentCategoryVoucherGivesTheSameTotalsInCartPreviewAndOrder() {
+        long parentId = category("Parent", "parent");
+        jdbc.update("UPDATE categories SET parent_id = ? WHERE id = ?", parentId, categoryId);
+        voucher("PARENT", "0", parentId);
+
+        assertCartPreviewAndOrderAgree("PARENT", "16.00", "30144.00");
+    }
+
+    @Test
+    void voucherMinimumUsesTheWholeCartWhileTheDiscountUsesItsCategory() {
+        addOtherCategoryItem();
+        voucher("MIN260", "260", categoryId);
+
+        assertCartPreviewAndOrderAgree("MIN260", "16.00", "30244.00");
+    }
+
+    @Test
+    void voucherMinimumAboveTheWholeCartIsRejected() {
+        addOtherCategoryItem();
+        voucher("MIN261", "260.01", categoryId);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.preview("clerk-customer-1", "MIN261"));
+        assertEquals("CHECKOUT_VOUCHER_INVALID", error.code().name());
+    }
+
+    @Test
+    void inactiveChildCategoryIsNotEligibleForParentVoucher() {
+        long parentId = category("Parent", "parent");
+        jdbc.update("UPDATE categories SET parent_id = ?, is_active = FALSE WHERE id = ?", parentId, categoryId);
+        voucher("PARENT", "0", parentId);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.preview("clerk-customer-1", "PARENT"));
+        assertEquals("CHECKOUT_VOUCHER_INVALID", error.code().name());
+    }
+
+    @Test
+    void orderWithoutVoucherStoresShippingFee() {
+        long orderId = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(null, PaymentMethod.COD), "shipping-key", "a".repeat(64)));
+
+        assertMoney("30000", jdbc.queryForObject(
+                "SELECT shipping_fee FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertMoney("30160", jdbc.queryForObject(
+                "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertMoney("30160", jdbc.queryForObject(
+                "SELECT amount FROM payments WHERE order_id = ?", BigDecimal.class, orderId));
     }
 
     @Test
@@ -291,6 +345,47 @@ class CheckoutServicePostgresTest {
                 "SELECT used_count FROM vouchers WHERE id = ?", Integer.class, voucherId));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM cart_items WHERE cart_id = ?", Integer.class, cartId));
+    }
+
+    private void assertCartPreviewAndOrderAgree(String code, String discount, String finalTotal) {
+        var cart = new VoucherService(new VoucherRepository(JdbcClient.create(jdbc)))
+                .apply("clerk-customer-1", new ApplyVoucherRequest(code));
+        var preview = service.preview("clerk-customer-1", code);
+        long orderId = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(code, PaymentMethod.COD), "agree-key", "a".repeat(64)));
+
+        assertMoney(discount, cart.voucherDiscount());
+        assertMoney(finalTotal, cart.finalTotal());
+        assertMoney(discount, preview.voucherDiscount());
+        assertMoney(finalTotal, preview.finalTotal());
+        assertMoney(discount, jdbc.queryForObject(
+                "SELECT voucher_discount FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertMoney(finalTotal, jdbc.queryForObject(
+                "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+    }
+
+    private long category(String name, String slug) {
+        return jdbc.queryForObject("INSERT INTO categories (name, slug) VALUES (?, ?) RETURNING id",
+                Long.class, name, slug);
+    }
+
+    private void addOtherCategoryItem() {
+        long productId = jdbc.queryForObject("""
+                INSERT INTO products (category_id, brand_id, name, slug)
+                SELECT ?, id, 'Other Product', 'other-product' FROM brands RETURNING id
+                """, Long.class, category("Other", "other"));
+        jdbc.update("INSERT INTO cart_items (cart_id, variant_id, quantity) VALUES (?, ?, 1)",
+                cartId, variant(productId, "SKU-2", 4, "100.00", "100.00"));
+    }
+
+    private void voucher(String code, String minOrderValue, long applicableCategoryId) {
+        jdbc.update("""
+                INSERT INTO vouchers
+                  (code, name, discount_type, discount_value, min_order_value, usage_limit,
+                   start_at, end_at, applicable_category_id)
+                VALUES (?, 'Ten percent', 'PERCENT', 10, ?, 5,
+                        NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', ?)
+                """, code, new BigDecimal(minOrderValue), applicableCategoryId);
     }
 
     private CheckoutRequest request(String voucherCode, PaymentMethod method) {

@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.order.ShippingFee;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -171,8 +172,7 @@ public class VoucherService {
             discount = eligibleSubtotal;
         }
         // This is the provisional G-01 estimate. Checkout must recalculate the quote.
-        BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(2_000_000)) >= 0
-                ? BigDecimal.ZERO : BigDecimal.valueOf(30_000);
+        BigDecimal shippingFee = ShippingFee.forSubtotal(subtotal);
         BigDecimal finalTotal = subtotal.subtract(discount).max(BigDecimal.ZERO).add(shippingFee);
 
         return new ApplyVoucherResponse(

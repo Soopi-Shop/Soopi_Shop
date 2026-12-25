@@ -26,11 +26,13 @@ Tham chiếu: Schedule A24 · WBS 1.4.3.3, 1.4.3.4 · BF-04 · FR-ORD-01, FR-ORD
 
 | Method & Path | Quyền | Ghi chú |
 | --- | --- | --- |
-| `GET /api/v1/checkout/context` | `CUSTOMER` | Trả về danh sách `addresses`, `items` hiện có trong giỏ và `subtotal` tính từ DB. |
-| `POST /api/v1/checkout/preview` | `CUSTOMER` | Body `{ voucherCode }`. Kiểm tra hiệu lực voucher (active, hạn dùng, lượt tổng, lượt mỗi user `per_user_limit`, danh mục áp dụng, `min_order_value`) và trả về `{ subtotal, voucherDiscount, shippingFee, finalTotal }`. |
+| `GET /api/v1/checkout/context` | `CUSTOMER` | Trả về danh sách `addresses`, `items` hiện có trong giỏ, `subtotal`, `shippingFee` và `finalTotal` (chưa áp voucher) tính ở Backend. |
+| `POST /api/v1/checkout/preview` | `CUSTOMER` | Body `{ voucherCode }`. Kiểm tra hiệu lực voucher (active, hạn dùng, lượt tổng, lượt mỗi user `per_user_limit`, danh mục áp dụng, `min_order_value`) và trả về `{ subtotal, voucherDiscount, shippingFee, finalTotal }`. Voucher theo danh mục áp dụng cho cả danh mục con đang hoạt động; `min_order_value` xét trên toàn giỏ. |
 | `POST /api/v1/checkout/orders` | `CUSTOMER` | Yêu cầu header `Idempotency-Key`. Body `{ addressId | newAddress, paymentMethod: 'COD' | 'SANDBOX', voucherCode?, note? }`. Thực thi toàn bộ ACID Transaction đặt hàng và trả về `{ order, paymentAttempt }`. |
 | `POST /api/v1/orders/{orderId}/payments` | `CUSTOMER` | Khởi tạo lại phiên thanh toán hoặc chuyển đổi sang `COD` khi thanh toán Sandbox thất bại. |
 | `POST /api/v1/payments/{paymentId}/mock-result` | `CUSTOMER` (non-prod) | Mô phỏng kết quả `SUCCESS` / `FAILED` cho `MOCK_GATEWAY` ở môi trường `dev`/`test`/`uat`. |
+
+**Phí vận chuyển (G-01, chờ PO xác nhận):** 0 ₫ nếu `subtotal` trước voucher từ 2.000.000 ₫, ngược lại 30.000 ₫. `ShippingFee` dùng chung cho giỏ hàng và checkout.
 
 ### Mã lỗi chính (`ErrorCode`)
 

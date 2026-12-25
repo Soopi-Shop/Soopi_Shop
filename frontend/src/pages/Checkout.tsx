@@ -137,7 +137,8 @@ export function Checkout() {
   const paymentAttempt = orderResult?.paymentAttempt;
   const subtotal = pricePreview?.subtotal ?? context.data.subtotal;
   const discount = pricePreview?.voucherDiscount ?? 0;
-  const finalTotal = pricePreview?.finalTotal ?? subtotal;
+  const shippingFee = pricePreview?.shippingFee ?? context.data.shippingFee;
+  const finalTotal = pricePreview?.finalTotal ?? context.data.finalTotal;
   const defaultAddressId = context.data.addresses.find(address => address.isDefault)?.id ?? null;
   const selectedAddressId = addressId ?? defaultAddressId;
   const addressFormVisible = useNewAddress || context.data.addresses.length === 0;
@@ -262,6 +263,7 @@ export function Checkout() {
         <dl className="space-y-2 border-t pt-3">
           <div className="flex justify-between"><dt>Tạm tính</dt><dd>{money.format(subtotal)} ₫</dd></div>
           <div className="flex justify-between"><dt>Giảm voucher</dt><dd>-{money.format(discount)} ₫</dd></div>
+          <div className="flex justify-between"><dt>Phí vận chuyển</dt><dd>{money.format(shippingFee)} ₫</dd></div>
           <div className="flex justify-between font-bold"><dt>Tổng thanh toán</dt><dd>{money.format(finalTotal)} ₫</dd></div>
         </dl>
         {order.isError && (
