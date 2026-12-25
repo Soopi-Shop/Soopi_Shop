@@ -35,7 +35,7 @@ beforeEach(() => {
 test('checkout API uses authenticated customer endpoints and server totals', async () => {
   const getToken = async () => 'fresh-checkout-token';
   const context = {
-    addresses: [], items: [], subtotal: 0,
+    addresses: [], items: [], subtotal: 0, shippingFee: 0, finalTotal: 0,
   };
   const preview = { subtotal: 100, voucherDiscount: 10, shippingFee: 0, finalTotal: 90 };
   const result = {
@@ -84,7 +84,7 @@ test('checkout renders saved addresses, inline address option, totals and paymen
       productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
       listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
     }],
-    subtotal: 2000000,
+    subtotal: 2000000, shippingFee: 0, finalTotal: 2000000,
   });
   const auth = {
     isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, currentUserId: 12,
@@ -104,6 +104,27 @@ test('checkout renders saved addresses, inline address option, totals and paymen
   assert.match(html, /Đặt mua/);
 });
 
+test('checkout shows the server shipping fee and total before any voucher is applied', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['checkout-context', 12], {
+    addresses: [],
+    items: [{
+      productId: 1, variantId: 2, productName: 'RAM', variantName: '8GB', sku: 'RAM-1',
+      listPrice: 500000, unitPrice: 500000, quantity: 1, lineSubtotal: 500000,
+    }],
+    subtotal: 500000, shippingFee: 30000, finalTotal: 530000,
+  });
+  const auth = {
+    isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, role: 'CUSTOMER', currentUserId: 12,
+    profileError: null, retryProfile: () => {}, isRetryingProfile: false, getToken: async () => 'token',
+  };
+  const html = renderToString(h(AuthContext.Provider, { value: auth },
+    h(QueryClientProvider, { client }, h(MemoryRouter, null, h(Checkout))))).replaceAll('<!-- -->', '');
+
+  assert.match(html, /Phí vận chuyển<\/dt><dd>30\.000 ₫/);
+  assert.match(html, /Tổng thanh toán<\/dt><dd>530\.000 ₫/);
+});
+
 test('checkout pre-fills voucherCode forwarded from Cart router state', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['checkout-context', 12], {
@@ -116,7 +137,7 @@ test('checkout pre-fills voucherCode forwarded from Cart router state', () => {
       productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
       listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
     }],
-    subtotal: 2000000,
+    subtotal: 2000000, shippingFee: 0, finalTotal: 2000000,
   });
   const auth = {
     isConfigured: true, isLoaded: true, isSignedIn: true, isAdmin: false, role: 'CUSTOMER', currentUserId: 12,
@@ -160,7 +181,7 @@ test('checkout auto-previews forwarded voucherCode once after context loads and 
           productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
           listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
         }],
-        subtotal: 2000000,
+        subtotal: 2000000, shippingFee: 0, finalTotal: 2000000,
       };
       client.setQueryData(['checkout-context', 12], contextData);
 
@@ -263,7 +284,7 @@ test('submitting checkout order invalidates cart cache and shows order confirmat
         productId: 1, variantId: 2, productName: 'CPU', variantName: 'Tray', sku: 'CPU-1',
         listPrice: 1200000, unitPrice: 1000000, quantity: 2, lineSubtotal: 2000000,
       }],
-      subtotal: 2000000,
+      subtotal: 2000000, shippingFee: 0, finalTotal: 2000000,
     };
     client.setQueryData(['checkout-context', 12], contextData);
     client.setQueryData(['cart', 12], {

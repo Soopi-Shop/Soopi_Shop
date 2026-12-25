@@ -29,6 +29,8 @@ export interface CheckoutContext {
   addresses: CheckoutAddress[];
   items: CheckoutLine[];
   subtotal: number;
+  shippingFee: number;
+  finalTotal: number;
 }
 
 export interface CheckoutRequest {

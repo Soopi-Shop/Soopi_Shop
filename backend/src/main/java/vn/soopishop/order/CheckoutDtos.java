@@ -44,7 +44,9 @@ public final class CheckoutDtos {
     public record CheckoutContext(
             List<AddressOption> addresses,
             List<CartLine> items,
-            BigDecimal subtotal
+            BigDecimal subtotal,
+            BigDecimal shippingFee,
+            BigDecimal finalTotal
     ) {}
 
     public record NewAddress(

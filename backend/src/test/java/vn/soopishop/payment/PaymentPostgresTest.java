@@ -130,7 +130,7 @@ class PaymentPostgresTest {
         assertEquals(Provider.VNPAY_SANDBOX, attempt.provider());
         assertTrue(attempt.redirectUrl().contains("vnp_TxnRef=" + attempt.transactionRef()));
 
-        Map<String, String> callback = signedCallback(attempt.transactionRef(), "20000000", "00", "00");
+        Map<String, String> callback = signedCallback(attempt.transactionRef(), "23000000", "00", "00");
         VnPayIpnResponse first = transactions.execute(status -> payments.processVnPayIpn(callback));
         VnPayIpnResponse duplicate = transactions.execute(status -> payments.processVnPayIpn(callback));
 
@@ -152,7 +152,7 @@ class PaymentPostgresTest {
                 "clerk-customer-1", orderId, new CreatePaymentRequest(Provider.VNPAY_SANDBOX), "127.0.0.1"));
 
         VnPayIpnResponse failed = transactions.execute(status -> vnPayMode.processVnPayIpn(
-                signedCallback(first.transactionRef(), "20000000", "24", "02")));
+                signedCallback(first.transactionRef(), "23000000", "24", "02")));
         assertEquals("00", failed.rspCode());
         assertEquals("FAILED", jdbc.queryForObject(
                 "SELECT status FROM payments WHERE id = ?", String.class, first.paymentId()));
@@ -206,7 +206,7 @@ class PaymentPostgresTest {
                 "SELECT status FROM payments WHERE id = ?", String.class, pendingSandbox.paymentId()));
 
         VnPayIpnResponse staleIpn = transactions.execute(status -> payments.processVnPayIpn(
-                signedCallback(pendingSandbox.transactionRef(), "20000000", "00", "00")));
+                signedCallback(pendingSandbox.transactionRef(), "23000000", "00", "00")));
         assertEquals("02", staleIpn.rspCode());
         assertEquals("COD", jdbc.queryForObject(
                 "SELECT payment_method FROM orders WHERE id = ?", String.class, orderId));
@@ -246,7 +246,7 @@ class PaymentPostgresTest {
         var pending = orders.customerOrder("clerk-customer-1", orderId);
         assertEquals(Status.PENDING, pending.status());
         assertEquals("UNPAID", pending.paymentStatus());
-        assertEquals(new BigDecimal("180000.00"), pending.finalTotal());
+        assertEquals(new BigDecimal("210000.00"), pending.finalTotal());
         assertStockAndLedger(3);
         assertVoucherUsage(voucherId, 1);
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM cart_items", Integer.class));
@@ -260,7 +260,7 @@ class PaymentPostgresTest {
         assertEquals(pending.items(), afterPriceChange.items());
         assertEquals(pending.finalTotal(), afterPriceChange.finalTotal());
 
-        settleOnlinePayment(payments, completed, provider, "18000000");
+        settleOnlinePayment(payments, completed, provider, "21000000");
         assertPayment(orderId, provider == Provider.COD ? "PENDING" : "SUCCESS",
                 provider == Provider.COD ? "UNPAID" : "PAID");
         assertRevenue(dashboard, "0.00", 0);
@@ -270,15 +270,15 @@ class PaymentPostgresTest {
         }
         assertPayment(orderId, "SUCCESS", "PAID");
         assertStockAndLedger(3);
-        assertRevenue(dashboard, "180000.00", 1);
+        assertRevenue(dashboard, "210000.00", 1);
 
         fillCart();
         PlacedOrder cancelled = checkout(payments, method, "CHAIN10", "cancel-chain");
         long cancelledId = cancelled.orderId();
-        assertEquals(new BigDecimal("216000.00"), orders.customerOrder("clerk-customer-1", cancelledId).finalTotal());
+        assertEquals(new BigDecimal("246000.00"), orders.customerOrder("clerk-customer-1", cancelledId).finalTotal());
         assertStockAndLedger(1);
         assertVoucherUsage(voucherId, 2);
-        settleOnlinePayment(payments, cancelled, provider, "21600000");
+        settleOnlinePayment(payments, cancelled, provider, "24600000");
         var cancelledOrder = transactions.execute(status ->
                 orders.cancelCustomerOrder("clerk-customer-1", cancelledId, "Customer cancelled"));
         assertEquals(Status.CANCELLED, cancelledOrder.status());
@@ -294,7 +294,7 @@ class PaymentPostgresTest {
                 WHERE order_id = ? AND variant_id = ? AND transaction_type = 'ORDER_CANCEL_RESTOCK'
                 """, Integer.class, cancelledId, variantId));
         assertVoucherUsage(voucherId, 1);
-        assertRevenue(dashboard, "180000.00", 1);
+        assertRevenue(dashboard, "210000.00", 1);
     }
 
     private void settleOnlinePayment(PaymentService payments, PlacedOrder placed, Provider provider, String amount) {
