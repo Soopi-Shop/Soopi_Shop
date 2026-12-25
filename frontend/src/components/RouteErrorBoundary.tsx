@@ -4,11 +4,13 @@ import { Link } from 'react-router-dom';
 
 interface RouteErrorBoundaryProps {
   children: ReactNode;
+  resetKey?: string;
   onReload?: () => void;
 }
 
 interface RouteErrorBoundaryState {
   hasError: boolean;
+  lastResetKey?: string;
 }
 
 /**
@@ -16,10 +18,20 @@ interface RouteErrorBoundaryState {
  * from crashing the entire app shell into a blank screen.
  */
 export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, RouteErrorBoundaryState> {
-  state: RouteErrorBoundaryState = { hasError: false };
+  state: RouteErrorBoundaryState = { hasError: false, lastResetKey: this.props.resetKey };
 
-  static getDerivedStateFromError(): RouteErrorBoundaryState {
+  static getDerivedStateFromError(): Partial<RouteErrorBoundaryState> {
     return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: RouteErrorBoundaryProps,
+    state: RouteErrorBoundaryState,
+  ): Partial<RouteErrorBoundaryState> | null {
+    if (props.resetKey !== state.lastResetKey) {
+      return { hasError: false, lastResetKey: props.resetKey };
+    }
+    return null;
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

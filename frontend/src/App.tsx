@@ -32,7 +32,7 @@ const AdminOrders = lazy(() => import('./pages/AdminOrders').then(m => ({ defaul
 function LazyRoute({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   return (
-    <RouteErrorBoundary key={pathname}>
+    <RouteErrorBoundary resetKey={pathname}>
       <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
         {children}
       </Suspense>

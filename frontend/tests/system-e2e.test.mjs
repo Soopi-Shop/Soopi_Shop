@@ -296,7 +296,7 @@ test('RouteErrorBoundary catches failed lazy chunk renders and exposes reload re
             h('header', { 'data-testid': 'shell-header' }, 'SOOPI'),
             h(
               RouteErrorBoundary,
-              { key: '/checkout', onReload: () => { reloadCount += 1; } },
+              { resetKey: '/checkout', onReload: () => { reloadCount += 1; } },
               h(BrokenChunkPage),
             ),
           ),
@@ -314,11 +314,103 @@ test('RouteErrorBoundary catches failed lazy chunk renders and exposes reload re
       reloadBtn.click();
     });
     assert.equal(reloadCount, 1);
+
+    // Navigating to a different route (resetKey changes) recovers without full page reload.
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ['/orders'] },
+          h(
+            'div',
+            null,
+            h('header', { 'data-testid': 'shell-header' }, 'SOOPI'),
+            h(
+              RouteErrorBoundary,
+              { resetKey: '/orders', onReload: () => { reloadCount += 1; } },
+              h('main', null, 'Đơn hàng của tôi'),
+            ),
+          ),
+        ),
+      );
+    });
+    assert.match(container.textContent, /Đơn hàng của tôi/);
+    assert.doesNotMatch(container.textContent, /Không thể tải nội dung trang/);
   } finally {
     await act(async () => {
       root.unmount();
     });
     console.error = prevConsoleError;
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    dom.window.close();
+  }
+});
+
+test('RouteErrorBoundary preserves mounted layout and child state across route transitions when healthy', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/admin/products/new',
+  });
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const { act, useEffect, useState } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const root = createRoot(dom.window.document.getElementById('root'));
+
+  let mountCount = 0;
+  function StatefulEditor() {
+    const [saved, setSaved] = useState(false);
+    useEffect(() => {
+      mountCount += 1;
+    }, []);
+    return h(
+      'div',
+      null,
+      h('button', { type: 'button', onClick: () => setSaved(true) }, 'Lưu'),
+      saved ? h('p', { role: 'status' }, 'Đã lưu sản phẩm.') : null,
+    );
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ['/admin/products/new'] },
+          h(RouteErrorBoundary, { resetKey: '/admin/products/new' }, h(StatefulEditor)),
+        ),
+      );
+    });
+
+    const container = dom.window.document.getElementById('root');
+    const saveBtn = container.querySelector('button');
+    await act(async () => {
+      saveBtn.click();
+    });
+    assert.match(container.textContent, /Đã lưu sản phẩm\./);
+    assert.equal(mountCount, 1);
+
+    // Simulate navigating from /admin/products/new -> /admin/products/7 (resetKey changes while healthy).
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ['/admin/products/7'] },
+          h(RouteErrorBoundary, { resetKey: '/admin/products/7' }, h(StatefulEditor)),
+        ),
+      );
+    });
+
+    assert.equal(mountCount, 1, 'RouteErrorBoundary must not unmount healthy children when resetKey changes');
+    assert.match(container.textContent, /Đã lưu sản phẩm\./, 'Child state must be preserved across route transition');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
     globalThis.window = prevWindow;
     globalThis.document = prevDocument;
     dom.window.close();

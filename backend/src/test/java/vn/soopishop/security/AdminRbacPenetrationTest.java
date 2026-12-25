@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import vn.soopishop.catalog.AdminCatalogController;
@@ -54,6 +55,7 @@ import vn.soopishop.voucher.VoucherService;
 import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +63,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -284,6 +287,53 @@ class AdminRbacPenetrationTest {
                 "Every Admin/Staff endpoint across ALL @RestController classes in vn.soopishop must be covered in MANAGEMENT_ENDPOINTS");
         assertEquals(registered, covered,
                 "Every Admin/Staff endpoint registered in Spring MVC must be listed in MANAGEMENT_ENDPOINTS");
+    }
+
+    @Test
+    void allManagementEndpointsDeclareExpectedPreAuthorizeAnnotation() {
+        Map<String, EndpointSpec> specByKey = new LinkedHashMap<>();
+        for (EndpointSpec spec : MANAGEMENT_ENDPOINTS) {
+            specByKey.put(spec.key(), spec);
+        }
+
+        Set<String> verified = new LinkedHashSet<>();
+        for (Map.Entry<RequestMappingInfo, HandlerMethod> entry : handlerMapping.getHandlerMethods().entrySet()) {
+            RequestMappingInfo info = entry.getKey();
+            HandlerMethod handlerMethod = entry.getValue();
+            for (String pattern : info.getPatternValues()) {
+                for (RequestMethod method : info.getMethodsCondition().getMethods()) {
+                    String key = method.name() + " " + pattern;
+                    EndpointSpec spec = specByKey.get(key);
+                    if (spec == null) {
+                        continue;
+                    }
+                    PreAuthorize methodAuth = AnnotatedElementUtils.findMergedAnnotation(
+                            handlerMethod.getMethod(), PreAuthorize.class);
+                    PreAuthorize classAuth = AnnotatedElementUtils.findMergedAnnotation(
+                            handlerMethod.getBeanType(), PreAuthorize.class);
+                    PreAuthorize effective = methodAuth != null ? methodAuth : classAuth;
+                    assertNotNull(effective,
+                            "Management endpoint " + key + " on "
+                                    + handlerMethod.getBeanType().getSimpleName() + "#" + handlerMethod.getMethod().getName()
+                                    + " must declare @PreAuthorize for method-level defense-in-depth");
+
+                    String normalized = effective.value().replaceAll("\\s+", "");
+                    if (spec.access() == AccessLevel.ADMIN_ONLY) {
+                        assertTrue(
+                                normalized.equals("hasRole('ADMIN')") || normalized.equals("hasAuthority('ROLE_ADMIN')"),
+                                "ADMIN_ONLY endpoint " + key + " must require ADMIN role via @PreAuthorize, found: " + effective.value());
+                    } else {
+                        assertTrue(
+                                normalized.equals("hasAnyRole('STAFF','ADMIN')")
+                                        || normalized.equals("hasAnyRole('ADMIN','STAFF')"),
+                                "STAFF_OR_ADMIN endpoint " + key + " must require STAFF or ADMIN via @PreAuthorize, found: " + effective.value());
+                    }
+                    verified.add(key);
+                }
+            }
+        }
+        assertEquals(specByKey.keySet(), verified,
+                "Every management endpoint must be verified for method/class @PreAuthorize");
     }
 
     private static String joinPaths(String base, String sub) {
