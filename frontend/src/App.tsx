@@ -9,6 +9,7 @@ import { Cart } from './pages/Cart';
 import { RequireAdmin } from './components/RequireAdmin';
 import { RequireStaffOrAdmin } from './components/RequireStaffOrAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
+import { AdminLoginRedirect } from './components/AdminLoginRedirect';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 
 const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
@@ -44,6 +45,7 @@ function App() {
   return (
     <BrowserRouter>
       <ApiErrorNotice />
+      <AdminLoginRedirect />
       <Routes>
         <Route path="/" element={<MainLayout />}>
           <Route index element={<Home />} />
