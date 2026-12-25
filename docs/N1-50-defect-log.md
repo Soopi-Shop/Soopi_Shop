@@ -21,7 +21,7 @@ Sổ này gộp lỗi từ các đợt kiểm thử `N1-45`, `N1-46`, `N1-48` v�
 
 ## 2. Lỗi phát hiện trong N1-50
 
-Bản kiểm thử: `main` tại `c227556`. Nhánh sửa: `fix/n1-50-blocker-critical-defects`. PR/commit: *điền khi có*.
+Bản kiểm thử: `main` tại `c227556`. Nhánh sửa: `fix/n1-50-blocker-critical-defects`. PR sửa: [#31](https://github.com/Soopi-Shop/Soopi_Shop/pull/31).
 
 ### DEF-CHK-01 — Checkout không thu phí ship (Critical)
 
