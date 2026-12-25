@@ -27,19 +27,34 @@ function buildDailySeries(points: DailyRevenuePoint[]): { date: string; time: nu
   if (parsed.length <= 1) return parsed;
 
   const DAY_MS = 86_400_000;
-  const minTime = parsed[0].time;
-  const maxTime = parsed[parsed.length - 1].time;
-  const spanDays = Math.round((maxTime - minTime) / DAY_MS);
-  if (spanDays <= 0 || spanDays > 90) return parsed;
+  const result: { date: string; time: number; revenue: number; completedOrders: number }[] = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const current = parsed[i];
+    result.push(current);
+    const next = parsed[i + 1];
+    if (!next) continue;
 
-  const byDate = new Map(parsed.map((p) => [p.date, p]));
-  const filled: { date: string; time: number; revenue: number; completedOrders: number }[] = [];
-  for (let i = 0; i <= spanDays; i++) {
-    const time = minTime + i * DAY_MS;
-    const date = new Date(time).toISOString().slice(0, 10);
-    filled.push(byDate.get(date) ?? { date, time, revenue: 0, completedOrders: 0 });
+    const gapDays = Math.round((next.time - current.time) / DAY_MS);
+    if (gapDays > 1) {
+      const startGapTime = current.time + DAY_MS;
+      result.push({
+        date: new Date(startGapTime).toISOString().slice(0, 10),
+        time: startGapTime,
+        revenue: 0,
+        completedOrders: 0,
+      });
+      if (gapDays > 2) {
+        const endGapTime = next.time - DAY_MS;
+        result.push({
+          date: new Date(endGapTime).toISOString().slice(0, 10),
+          time: endGapTime,
+          revenue: 0,
+          completedOrders: 0,
+        });
+      }
+    }
   }
-  return filled;
+  return result;
 }
 
 function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {

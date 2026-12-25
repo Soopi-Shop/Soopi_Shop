@@ -1,40 +1,37 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
 import {
-  clearAdminRedirectFlag,
-  markAdminRedirected,
+  consumePendingAdminLogin,
+  markPendingAdminLogin,
 } from '../lib/adminRedirect';
 
 /**
- * Redirects ADMIN users straight to /admin/dashboard only when transitioning
- * from signed-out to signed-in in the current tab, so opening storefront links
- * in a new tab while already authenticated is never hijacked.
+ * Redirects ADMIN users straight to /admin/dashboard after signing in within
+ * the current tab (surviving full-page reloads triggered by Clerk).
+ * A brand-new tab opened while already authenticated has no sessionStorage
+ * marker, so storefront links are never hijacked.
  */
 export function AdminLoginRedirect() {
-  const { isLoaded, isSignedIn, isAdmin, currentUserId } = useAuthContext();
+  const { isLoaded, isSignedIn, isAdmin } = useAuthContext();
   const location = useLocation();
   const navigate = useNavigate();
-  const sawSignedOutRef = useRef(false);
 
   useEffect(() => {
     if (!isLoaded) return;
 
     if (!isSignedIn) {
-      sawSignedOutRef.current = true;
-      clearAdminRedirectFlag();
+      markPendingAdminLogin();
       return;
     }
 
-    if (!sawSignedOutRef.current) return;
-    if (!isAdmin || !currentUserId) return;
+    if (!consumePendingAdminLogin()) return;
+    if (!isAdmin) return;
 
-    sawSignedOutRef.current = false;
-    markAdminRedirected(currentUserId);
     if (!location.pathname.startsWith('/admin')) {
       navigate('/admin/dashboard', { replace: true });
     }
-  }, [isLoaded, isSignedIn, isAdmin, currentUserId, location.pathname, navigate]);
+  }, [isLoaded, isSignedIn, isAdmin, location.pathname, navigate]);
 
   return null;
 }
