@@ -355,7 +355,15 @@ export function AdminInventory() {
                     </td>
                     <td className="px-4 py-3 text-right text-xs text-gray-500">{item.lowStockThreshold}</td>
                     <td className="px-4 py-3 text-xs">
-                      <span className="rounded border px-2 py-0.5">
+                      <span
+                        className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                          item.productStatus === 'ACTIVE'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : item.productStatus === 'OUT_OF_STOCK'
+                              ? 'border-red-200 bg-red-50 text-red-700'
+                              : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+                        }`}
+                      >
                         {item.productStatus === 'ACTIVE' ? 'Đang bán' : item.productStatus === 'OUT_OF_STOCK' ? 'Hết hàng' : 'Đã ẩn'}
                       </span>
                     </td>

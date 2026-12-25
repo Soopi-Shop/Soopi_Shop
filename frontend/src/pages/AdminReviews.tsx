@@ -10,7 +10,7 @@ import {
 } from '../lib/reviews';
 import type { AdminReviewFilters, AdminReviewItem } from '../lib/reviews';
 
-const control = 'rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 disabled:opacity-50';
+const control = 'rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm text-zinc-900 transition hover:border-zinc-400 disabled:opacity-50';
 
 const DEFAULT_FILTERS: AdminReviewFilters = {
   visible: '',
@@ -78,15 +78,15 @@ export function AdminReviews() {
   const data = reviewsQuery.data;
 
   return (
-    <section className="space-y-5 text-left text-gray-900">
+    <section className="mx-auto max-w-7xl space-y-5 text-left text-zinc-950">
       <header className="space-y-1">
-        <h1 className="m-0! text-2xl! font-bold! text-gray-900!">Kiểm duyệt đánh giá sản phẩm</h1>
-        <p className="text-sm text-gray-600">
+        <h1 className="m-0! text-2xl! font-extrabold! tracking-tight! text-zinc-950!">Kiểm duyệt đánh giá sản phẩm</h1>
+        <p className="text-sm text-zinc-500">
           Quản lý đánh giá từ khách hàng đã mua hàng, ẩn/hiện nội dung vi phạm hoặc spam. Điểm sao trung bình sản phẩm tự động cập nhật theo các đánh giá đang hiển thị.
         </p>
       </header>
 
-      <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+      <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4">
         <label className="flex flex-col gap-1 text-xs font-medium text-gray-700">
           Trạng thái
           <select
@@ -178,9 +178,9 @@ export function AdminReviews() {
 
       {data && data.items.length > 0 && (
         <div className="space-y-4">
-          <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+          <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 bg-white">
             <table className="w-full border-collapse text-left text-sm">
-              <thead className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600">
+              <thead className="border-b border-zinc-200 bg-zinc-50/80 text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
                 <tr>
                   <th scope="col" className="px-4 py-3">Sản phẩm</th>
                   <th scope="col" className="px-4 py-3">Khách hàng &amp; Đơn hàng</th>
@@ -230,11 +230,11 @@ export function AdminReviews() {
                       </td>
                       <td className="px-4 py-3 align-top">
                         {item.isVisible ? (
-                          <span className="inline-block rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
+                          <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
                             Đang hiển thị
                           </span>
                         ) : (
-                          <span className="inline-block rounded bg-gray-200 px-2 py-0.5 text-xs font-semibold text-gray-700">
+                          <span className="inline-block rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold text-zinc-600">
                             Đã ẩn
                           </span>
                         )}

@@ -17,8 +17,8 @@ import type {
   VoucherInput,
 } from '../lib/vouchers';
 
-const control = 'rounded border border-gray-300 bg-white px-3 py-2 text-gray-900 disabled:opacity-50';
-const primaryBtn = 'rounded border border-gray-900 bg-gray-900 px-3 py-2 text-white disabled:opacity-50';
+const control = 'rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-sm text-zinc-900 transition hover:border-zinc-400 disabled:opacity-50';
+const primaryBtn = 'rounded-xl border border-zinc-950 bg-zinc-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50';
 
 interface FormState {
   id: number | null;
@@ -307,14 +307,14 @@ export function AdminVouchers() {
           {data.items.length === 0 ? (
             <p>Không tìm thấy voucher phù hợp.</p>
           ) : (
-            <div className="overflow-x-auto rounded border border-gray-200">
+            <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 bg-white">
               <table className="w-full min-w-[760px] text-sm">
                 <caption className="sr-only">Danh sách mã giảm giá</caption>
-                <thead className="bg-gray-50">
+                <thead className="bg-zinc-50/80 text-xs font-semibold uppercase tracking-wide text-zinc-500">
                   <tr>
                     {['Mã', 'Tên & Phạm vi', 'Mức giảm', 'Đơn tối thiểu', 'Lượt dùng', 'Hiệu lực', 'Trạng thái', 'Thao tác'].map(
                       label => (
-                        <th key={label} className="p-3 text-left">
+                        <th key={label} className="p-3.5 text-left">
                           {label}
                         </th>
                       ),
@@ -323,8 +323,12 @@ export function AdminVouchers() {
                 </thead>
                 <tbody>
                   {data.items.map(v => (
-                    <tr key={v.id} className="border-t border-gray-200">
-                      <td className="p-3 font-mono font-semibold">{v.code}</td>
+                    <tr key={v.id} className="border-t border-zinc-100 hover:bg-zinc-50/60">
+                      <td className="p-3.5">
+                        <span className="inline-block rounded-lg border border-red-200 bg-red-50 px-2.5 py-0.5 font-mono text-xs font-bold text-red-700">
+                          {v.code}
+                        </span>
+                      </td>
                       <td className="p-3">
                         <span className="block font-medium">{v.name}</span>
                         <span className="text-xs text-gray-500">
@@ -350,7 +354,15 @@ export function AdminVouchers() {
                         <span className="block">Từ: {new Date(v.startAt).toLocaleString('vi-VN')}</span>
                         <span className="block">Đến: {new Date(v.endAt).toLocaleString('vi-VN')}</span>
                       </td>
-                      <td className="whitespace-nowrap p-3">{v.active ? 'Đang bật' : 'Đã tắt'}</td>
+                      <td className="whitespace-nowrap p-3.5">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            v.active ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {v.active ? 'Đang bật' : 'Đã tắt'}
+                        </span>
+                      </td>
                       <td className="p-3">
                         <div className="flex flex-wrap gap-2">
                           <button

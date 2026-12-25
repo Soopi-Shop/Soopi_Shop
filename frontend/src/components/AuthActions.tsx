@@ -2,6 +2,7 @@ import { ClerkFailed, Show, SignInButton, SignUpButton, UserButton, useClerk } f
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { clearApiError, showApiError } from '../lib/apiFeedback';
+import { clearAdminRedirectFlag } from '../lib/adminRedirect';
 
 const LogoutButton = () => {
   const { signOut } = useClerk();
@@ -12,6 +13,7 @@ const LogoutButton = () => {
     setPending(true);
     try {
       await signOut({ redirectUrl: '/' });
+      clearAdminRedirectFlag();
       queryClient.removeQueries({ queryKey: ['current-user'] });
       clearApiError();
     } catch {

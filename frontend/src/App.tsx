@@ -9,6 +9,7 @@ import { AdminLayout } from './layouts/AdminLayout';
 import { RequireAdmin } from './components/RequireAdmin';
 import { RequireStaffOrAdmin } from './components/RequireStaffOrAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
+import { AdminLoginRedirect } from './components/AdminLoginRedirect';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { AdminProducts } from './pages/AdminProducts';
 import { AdminProductEditor } from './pages/AdminProductEditor';
@@ -30,6 +31,7 @@ function App() {
   return (
     <BrowserRouter>
       <ApiErrorNotice />
+      <AdminLoginRedirect />
       <Routes>
         <Route path="/" element={<MainLayout />}>
           <Route index element={<Home />} />
