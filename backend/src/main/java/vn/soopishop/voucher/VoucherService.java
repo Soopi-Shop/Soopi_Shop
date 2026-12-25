@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.order.ShippingFee;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -36,10 +37,11 @@ public class VoucherService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public VoucherPage list(String query, Boolean active, int page, int size) {
-        if (page < 0 || size < 1 || size > 100 || query.length() > 150) {
+        String normalizedQuery = query == null ? "" : query.strip();
+        if (page < 0 || size < 1 || size > 100 || normalizedQuery.length() > 150) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-        return vouchers.search(query.strip(), active, page, size);
+        return vouchers.search(normalizedQuery, active, page, size);
     }
 
     @Transactional(readOnly = true)
@@ -87,8 +89,15 @@ public class VoucherService {
         if (normalizedCode.isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-        long userId = vouchers.findUserIdByClerkId(clerkUserId)
+        VoucherRepository.UserAccess user = vouchers.findUserAccessByClerkId(clerkUserId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_USER_NOT_SYNCED));
+        if ("LOCKED".equalsIgnoreCase(user.status())) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
+        if (!"CUSTOMER".equalsIgnoreCase(user.role())) {
+            throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+        }
+        long userId = user.id();
         if (vouchers.hasInactiveCartItems(userId)) {
             throw new BusinessException(ErrorCode.CART_ITEM_INACTIVE);
         }
@@ -163,9 +172,8 @@ public class VoucherService {
             discount = eligibleSubtotal;
         }
         // This is the provisional G-01 estimate. Checkout must recalculate the quote.
-        BigDecimal shippingFee = subtotal.compareTo(BigDecimal.valueOf(2_000_000)) >= 0
-                ? BigDecimal.ZERO : BigDecimal.valueOf(30_000);
-        BigDecimal finalTotal = subtotal.subtract(discount).add(shippingFee);
+        BigDecimal shippingFee = ShippingFee.forSubtotal(subtotal);
+        BigDecimal finalTotal = subtotal.subtract(discount).max(BigDecimal.ZERO).add(shippingFee);
 
         return new ApplyVoucherResponse(
                 new AppliedVoucher(voucher.id(), voucher.code(), voucher.name(), voucher.discountType(),

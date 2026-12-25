@@ -14,6 +14,7 @@ public class VoucherRepository {
     private final JdbcClient jdbc;
 
     public record CartCategorySubtotal(long categoryId, BigDecimal subtotal) {}
+    public record UserAccess(long id, String role, String status) {}
 
     private static final RowMapper<VoucherAdminView> MAPPER = (rs, rowNum) -> new VoucherAdminView(
             rs.getLong("id"),
@@ -33,6 +34,18 @@ public class VoucherRepository {
             rs.getBoolean("is_active"),
             rs.getObject("created_at", OffsetDateTime.class)
     );
+
+    /** A category and its active descendants; checkout uses the same query so both accept the same items. */
+    public static final String ACTIVE_CATEGORY_TREE = """
+            WITH RECURSIVE category_tree AS (
+                SELECT id FROM categories WHERE id = :id AND is_active
+                UNION
+                SELECT child.id FROM categories child
+                JOIN category_tree parent ON child.parent_id = parent.id
+                WHERE child.is_active
+            )
+            SELECT id FROM category_tree
+            """;
 
     private static final String FROM_VOUCHERS = """
              FROM vouchers v
@@ -112,10 +125,14 @@ public class VoucherRepository {
                 .single();
     }
 
-    public Optional<Long> findUserIdByClerkId(String clerkUserId) {
-        return jdbc.sql("SELECT id FROM users WHERE clerk_user_id = :clerkUserId")
+    public Optional<UserAccess> findUserAccessByClerkId(String clerkUserId) {
+        return jdbc.sql("SELECT id, role, status FROM users WHERE clerk_user_id = :clerkUserId")
                 .param("clerkUserId", clerkUserId)
-                .query(Long.class)
+                .query((rs, row) -> new UserAccess(
+                        rs.getLong("id"),
+                        rs.getString("role"),
+                        rs.getString("status")
+                ))
                 .optional();
     }
 
@@ -150,16 +167,7 @@ public class VoucherRepository {
     }
 
     public List<Long> activeCategoryTree(long categoryId) {
-        return jdbc.sql("""
-                WITH RECURSIVE category_tree AS (
-                    SELECT id FROM categories WHERE id = :id AND is_active
-                    UNION
-                    SELECT child.id FROM categories child
-                    JOIN category_tree parent ON child.parent_id = parent.id
-                    WHERE child.is_active
-                )
-                SELECT id FROM category_tree
-                """).param("id", categoryId).query(Long.class).list();
+        return jdbc.sql(ACTIVE_CATEGORY_TREE).param("id", categoryId).query(Long.class).list();
     }
 
     public int countActiveUserOrdersWithVoucher(long userId, long voucherId) {

@@ -244,4 +244,86 @@ class CartServiceTest {
         assertFalse(response.items().get(0).available());
         assertEquals(0, response.items().get(0).availableStock());
     }
+
+    @Test
+    void lockedCustomerIsBlockedFromCartOperations() {
+        customer.setStatus(User.Status.LOCKED);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.getCart("user_cust"));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, ex.code());
+        verifyNoInteractions(repo);
+    }
+
+    @Test
+    void addAndUpdateEnforceQuantityAndStockBoundaries() {
+        BusinessException zeroQty = assertThrows(BusinessException.class, () -> service.addItem("user_cust", 100L, 0));
+        assertEquals(ErrorCode.VALIDATION_ERROR, zeroQty.code());
+        BusinessException negQty = assertThrows(BusinessException.class, () -> service.addItem("user_cust", 100L, -1));
+        assertEquals(ErrorCode.VALIDATION_ERROR, negQty.code());
+        BusinessException updateZero = assertThrows(BusinessException.class, () -> service.updateItem("user_cust", 1L, 0));
+        assertEquals(ErrorCode.VALIDATION_ERROR, updateZero.code());
+
+        VariantSnapshot v = variant(100L, 5, true, "ACTIVE", "1000000", "900000");
+        when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
+        when(repo.findAndLockVariantSnapshot(100L)).thenReturn(Optional.of(v));
+        when(repo.findQuantityInCart(7L, 100L)).thenReturn(Optional.of(2));
+        when(repo.countItemsInCart(7L)).thenReturn(CartService.MAX_CART_ITEMS);
+        when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 5, v)));
+
+        // Existing line at MAX_CART_ITEMS and exact stock boundary (2 + 3 == 5) must succeed.
+        CartResponse added = service.addItem("user_cust", 100L, 3);
+        assertEquals(5, added.totalItems());
+        verify(repo).upsertItem(7L, 100L, 5);
+
+        when(repo.findAndLockCartIdByUserId(42L)).thenReturn(Optional.of(7L));
+        when(repo.findItemForUserLockingVariant(1L, 42L)).thenReturn(Optional.of(new CartItemRow(1L, 7L, 2, v)));
+        CartResponse updatedExact = service.updateItem("user_cust", 1L, 5);
+        assertEquals(5, updatedExact.totalItems());
+        verify(repo).updateItemQuantity(1L, 7L, 5);
+
+        BusinessException overByOne = assertThrows(BusinessException.class, () -> service.updateItem("user_cust", 1L, 6));
+        assertEquals(ErrorCode.CART_EXCEEDS_STOCK, overByOne.code());
+        assertEquals(5, overByOne.metadata().get("availableStock"));
+    }
+
+    @Test
+    void pricingNeverProducesNegativeDiscountWhenSaleExceedsListPrice() {
+        VariantSnapshot v = variant(100L, 5, true, "ACTIVE", "1000000", "1200000");
+        when(repo.findCartIdByUserId(42L)).thenReturn(Optional.of(7L));
+        when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 2, v)));
+
+        CartResponse response = service.getCart("user_cust");
+        assertEquals(0, BigDecimal.ZERO.compareTo(response.items().get(0).lineDiscount()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(response.productDiscount()));
+        assertEquals(0, new BigDecimal("2400000.00").compareTo(response.subtotalAmount()));
+    }
+
+    @Test
+    void addItemHandlesIntegerMaxQuantityWithoutOverflowAndSyncRespectsMaxDistinctItems() {
+        VariantSnapshot v1 = variant(100L, 10, true, "ACTIVE", "1000000", "900000");
+        when(repo.getOrCreateAndLockCart(42L)).thenReturn(7L);
+        when(repo.findAndLockVariantSnapshot(100L)).thenReturn(Optional.of(v1));
+        when(repo.findQuantityInCart(7L, 100L)).thenReturn(Optional.of(1));
+
+        BusinessException overflow = assertThrows(BusinessException.class,
+                () -> service.addItem("user_cust", 100L, Integer.MAX_VALUE));
+        assertEquals(ErrorCode.CART_EXCEEDS_STOCK, overflow.code());
+        assertEquals(10, overflow.metadata().get("availableStock"));
+
+        VariantSnapshot v2 = variant(101L, 5, true, "ACTIVE", "2000000", "1800000");
+        Map<Long, Integer> existing = new java.util.LinkedHashMap<>();
+        for (long i = 1; i <= CartService.MAX_CART_ITEMS - 1; i++) {
+            existing.put(i, 1);
+        }
+        when(repo.recordSyncBatch(7L, "sync-max-items")).thenReturn(true);
+        when(repo.findQuantitiesByCartId(7L)).thenReturn(existing);
+        when(repo.findAndLockVariantSnapshotsByIds(anyCollection())).thenReturn(Map.of(100L, v1, 101L, v2));
+        when(repo.findItemsByCartId(7L)).thenReturn(List.of(new CartItemRow(1L, 7L, 1, v1)));
+
+        CartResponse synced = service.syncGuestCart("user_cust", "sync-max-items",
+                List.of(new AddCartItemRequest(100L, 1), new AddCartItemRequest(101L, 1)));
+        verify(repo).upsertItem(7L, 100L, 1);
+        verify(repo, never()).upsertItem(eq(7L), eq(101L), anyInt());
+        assertEquals(1, synced.warnings().size());
+        assertEquals(ErrorCode.CART_LIMIT_EXCEEDED.name(), synced.warnings().get(0).code());
+    }
 }

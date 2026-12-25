@@ -53,12 +53,30 @@ class CheckoutServiceTest {
         when(checkout.findCartLines(10L)).thenReturn(List.of(first, second));
         when(checkout.findVoucher("SAVE")).thenReturn(Optional.of(voucher));
         when(checkout.countCustomerVoucherOrders(10L, 7L)).thenReturn(0L);
+        when(checkout.activeCategoryTree(1L)).thenReturn(List.of(1L));
 
         var result = service.preview("clerk-customer", "SAVE");
 
         assertMoney("210.00", result.subtotal());
         assertMoney("12.00", result.voucherDiscount());
-        assertMoney("198.00", result.finalTotal());
+        assertMoney("30000.00", result.shippingFee());
+        assertMoney("30198.00", result.finalTotal());
+    }
+
+    @Test
+    void shippingIsFreeFromTwoMillionBeforeDiscountInContextAndPreview() {
+        when(checkout.findCartLines(10L)).thenReturn(List.of(line(1L, 2L, 5L, 1L, 1, 4, 1_999_999, 1_999_999)));
+        assertMoney("30000", service.preview("clerk-customer", null).shippingFee());
+        assertMoney("30000", service.context("clerk-customer").shippingFee());
+        assertMoney("2029999", service.context("clerk-customer").finalTotal());
+
+        when(checkout.findCartLines(10L)).thenReturn(List.of(line(1L, 2L, 5L, 1L, 1, 4, 2_000_000, 2_000_000)));
+        assertMoney("0", service.preview("clerk-customer", null).shippingFee());
+        assertMoney("0", service.context("clerk-customer").shippingFee());
+        assertMoney("2000000", service.context("clerk-customer").finalTotal());
+
+        when(checkout.findCartLines(10L)).thenReturn(List.of());
+        assertMoney("0", service.context("clerk-customer").finalTotal());
     }
 
     @Test
@@ -92,7 +110,7 @@ class CheckoutServiceTest {
         verify(checkout).addOrderItem(31L, line, new BigDecimal("160.00"));
         verify(checkout).decrementStock(2L, 2);
         verify(checkout).addInventoryDeduction(2L, 31L, 3, 2, 10L);
-        verify(checkout).createCodPayment(31L, new BigDecimal("160.00"));
+        verify(checkout).createCodPayment(31L, new BigDecimal("30160.00"));
         verify(checkout).clearCart(4L);
     }
 

@@ -66,8 +66,10 @@ export const AdminLayout = () => {
       {/* Sidebar */}
       <aside
         id="admin-sidebar"
-        className={`w-full shrink-0 border-b border-zinc-200/80 bg-white px-4 py-5 md:sticky md:top-0 md:flex md:h-screen md:w-64 md:flex-col md:border-b-0 md:border-r ${
-          isOpen ? 'block' : 'hidden'
+        className={`w-full shrink-0 border-zinc-200/80 bg-white px-4 py-5 md:sticky md:top-0 md:flex md:h-screen md:w-64 md:flex-col md:border-b-0 md:border-r md:overflow-visible ${
+          isOpen
+            ? 'fixed inset-x-0 top-[57px] bottom-0 z-30 flex flex-col overflow-y-auto border-t'
+            : 'hidden'
         } md:block`}
       >
         <div className="mb-6 hidden items-center gap-2.5 px-2 md:flex">
@@ -85,7 +87,7 @@ export const AdminLayout = () => {
         <nav className="flex flex-1 flex-col gap-5 overflow-y-auto" aria-label="Admin navigation">
           {isStaff && (
             <p className="mx-2 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-800">
-              Vận hành (Kho &amp; Đơn)
+              Staff Panel · Vận hành (Kho &amp; Đơn)
             </p>
           )}
 

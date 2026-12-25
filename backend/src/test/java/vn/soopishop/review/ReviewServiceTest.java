@@ -123,6 +123,45 @@ class ReviewServiceTest {
         assertEquals(ErrorCode.REV_NOT_FOUND, missing.code());
     }
 
+    @Test
+    void createReviewRatingAndCommentLengthBoundaries() {
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.createReview("clerk_cust", 100L, new CreateReviewRequest(50L, 0, "Quá thấp"))).code());
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.createReview("clerk_cust", 100L, new CreateReviewRequest(50L, 1, "C".repeat(2001)))).code());
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String maxComment = "C".repeat(2000);
+        when(repo.lockProduct(100L)).thenReturn(Optional.of(new ReviewRepository.ProductRef(100L, "ACTIVE")));
+        when(repo.hasCompletedOrderWithProduct(10L, 50L, 100L)).thenReturn(true);
+        when(repo.existsReview(10L, 100L, 50L)).thenReturn(false);
+        when(repo.insertReview(10L, 100L, 50L, 1, maxComment)).thenReturn(new ReviewRepository.InsertedReview(8L, now, now));
+        when(repo.recalculateProductRating(100L)).thenReturn(new ReviewRepository.RatingStats(new BigDecimal("1.00"), 1));
+
+        ReviewResponse minRes = service.createReview("clerk_cust", 100L, new CreateReviewRequest(50L, 1, maxComment));
+        assertEquals(1, minRes.rating());
+        assertEquals(2000, minRes.comment().length());
+    }
+
+    @Test
+    void adminUpdateVisibilityRecalculatesRatingAndValidatesInput() {
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.updateVisibility("clerk_admin", 10L, null)).code());
+
+        OffsetDateTime now = OffsetDateTime.now();
+        ReviewDtos.AdminReviewItem hiddenItem = new ReviewDtos.AdminReviewItem(
+                10L, 100L, "Ryzen 7", "ryzen-7", BigDecimal.ZERO, 0, 50L, "SOOPI-50",
+                10L, "Khách", "khach@example.com", 5, "Tốt", true, false, now, now);
+        when(repo.findProductIdByReviewId(10L)).thenReturn(Optional.of(100L));
+        when(repo.updateVisibility(10L, false)).thenReturn(1);
+        when(repo.findAdminReviewById(10L)).thenReturn(Optional.of(hiddenItem));
+
+        ReviewDtos.AdminReviewItem result = service.updateVisibility("clerk_admin", 10L, false);
+        assertFalse(result.isVisible());
+        verify(repo).lockProduct(100L);
+        verify(repo).recalculateProductRating(100L);
+    }
+
     private static User user(long id, String name, User.Role role, User.Status status) {
         User u = new User();
         u.setId(id);

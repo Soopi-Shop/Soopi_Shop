@@ -64,12 +64,12 @@ export const MainLayout = () => {
   return (
     <div className="min-h-screen flex flex-col bg-white text-zinc-950">
       <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/95 backdrop-blur" aria-label="Main header">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 md:h-16">
           <Link to="/" className="inline-flex shrink-0 items-center gap-2 text-zinc-950 no-underline">
             <img
               src="/images/soopi-logo-mark.png"
               alt=""
-              className="h-9 w-9 shrink-0 object-contain"
+              className="h-8 w-8 shrink-0 object-contain md:h-9 md:w-9"
             />
             <span className="text-lg font-extrabold tracking-tight text-zinc-950">SOOPI</span>
             <span className="sr-only">Soopi Shop</span>
@@ -146,20 +146,38 @@ export const MainLayout = () => {
               </Link>
             )}
 
-            {canAccessPanel && (
-              <Link
-                to="/admin/dashboard"
-                className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 sm:hidden"
-              >
-                <span>Quản trị</span>
-              </Link>
-            )}
-
             {isConfigured && <AuthActions />}
           </div>
         </div>
 
-        <div className="border-t border-zinc-100 bg-white">
+        <form role="search" onSubmit={handleHeaderSearch} className="border-t border-zinc-100 px-4 py-1.5 md:hidden" aria-label="Tìm kiếm linh kiện trên di động">
+          <label htmlFor="mobile-header-product-search" className="sr-only">Tìm kiếm linh kiện</label>
+          <div className="flex w-full items-center gap-2 rounded-full border border-zinc-200 bg-zinc-100 px-3.5 py-1.5 text-sm transition focus-within:border-zinc-900 focus-within:bg-white">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="h-4 w-4 shrink-0 text-zinc-400"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              id="mobile-header-product-search"
+              type="search"
+              maxLength={100}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Tìm CPU, VGA, RAM, SSD..."
+              className="w-full min-w-0 bg-transparent text-sm text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
+            />
+          </div>
+        </form>
+      </header>
+
+      <div className="border-b border-zinc-100 bg-white">
           <div className="mx-auto flex min-h-[54px] max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
             <Link
               to="/products"
@@ -213,8 +231,7 @@ export const MainLayout = () => {
               <div className="hidden w-40 sm:block" aria-hidden="true" />
             )}
           </div>
-        </div>
-      </header>
+      </div>
 
       <main className={isFullBleed ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-4 py-6 sm:px-6'}>
         <div className={isFullBleed ? 'mx-auto max-w-7xl px-4 sm:px-6' : ''}>

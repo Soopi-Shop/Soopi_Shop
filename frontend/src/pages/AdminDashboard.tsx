@@ -18,16 +18,33 @@ import { formatPrice } from '../lib/productSearch';
 const control = 'rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-900 transition hover:border-zinc-400 disabled:opacity-50';
 const ACTIVE_ORDER_STATUSES: ReadonlySet<OrderStatusKey> = new Set(['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING']);
 
-function MiniSparkline({ stroke, path }: { stroke: string; path: string }) {
-  return (
-    <svg viewBox="0 0 80 34" fill="none" className="h-8 w-20 shrink-0 opacity-90" aria-hidden="true">
-      <path d={path} stroke={stroke} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+function buildDailySeries(points: DailyRevenuePoint[]): { date: string; time: number; revenue: number; completedOrders: number }[] {
+  const parsed = points
+    .map((pt) => ({ ...pt, time: Date.parse(`${pt.date}T00:00:00Z`) }))
+    .filter((pt) => Number.isFinite(pt.time))
+    .sort((a, b) => a.time - b.time);
+
+  if (parsed.length <= 1) return parsed;
+
+  const DAY_MS = 86_400_000;
+  const minTime = parsed[0].time;
+  const maxTime = parsed[parsed.length - 1].time;
+  const spanDays = Math.round((maxTime - minTime) / DAY_MS);
+  if (spanDays <= 0 || spanDays > 90) return parsed;
+
+  const byDate = new Map(parsed.map((p) => [p.date, p]));
+  const filled: { date: string; time: number; revenue: number; completedOrders: number }[] = [];
+  for (let i = 0; i <= spanDays; i++) {
+    const time = minTime + i * DAY_MS;
+    const date = new Date(time).toISOString().slice(0, 10);
+    filled.push(byDate.get(date) ?? { date, time, revenue: 0, completedOrders: 0 });
+  }
+  return filled;
 }
 
 function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
-  const maxRevenue = Math.max(0, ...points.map((p) => p.revenue));
+  const series = buildDailySeries(points);
+  const maxRevenue = Math.max(0, ...series.map((p) => p.revenue));
   const width = 640;
   const height = 180;
   const padX = 24;
@@ -36,8 +53,12 @@ function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
   const chartW = width - padX * 2;
   const chartH = height - padTop - padBottom;
 
-  const coords = points.map((pt, idx) => {
-    const x = points.length === 1 ? width / 2 : padX + (idx / (points.length - 1)) * chartW;
+  const minTime = series[0]?.time ?? 0;
+  const maxTime = series[series.length - 1]?.time ?? 0;
+  const timeSpan = maxTime - minTime;
+
+  const coords = series.map((pt) => {
+    const x = timeSpan > 0 ? padX + ((pt.time - minTime) / timeSpan) * chartW : width / 2;
     const ratio = maxRevenue > 0 ? pt.revenue / maxRevenue : 0;
     const y = padTop + chartH - ratio * chartH;
     return { x, y, pt };
@@ -65,7 +86,7 @@ function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
             })}
             <path d={areaPath} fill="url(#soopiRevGrad)" />
             <path d={linePath} fill="none" stroke="#0f766e" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            {coords.map((c) => (
+            {coords.filter((c) => c.pt.revenue > 0).map((c) => (
               <circle key={c.pt.date} cx={c.x} cy={c.y} r="3.5" fill="#ffffff" stroke="#0f766e" strokeWidth="2" />
             ))}
             {coords.length > 0 && (
@@ -254,62 +275,47 @@ export function AdminDashboard() {
         <>
           {/* 4 Soft Pastel KPI Summary Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Chỉ số tổng quan">
-            <article className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-[#eef8fc] p-4">
+            <article className="flex min-w-0 flex-col justify-between rounded-2xl border border-sky-100 bg-[#eef8fc] p-4">
               <p className="text-xs font-semibold text-zinc-600">Doanh thu thực thu</p>
-              <div className="mt-3 flex items-end justify-between gap-2">
-                <div>
-                  <p className="font-mono text-xl font-extrabold text-zinc-950">{formatPrice(data.totalRevenue)}</p>
-                  <p className="mt-1 text-[11px] text-zinc-500">Đơn COMPLETED theo ngày hoàn tất (BR-OMS-02)</p>
-                </div>
-                <MiniSparkline stroke="#0f766e" path="M2 28 C18 26, 28 16, 40 20 C52 24, 62 10, 78 6" />
+              <div className="mt-3 min-w-0">
+                <p className="break-words font-mono text-xl font-extrabold text-zinc-950">{formatPrice(data.totalRevenue)}</p>
+                <p className="mt-1 text-[11px] text-zinc-500">Đơn COMPLETED theo ngày hoàn tất (BR-OMS-02)</p>
               </div>
             </article>
 
-            <article className="flex flex-col justify-between rounded-2xl border border-emerald-100 bg-[#effbf3] p-4">
+            <article className="flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-100 bg-[#effbf3] p-4">
               <p className="text-xs font-semibold text-zinc-600">Đơn hoàn tất trong kỳ</p>
-              <div className="mt-3 flex items-end justify-between gap-2">
-                <div>
-                  <p className="font-mono text-2xl font-extrabold text-zinc-950">{data.completedOrders}</p>
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    {`TB/đơn hoàn tất: ${formatPrice(data.averageOrderValue)} · Theo ngày hoàn tất`}
-                  </p>
-                </div>
-                <MiniSparkline stroke="#15803d" path="M2 29 C20 26, 30 18, 44 20 C58 22, 66 9, 78 5" />
+              <div className="mt-3 min-w-0">
+                <p className="font-mono text-2xl font-extrabold text-zinc-950">{data.completedOrders}</p>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {`TB/đơn hoàn tất: ${formatPrice(data.averageOrderValue)} · Theo ngày hoàn tất`}
+                </p>
               </div>
             </article>
 
-            <article className="flex flex-col justify-between rounded-2xl border border-indigo-100 bg-[#f3f4ff] p-4">
+            <article className="flex min-w-0 flex-col justify-between rounded-2xl border border-indigo-100 bg-[#f3f4ff] p-4">
               <p className="text-xs font-semibold text-zinc-600">Tổng đơn phát sinh</p>
-              <div className="mt-3 flex items-end justify-between gap-2">
-                <div>
-                  <p className="font-mono text-2xl font-extrabold text-zinc-950">{data.totalOrders}</p>
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    {`Đang vận hành: ${inProgressOrders} · Lọc theo ngày tạo đơn`}
-                  </p>
-                </div>
-                <MiniSparkline stroke="#4f46e5" path="M2 30 C18 22, 32 18, 46 21 C60 24, 68 11, 78 7" />
+              <div className="mt-3 min-w-0">
+                <p className="font-mono text-2xl font-extrabold text-zinc-950">{data.totalOrders}</p>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {`Đang vận hành: ${inProgressOrders} · Lọc theo ngày tạo đơn`}
+                </p>
               </div>
             </article>
 
             <article
-              className={`flex flex-col justify-between rounded-2xl border p-4 ${
+              className={`flex min-w-0 flex-col justify-between rounded-2xl border p-4 ${
                 data.lowStockTotalCount > 0
                   ? 'border-rose-200 bg-[#fdf4f2]'
                   : 'border-zinc-200 bg-white'
               }`}
             >
               <p className="text-xs font-semibold text-zinc-600">SKU sắp hết / hết hàng</p>
-              <div className="mt-3 flex items-end justify-between gap-2">
-                <div>
-                  <p className={`font-mono text-2xl font-extrabold ${data.lowStockTotalCount > 0 ? 'text-rose-700' : 'text-zinc-950'}`}>
-                    {data.lowStockTotalCount}
-                  </p>
-                  <p className="mt-1 text-[11px] text-zinc-500">Tồn kho ≤ ngưỡng cảnh báo (SKU đang hoạt động)</p>
-                </div>
-                <MiniSparkline
-                  stroke={data.lowStockTotalCount > 0 ? '#be123c' : '#71717a'}
-                  path="M2 8 C18 12, 28 22, 42 18 C54 14, 66 25, 78 28"
-                />
+              <div className="mt-3 min-w-0">
+                <p className={`font-mono text-2xl font-extrabold ${data.lowStockTotalCount > 0 ? 'text-rose-700' : 'text-zinc-950'}`}>
+                  {data.lowStockTotalCount}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-500">Tồn kho ≤ ngưỡng cảnh báo (SKU đang hoạt động)</p>
               </div>
             </article>
           </div>

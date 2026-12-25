@@ -9,7 +9,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 let dom, server, createRoot, root, client, AuthContext, RequireAdmin, AdminLayout, AdminReviews, ProductDetail, api, requests;
 
-const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 35)); }); };
+// Wait for queries and mutations to finish instead of a fixed delay, which failed on a busy machine.
+const settle = async () => {
+  const deadline = Date.now() + 5000;
+  do {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 35)); });
+  } while ((client.isFetching() || client.isMutating()) && Date.now() < deadline);
+};
 
 before(async () => {
   dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173/products/ryzen-7800x3d' });
@@ -339,4 +345,65 @@ test('AdminReviews lists reviews, filters, and toggles visibility; Staff is bloc
   assert.deepEqual(patchPayload, { isVisible: false });
   assert.match(document.body.textContent, /Đã ẩn đánh giá #1/);
   assert.match(document.body.textContent, /Hiển thị lại/);
+});
+
+test('AdminReviews steps back from out-of-range page when filtered results shrink', async () => {
+  let currentTotalPages = 2;
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/admin/reviews') {
+      const page = config.params?.page ?? 0;
+      const items = page < currentTotalPages ? [sampleAdminReview({ id: page + 1 })] : [];
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: { items },
+          meta: { page, size: 20, totalElements: currentTotalPages, totalPages: currentTotalPages, sort: 'createdAt,desc' },
+        },
+      };
+    }
+    if (config.method === 'patch' && config.url === '/admin/reviews/2/visibility') {
+      currentTotalPages = 1;
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: { success: true, data: sampleAdminReview({ id: 2, isVisible: false }) },
+      };
+    }
+    throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+  };
+
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
+          h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+            h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+          ),
+        ),
+      ),
+    );
+  });
+  await settle();
+
+  const nextBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Trang sau');
+  assert.ok(nextBtn, 'Expected next page button');
+  await act(async () => { nextBtn.click(); });
+  await settle();
+  assert.match(document.body.textContent, /Trang 2 \/ 2/);
+
+  const hideBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Ẩn đánh giá'));
+  await act(async () => { hideBtn.click(); });
+  await settle();
+
+  const adminReviewGets = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+  assert.equal(adminReviewGets.at(-1)?.params?.page, 0);
+  assert.ok(adminReviewGets.filter((r) => r.params?.page === 0).length >= 2);
+  assert.match(document.body.textContent, /SOOPI-2026-0001/);
 });

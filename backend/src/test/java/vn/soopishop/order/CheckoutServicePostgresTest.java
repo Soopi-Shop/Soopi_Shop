@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -13,17 +14,24 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
+import vn.soopishop.inventory.InventoryDtos.StockInRequest;
+import vn.soopishop.inventory.InventoryRepository;
+import vn.soopishop.inventory.InventoryService;
 import vn.soopishop.order.CheckoutDtos.CheckoutRequest;
 import vn.soopishop.order.CheckoutDtos.NewAddress;
 import vn.soopishop.order.CheckoutDtos.PaymentMethod;
 import vn.soopishop.payment.PaymentService;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
+import vn.soopishop.voucher.VoucherDtos.ApplyVoucherRequest;
+import vn.soopishop.voucher.VoucherRepository;
+import vn.soopishop.voucher.VoucherService;
 
 import java.math.BigDecimal;
-import java.time.Duration;
+import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -105,7 +113,7 @@ class CheckoutServicePostgresTest {
         assertMoney("100.00", item.listPrice());
         assertMoney("80.00", item.unitPrice());
         assertMoney("160.00", item.lineSubtotal());
-        assertMoney("144.00", jdbc.queryForObject(
+        assertMoney("30144.00", jdbc.queryForObject(
                 "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
         assertEquals(2, jdbc.queryForObject(
                 "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
@@ -130,8 +138,59 @@ class CheckoutServicePostgresTest {
         assertEquals("Test Product", item.productName());
         assertEquals("Test Variant", item.variantName());
         assertMoney("80.00", item.unitPrice());
-        assertMoney("144.00", jdbc.queryForObject(
+        assertMoney("30144.00", jdbc.queryForObject(
                 "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+    }
+
+    @Test
+    void parentCategoryVoucherGivesTheSameTotalsInCartPreviewAndOrder() {
+        long parentId = category("Parent", "parent");
+        jdbc.update("UPDATE categories SET parent_id = ? WHERE id = ?", parentId, categoryId);
+        voucher("PARENT", "0", parentId);
+
+        assertCartPreviewAndOrderAgree("PARENT", "16.00", "30144.00");
+    }
+
+    @Test
+    void voucherMinimumUsesTheWholeCartWhileTheDiscountUsesItsCategory() {
+        addOtherCategoryItem();
+        voucher("MIN260", "260", categoryId);
+
+        assertCartPreviewAndOrderAgree("MIN260", "16.00", "30244.00");
+    }
+
+    @Test
+    void voucherMinimumAboveTheWholeCartIsRejected() {
+        addOtherCategoryItem();
+        voucher("MIN261", "260.01", categoryId);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.preview("clerk-customer-1", "MIN261"));
+        assertEquals("CHECKOUT_VOUCHER_INVALID", error.code().name());
+    }
+
+    @Test
+    void inactiveChildCategoryIsNotEligibleForParentVoucher() {
+        long parentId = category("Parent", "parent");
+        jdbc.update("UPDATE categories SET parent_id = ?, is_active = FALSE WHERE id = ?", parentId, categoryId);
+        voucher("PARENT", "0", parentId);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.preview("clerk-customer-1", "PARENT"));
+        assertEquals("CHECKOUT_VOUCHER_INVALID", error.code().name());
+    }
+
+    @Test
+    void orderWithoutVoucherStoresShippingFee() {
+        long orderId = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(null, PaymentMethod.COD), "shipping-key", "a".repeat(64)));
+
+        assertMoney("30000", jdbc.queryForObject(
+                "SELECT shipping_fee FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertMoney("30160", jdbc.queryForObject(
+                "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertMoney("30160", jdbc.queryForObject(
+                "SELECT amount FROM payments WHERE order_id = ?", BigDecimal.class, orderId));
     }
 
     @Test
@@ -153,31 +212,63 @@ class CheckoutServicePostgresTest {
     }
 
     @Test
-    void simultaneousCheckoutsCannotSellTheLastUnitTwice() throws Exception {
-        jdbc.update("UPDATE product_variants SET stock_quantity = 1 WHERE id = ?", variantId);
-        long secondUserId = user("clerk-customer-2", "customer2@example.com");
-        when(accounts.loadOrProvision("clerk-customer-2")).thenReturn(customer(secondUserId));
-        cart(secondUserId, variantId, 1);
-        CountDownLatch ready = new CountDownLatch(2);
+    void simultaneousCheckoutsCannotOversellAndReconcileWithInventoryLedger() throws Exception {
+        int availableUnits = 3;
+        int buyers = 8;
+        jdbc.update("UPDATE product_variants SET stock_quantity = 0 WHERE id = ?", variantId);
+        jdbc.update("UPDATE cart_items SET quantity = 1 WHERE cart_id = ?", cartId);
+        long staffId = user("clerk-stock-staff", "stock-staff@example.com");
+        jdbc.update("UPDATE users SET role = 'STAFF' WHERE id = ?", staffId);
+        User staff = customer(staffId);
+        staff.setRole(User.Role.STAFF);
+        when(accounts.loadOrProvision("clerk-stock-staff")).thenReturn(staff);
+        InventoryService inventory = new InventoryService(
+                new InventoryRepository(JdbcClient.create(jdbc)), accounts);
+        transactions.executeWithoutResult(status ->
+                inventory.stockIn("clerk-stock-staff", new StockInRequest(variantId, availableUnits, "Opening stock")));
+        for (int buyer = 2; buyer <= buyers; buyer++) {
+            String clerkId = "clerk-customer-" + buyer;
+            long buyerId = user(clerkId, "customer" + buyer + "@example.com");
+            when(accounts.loadOrProvision(clerkId)).thenReturn(customer(buyerId));
+            cart(buyerId, variantId, 1);
+        }
+
+        CountDownLatch ready = new CountDownLatch(buyers);
         CountDownLatch start = new CountDownLatch(1);
-        var pool = Executors.newFixedThreadPool(2);
+        var results = new ArrayList<Future<Integer>>();
+        var pool = Executors.newFixedThreadPool(buyers);
         try {
-            var first = pool.submit(() -> tryCheckout("clerk-customer-1", ready, start));
-            var second = pool.submit(() -> tryCheckout("clerk-customer-2", ready, start));
+            for (int buyer = 1; buyer <= buyers; buyer++) {
+                String clerkId = "clerk-customer-" + buyer;
+                results.add(pool.submit(() -> tryCheckout(clerkId, ready, start)));
+            }
             assertTrue(ready.await(5, TimeUnit.SECONDS));
             start.countDown();
-            assertEquals(1, (int) first.get(Duration.ofSeconds(10).toMillis(), TimeUnit.MILLISECONDS)
-                    + (int) second.get(Duration.ofSeconds(10).toMillis(), TimeUnit.MILLISECONDS));
+            int successful = 0;
+            for (var result : results) {
+                successful += result.get(10, TimeUnit.SECONDS);
+            }
+            assertEquals(availableUnits, successful);
         } finally {
             pool.shutdownNow();
         }
 
         assertEquals(0, jdbc.queryForObject(
                 "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
-        assertEquals(1, jdbc.queryForObject("""
-                SELECT COUNT(*) FROM inventory_transactions WHERE transaction_type = 'ORDER_DEDUCT'
-                """, Integer.class));
+        assertEquals(availableUnits, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+        assertEquals(availableUnits, jdbc.queryForObject("SELECT COUNT(*) FROM payments", Integer.class));
+        assertEquals(buyers - availableUnits, jdbc.queryForObject("SELECT COUNT(*) FROM cart_items", Integer.class));
+        assertEquals(availableUnits, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM inventory_transactions
+                WHERE variant_id = ? AND transaction_type = 'ORDER_DEDUCT' AND quantity_change = -1
+                """, Integer.class, variantId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM inventory_transactions
+                WHERE variant_id = ? AND (quantity_before < 0 OR quantity_after < 0)
+                """, Integer.class, variantId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT SUM(quantity_change) FROM inventory_transactions WHERE variant_id = ?
+                """, Integer.class, variantId));
     }
 
     private int tryCheckout(String clerkUserId, CountDownLatch ready, CountDownLatch start) throws Exception {
@@ -246,12 +337,55 @@ class CheckoutServicePostgresTest {
 
         assertEquals("PAYMENT_PROVIDER_UNAVAILABLE", error.code().name());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM payments", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transactions", Integer.class));
         assertEquals(4, jdbc.queryForObject(
                 "SELECT stock_quantity FROM product_variants WHERE id = ?", Integer.class, variantId));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT used_count FROM vouchers WHERE id = ?", Integer.class, voucherId));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM cart_items WHERE cart_id = ?", Integer.class, cartId));
+    }
+
+    private void assertCartPreviewAndOrderAgree(String code, String discount, String finalTotal) {
+        var cart = new VoucherService(new VoucherRepository(JdbcClient.create(jdbc)))
+                .apply("clerk-customer-1", new ApplyVoucherRequest(code));
+        var preview = service.preview("clerk-customer-1", code);
+        long orderId = transactions.execute(status -> service.createOrder("clerk-customer-1",
+                request(code, PaymentMethod.COD), "agree-key", "a".repeat(64)));
+
+        assertMoney(discount, cart.voucherDiscount());
+        assertMoney(finalTotal, cart.finalTotal());
+        assertMoney(discount, preview.voucherDiscount());
+        assertMoney(finalTotal, preview.finalTotal());
+        assertMoney(discount, jdbc.queryForObject(
+                "SELECT voucher_discount FROM orders WHERE id = ?", BigDecimal.class, orderId));
+        assertMoney(finalTotal, jdbc.queryForObject(
+                "SELECT final_total FROM orders WHERE id = ?", BigDecimal.class, orderId));
+    }
+
+    private long category(String name, String slug) {
+        return jdbc.queryForObject("INSERT INTO categories (name, slug) VALUES (?, ?) RETURNING id",
+                Long.class, name, slug);
+    }
+
+    private void addOtherCategoryItem() {
+        long productId = jdbc.queryForObject("""
+                INSERT INTO products (category_id, brand_id, name, slug)
+                SELECT ?, id, 'Other Product', 'other-product' FROM brands RETURNING id
+                """, Long.class, category("Other", "other"));
+        jdbc.update("INSERT INTO cart_items (cart_id, variant_id, quantity) VALUES (?, ?, 1)",
+                cartId, variant(productId, "SKU-2", 4, "100.00", "100.00"));
+    }
+
+    private void voucher(String code, String minOrderValue, long applicableCategoryId) {
+        jdbc.update("""
+                INSERT INTO vouchers
+                  (code, name, discount_type, discount_value, min_order_value, usage_limit,
+                   start_at, end_at, applicable_category_id)
+                VALUES (?, 'Ten percent', 'PERCENT', 10, ?, 5,
+                        NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', ?)
+                """, code, new BigDecimal(minOrderValue), applicableCategoryId);
     }
 
     private CheckoutRequest request(String voucherCode, PaymentMethod method) {

@@ -1,13 +1,13 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../hooks/useAuthContext';
 import { cartQueryKey } from '../hooks/useCart';
 import {
   checkoutError, createCheckoutOrder, fetchCheckoutContext, previewCheckout,
 } from '../lib/checkout';
-import type { CheckoutAddress, CheckoutPreview, CheckoutRequest } from '../lib/checkout';
+import type { CheckoutAddress, CheckoutRequest } from '../lib/checkout';
 import { PaymentActionPanel } from '../components/PaymentActionPanel';
 
 const fieldClass = 'w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900';
@@ -33,13 +33,17 @@ function newIdempotencyKey() {
 export function Checkout() {
   const { getToken, isLoaded, isSignedIn, role, currentUserId, profileError } = useAuthContext();
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const initialVoucherCode = typeof (location.state as { voucherCode?: unknown } | null)?.voucherCode === 'string'
+    ? (location.state as { voucherCode: string }).voucherCode.trim()
+    : '';
   const [addressId, setAddressId] = useState<number | null>(null);
   const [useNewAddress, setUseNewAddress] = useState(false);
   const [newAddress, setNewAddress] = useState<InlineAddress>(emptyAddress);
-  const [voucherCode, setVoucherCode] = useState('');
+  const [voucherCode, setVoucherCode] = useState(initialVoucherCode);
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'SANDBOX'>('COD');
-  const [pricePreview, setPricePreview] = useState<CheckoutPreview | null>(null);
+  const autoPreviewedVoucherRef = useRef(false);
   const lastAttemptRef = useRef<{ signature: string; key: string } | null>(null);
 
   const isNonCustomerSignedIn = isLoaded && isSignedIn && role != null && role !== 'CUSTOMER';
@@ -54,8 +58,23 @@ export function Checkout() {
 
   const preview = useMutation({
     mutationFn: (code: string) => previewCheckout(getToken, code),
-    onSuccess: setPricePreview,
   });
+  const pricePreview = preview.data ?? null;
+  const { mutate: runPreview, reset: resetPreview } = preview;
+
+  useEffect(() => {
+    if (
+      !initialVoucherCode
+      || autoPreviewedVoucherRef.current
+      || !canLoadContext
+      || !context.isSuccess
+      || context.data.items.length === 0
+    ) {
+      return;
+    }
+    autoPreviewedVoucherRef.current = true;
+    runPreview(initialVoucherCode);
+  }, [initialVoucherCode, canLoadContext, context.isSuccess, context.data, runPreview]);
 
   const order = useMutation({
     mutationFn: ({ request, key }: { request: CheckoutRequest; key: string }) =>
@@ -118,7 +137,8 @@ export function Checkout() {
   const paymentAttempt = orderResult?.paymentAttempt;
   const subtotal = pricePreview?.subtotal ?? context.data.subtotal;
   const discount = pricePreview?.voucherDiscount ?? 0;
-  const finalTotal = pricePreview?.finalTotal ?? subtotal;
+  const shippingFee = pricePreview?.shippingFee ?? context.data.shippingFee;
+  const finalTotal = pricePreview?.finalTotal ?? context.data.finalTotal;
   const defaultAddressId = context.data.addresses.find(address => address.isDefault)?.id ?? null;
   const selectedAddressId = addressId ?? defaultAddressId;
   const addressFormVisible = useNewAddress || context.data.addresses.length === 0;
@@ -232,7 +252,7 @@ export function Checkout() {
         <div className="flex gap-2">
           <label className="sr-only" htmlFor="voucher-code">Mã voucher</label>
           <input id="voucher-code" className={fieldClass} maxLength={50} placeholder="Mã voucher"
-            value={voucherCode} onChange={event => { setVoucherCode(event.target.value); setPricePreview(null); }} />
+            value={voucherCode} onChange={event => { setVoucherCode(event.target.value); resetPreview(); }} />
           <button type="button" className={buttonClass} disabled={preview.isPending}
             onClick={() => preview.mutate(voucherCode)}>
             Áp dụng
@@ -243,6 +263,7 @@ export function Checkout() {
         <dl className="space-y-2 border-t pt-3">
           <div className="flex justify-between"><dt>Tạm tính</dt><dd>{money.format(subtotal)} ₫</dd></div>
           <div className="flex justify-between"><dt>Giảm voucher</dt><dd>-{money.format(discount)} ₫</dd></div>
+          <div className="flex justify-between"><dt>Phí vận chuyển</dt><dd>{money.format(shippingFee)} ₫</dd></div>
           <div className="flex justify-between font-bold"><dt>Tổng thanh toán</dt><dd>{money.format(finalTotal)} ₫</dd></div>
         </dl>
         {order.isError && (

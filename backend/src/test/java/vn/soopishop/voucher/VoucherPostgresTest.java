@@ -28,7 +28,7 @@ import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static vn.soopishop.voucher.VoucherDtos.*;
 
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class VoucherPostgresTest {
     @Container
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");

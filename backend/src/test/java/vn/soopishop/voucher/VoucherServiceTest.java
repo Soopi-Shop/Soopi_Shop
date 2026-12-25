@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static vn.soopishop.voucher.VoucherDtos.*;
 import vn.soopishop.voucher.VoucherRepository.CartCategorySubtotal;
+import vn.soopishop.voucher.VoucherRepository.UserAccess;
 
 class VoucherServiceTest {
     private static final Instant NOW_INSTANT = Instant.parse("2026-12-06T12:00:00Z");
@@ -30,7 +31,8 @@ class VoucherServiceTest {
     void setup() {
         repository = mock(VoucherRepository.class);
         service = new VoucherService(repository, Clock.fixed(NOW_INSTANT, ZoneOffset.UTC));
-        when(repository.findUserIdByClerkId("user_customer")).thenReturn(Optional.of(10L));
+        when(repository.findUserAccessByClerkId("user_customer"))
+                .thenReturn(Optional.of(new UserAccess(10L, "CUSTOMER", "ACTIVE")));
         when(repository.activeCategoryTree(anyLong())).thenAnswer(call -> List.of(call.<Long>getArgument(0)));
         cart("1000000", 2L);
     }
@@ -109,6 +111,23 @@ class VoucherServiceTest {
         when(repository.findCartSubtotals(10L)).thenReturn(List.of());
         expect(ErrorCode.CART_EMPTY, () -> service.apply("user_customer", new ApplyVoucherRequest("SOOPI10")));
         verify(repository, never()).findByCodeIgnoreCase(anyString());
+    }
+
+    @Test
+    void applyBlocksLockedAccountAndNonCustomerRolesAtServiceLayer() {
+        when(repository.findUserAccessByClerkId("user_locked"))
+                .thenReturn(Optional.of(new UserAccess(11L, "CUSTOMER", "LOCKED")));
+        when(repository.findUserAccessByClerkId("user_admin"))
+                .thenReturn(Optional.of(new UserAccess(12L, "ADMIN", "ACTIVE")));
+        when(repository.findUserAccessByClerkId("user_staff"))
+                .thenReturn(Optional.of(new UserAccess(13L, "STAFF", "ACTIVE")));
+
+        expect(ErrorCode.AUTH_ACCOUNT_LOCKED, () -> service.apply("user_locked", new ApplyVoucherRequest("SOOPI10")));
+        expect(ErrorCode.AUTH_FORBIDDEN, () -> service.apply("user_admin", new ApplyVoucherRequest("SOOPI10")));
+        expect(ErrorCode.AUTH_FORBIDDEN, () -> service.apply("user_staff", new ApplyVoucherRequest("SOOPI10")));
+        verify(repository, never()).findCartSubtotals(11L);
+        verify(repository, never()).findCartSubtotals(12L);
+        verify(repository, never()).findCartSubtotals(13L);
     }
 
     @Test
@@ -230,5 +249,81 @@ class VoucherServiceTest {
                     .compareTo(result.voucherDiscount()));
             assertEquals(0, new BigDecimal("20100000").compareTo(result.subtotalAmount()));
         }
+    }
+
+    @Test
+    void applyBoundaryTimeWindowUsageAndMinOrderThresholds() {
+        // Exact startAt, exact endAt, usedCount = usageLimit - 1, userUsedCount = perUserLimit - 1, subtotal == minOrderValue
+        cart("1000000.00", 2L);
+        when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(1);
+        when(repository.findByCodeIgnoreCase("BOUNDARY")).thenReturn(Optional.of(
+                voucher(DiscountType.FIXED, "100000", null, "1000000.00", 5, 4, 2, null,
+                        NOW, NOW, true)
+        ));
+        ApplyVoucherResponse exactMatch = service.apply("user_customer", new ApplyVoucherRequest("BOUNDARY"));
+        assertEquals(0, new BigDecimal("100000").compareTo(exactMatch.voucherDiscount()));
+
+        // 1 second after endAt -> VOUCHER_EXPIRED
+        when(repository.findByCodeIgnoreCase("JUST_EXPIRED")).thenReturn(Optional.of(
+                voucher(DiscountType.FIXED, "100000", null, "1000000.00", 5, 4, 2, null,
+                        NOW.minusDays(1), NOW.minusSeconds(1), true)
+        ));
+        expect(ErrorCode.VOUCHER_EXPIRED, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("JUST_EXPIRED")));
+
+        // 0.01 below minOrderValue -> VOUCHER_MIN_ORDER_NOT_MET
+        cart("999999.99", 2L);
+        expect(ErrorCode.VOUCHER_MIN_ORDER_NOT_MET, () ->
+                service.apply("user_customer", new ApplyVoucherRequest("BOUNDARY")));
+    }
+
+    @Test
+    void applyBoundaryShippingThresholdAndNonNegativeTotal() {
+        when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(0);
+        when(repository.findByCodeIgnoreCase("FULL100")).thenReturn(Optional.of(
+                voucher(DiscountType.PERCENT, "100", null, "0", 10, 0, 1, null,
+                        NOW.minusDays(1), NOW.plusDays(1), true)
+        ));
+
+        // Subtotal = 2,000,000 -> free shipping (0) and 100% discount -> finalTotal = 0 (>= 0)
+        cart("2000000", 2L);
+        ApplyVoucherResponse freeShip = service.apply("user_customer", new ApplyVoucherRequest("FULL100"));
+        assertEquals(0, BigDecimal.ZERO.compareTo(freeShip.shippingFee()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(freeShip.finalTotal()));
+
+        // Subtotal = 1,999,999 -> shippingFee = 30,000 and 100% discount -> finalTotal = 30,000 (>= 0)
+        cart("1999999", 2L);
+        ApplyVoucherResponse paidShip = service.apply("user_customer", new ApplyVoucherRequest("FULL100"));
+        assertEquals(0, new BigDecimal("30000").compareTo(paidShip.shippingFee()));
+        assertEquals(0, new BigDecimal("30000").compareTo(paidShip.finalTotal()));
+    }
+
+    @Test
+    void listHandlesNullQuerySafely() {
+        when(repository.search("", null, 0, 20)).thenReturn(new VoucherPage(List.of(), 0, 20, 0, 0));
+        VoucherPage page = service.list(null, null, 0, 20);
+        assertEquals(0, page.totalElements());
+        verify(repository).search("", null, 0, 20);
+    }
+
+    @Test
+    void applyUsesHalfUpRoundingAndValidatesMinOrderOnWholeCartSubtotal() {
+        when(repository.countActiveUserOrdersWithVoucher(10L, 1L)).thenReturn(0);
+        when(repository.findCartSubtotals(10L)).thenReturn(List.of(
+                new CartCategorySubtotal(2L, new BigDecimal("100.05")),
+                new CartCategorySubtotal(9L, new BigDecimal("999899.95"))
+        ));
+        when(repository.activeCategoryTree(2L)).thenReturn(List.of(2L));
+        when(repository.findByCodeIgnoreCase("ROUND10")).thenReturn(Optional.of(
+                voucher(DiscountType.PERCENT, "10", null, "1000000.00", 10, 0, 1, 2L,
+                        NOW.minusDays(1), NOW.plusDays(1), true)
+        ));
+
+        // Whole cart subtotal == 1,000,000.00 meets minOrderValue; discount on 100.05 at 10% = 10.005 -> 10.01 (HALF_UP)
+        ApplyVoucherResponse res = service.apply("user_customer", new ApplyVoucherRequest("ROUND10"));
+        assertEquals(0, new BigDecimal("1000000.00").compareTo(res.subtotalAmount()));
+        assertEquals(0, new BigDecimal("10.01").compareTo(res.voucherDiscount()));
+        assertEquals(0, new BigDecimal("30000").compareTo(res.shippingFee()));
+        assertEquals(0, new BigDecimal("1029989.99").compareTo(res.finalTotal()));
     }
 }

@@ -24,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 public class CheckoutService {
@@ -46,10 +47,12 @@ public class CheckoutService {
     public CheckoutContext context(String clerkUserId) {
         User customer = customer(clerkUserId);
         List<CheckoutRepository.CartLineRow> lines = checkout.findCartLines(customer.getId());
+        BigDecimal subtotal = subtotal(lines);
+        BigDecimal shippingFee = lines.isEmpty() ? ZERO : ShippingFee.forSubtotal(subtotal);
         return new CheckoutContext(
                 checkout.findAddresses(customer.getId()).stream().map(CheckoutService::addressOption).toList(),
                 lines.stream().map(CheckoutService::cartLine).toList(),
-                subtotal(lines));
+                subtotal, shippingFee, subtotal.add(shippingFee));
     }
 
     @Transactional(readOnly = true)
@@ -155,12 +158,8 @@ public class CheckoutService {
         BigDecimal subtotal = subtotal(lines);
         BigDecimal discount = ZERO;
         if (voucher != null) {
-            validateVoucher(voucher, lines, userId);
-            BigDecimal eligibleSubtotal = lines.stream()
-                    .filter(line -> voucher.applicableCategoryId() == null
-                            || line.categoryId() == voucher.applicableCategoryId())
-                    .map(line -> line.salePrice().multiply(BigDecimal.valueOf(line.quantity())))
-                    .reduce(ZERO, BigDecimal::add);
+            BigDecimal eligibleSubtotal = eligibleSubtotal(voucher, lines);
+            validateVoucher(voucher, subtotal, eligibleSubtotal, userId);
             if ("PERCENT".equals(voucher.discountType())) {
                 discount = eligibleSubtotal.multiply(voucher.discountValue())
                         .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
@@ -172,14 +171,24 @@ public class CheckoutService {
             }
             discount = discount.min(eligibleSubtotal).setScale(2, RoundingMode.HALF_UP);
         }
-        BigDecimal shippingFee = ZERO;
-        BigDecimal finalTotal = subtotal.subtract(discount).add(shippingFee).max(ZERO)
+        BigDecimal shippingFee = ShippingFee.forSubtotal(subtotal);
+        BigDecimal finalTotal = subtotal.subtract(discount).max(ZERO).add(shippingFee)
                 .setScale(2, RoundingMode.HALF_UP);
         return new PricePreview(subtotal, discount, shippingFee, finalTotal);
     }
 
-    private void validateVoucher(CheckoutRepository.VoucherRow voucher,
-                                 List<CheckoutRepository.CartLineRow> lines, long userId) {
+    /** Items a voucher may discount: its category and active descendants, as in the cart quote (N1-35). */
+    private BigDecimal eligibleSubtotal(CheckoutRepository.VoucherRow voucher,
+                                        List<CheckoutRepository.CartLineRow> lines) {
+        if (voucher.applicableCategoryId() == null) {
+            return subtotal(lines);
+        }
+        Set<Long> categoryIds = Set.copyOf(checkout.activeCategoryTree(voucher.applicableCategoryId()));
+        return subtotal(lines.stream().filter(line -> categoryIds.contains(line.categoryId())).toList());
+    }
+
+    private void validateVoucher(CheckoutRepository.VoucherRow voucher, BigDecimal subtotal,
+                                 BigDecimal eligibleSubtotal, long userId) {
         OffsetDateTime now = OffsetDateTime.now();
         if (!voucher.active() || now.isBefore(voucher.startAt()) || now.isAfter(voucher.endAt())
                 || voucher.usedCount() >= voucher.usageLimit()) {
@@ -189,15 +198,10 @@ public class CheckoutService {
         if (usedByCustomer >= voucher.perUserLimit()) {
             throw invalidVoucher("Bạn đã sử dụng hết lượt áp dụng voucher này.");
         }
-        BigDecimal eligibleSubtotal = lines.stream()
-                .filter(line -> voucher.applicableCategoryId() == null
-                        || line.categoryId() == voucher.applicableCategoryId())
-                .map(line -> line.salePrice().multiply(BigDecimal.valueOf(line.quantity())))
-                .reduce(ZERO, BigDecimal::add);
         if (voucher.applicableCategoryId() != null && eligibleSubtotal.signum() == 0) {
             throw invalidVoucher("Voucher không áp dụng cho danh mục sản phẩm trong giỏ hàng.");
         }
-        if (eligibleSubtotal.compareTo(voucher.minOrderValue()) < 0) {
+        if (subtotal.compareTo(voucher.minOrderValue()) < 0) {
             throw invalidVoucher("Giỏ hàng chưa đạt giá trị tối thiểu để áp dụng voucher.");
         }
     }
