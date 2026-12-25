@@ -88,8 +88,15 @@ public class VoucherService {
         if (normalizedCode.isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-        long userId = vouchers.findUserIdByClerkId(clerkUserId)
+        VoucherRepository.UserAccess user = vouchers.findUserAccessByClerkId(clerkUserId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_USER_NOT_SYNCED));
+        if ("LOCKED".equalsIgnoreCase(user.status())) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+        }
+        if (!"CUSTOMER".equalsIgnoreCase(user.role())) {
+            throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+        }
+        long userId = user.id();
         if (vouchers.hasInactiveCartItems(userId)) {
             throw new BusinessException(ErrorCode.CART_ITEM_INACTIVE);
         }

@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static vn.soopishop.voucher.VoucherDtos.*;
 import vn.soopishop.voucher.VoucherRepository.CartCategorySubtotal;
+import vn.soopishop.voucher.VoucherRepository.UserAccess;
 
 class VoucherServiceTest {
     private static final Instant NOW_INSTANT = Instant.parse("2026-12-06T12:00:00Z");
@@ -30,7 +31,8 @@ class VoucherServiceTest {
     void setup() {
         repository = mock(VoucherRepository.class);
         service = new VoucherService(repository, Clock.fixed(NOW_INSTANT, ZoneOffset.UTC));
-        when(repository.findUserIdByClerkId("user_customer")).thenReturn(Optional.of(10L));
+        when(repository.findUserAccessByClerkId("user_customer"))
+                .thenReturn(Optional.of(new UserAccess(10L, "CUSTOMER", "ACTIVE")));
         when(repository.activeCategoryTree(anyLong())).thenAnswer(call -> List.of(call.<Long>getArgument(0)));
         cart("1000000", 2L);
     }
@@ -109,6 +111,23 @@ class VoucherServiceTest {
         when(repository.findCartSubtotals(10L)).thenReturn(List.of());
         expect(ErrorCode.CART_EMPTY, () -> service.apply("user_customer", new ApplyVoucherRequest("SOOPI10")));
         verify(repository, never()).findByCodeIgnoreCase(anyString());
+    }
+
+    @Test
+    void applyBlocksLockedAccountAndNonCustomerRolesAtServiceLayer() {
+        when(repository.findUserAccessByClerkId("user_locked"))
+                .thenReturn(Optional.of(new UserAccess(11L, "CUSTOMER", "LOCKED")));
+        when(repository.findUserAccessByClerkId("user_admin"))
+                .thenReturn(Optional.of(new UserAccess(12L, "ADMIN", "ACTIVE")));
+        when(repository.findUserAccessByClerkId("user_staff"))
+                .thenReturn(Optional.of(new UserAccess(13L, "STAFF", "ACTIVE")));
+
+        expect(ErrorCode.AUTH_ACCOUNT_LOCKED, () -> service.apply("user_locked", new ApplyVoucherRequest("SOOPI10")));
+        expect(ErrorCode.AUTH_FORBIDDEN, () -> service.apply("user_admin", new ApplyVoucherRequest("SOOPI10")));
+        expect(ErrorCode.AUTH_FORBIDDEN, () -> service.apply("user_staff", new ApplyVoucherRequest("SOOPI10")));
+        verify(repository, never()).findCartSubtotals(11L);
+        verify(repository, never()).findCartSubtotals(12L);
+        verify(repository, never()).findCartSubtotals(13L);
     }
 
     @Test

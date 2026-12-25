@@ -49,6 +49,7 @@ jobs:
               'payment.PaymentPostgresTest',
               'product.ProductSearchPostgresTest',
               'review.ReviewPostgresTest',
+              'system.SystemE2ePostgresTest',
               'user.UserAccountPostgresTest',
               'user.UserProfilePostgresTest',
           ):

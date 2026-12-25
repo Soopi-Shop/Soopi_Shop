@@ -1,30 +1,44 @@
 import { Suspense, lazy } from 'react';
-import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { MainLayout } from './layouts/MainLayout';
 import { Home } from './pages/Home';
 import { Promotions } from './pages/Promotions';
 import { ProductSearch } from './pages/ProductSearch';
 import { Cart } from './pages/Cart';
-import { AdminLayout } from './layouts/AdminLayout';
 import { RequireAdmin } from './components/RequireAdmin';
 import { RequireStaffOrAdmin } from './components/RequireStaffOrAdmin';
 import { ApiErrorNotice } from './components/ApiErrorNotice';
-import { AdminDashboard } from './pages/AdminDashboard';
-import { AdminProducts } from './pages/AdminProducts';
-import { AdminProductEditor } from './pages/AdminProductEditor';
-import { AdminCatalogReference } from './pages/AdminCatalogReference';
-import { AdminUsers } from './pages/AdminUsers';
-import { AdminVouchers } from './pages/AdminVouchers';
-import { Checkout } from './pages/Checkout';
-import { PaymentResult } from './pages/PaymentResult';
-import { AdminInventory } from './pages/AdminInventory';
-import { AdminReviews } from './pages/AdminReviews';
-import { AccountProfile } from './pages/AccountProfile';
-import { AdminOrders } from './pages/AdminOrders';
-import { CustomerOrders } from './pages/CustomerOrders';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 
 const ProductDetail = lazy(() => import('./pages/ProductDetail').then(m => ({ default: m.ProductDetail })));
 const ProductCompare = lazy(() => import('./pages/ProductCompare').then(m => ({ default: m.ProductCompare })));
+const Checkout = lazy(() => import('./pages/Checkout').then(m => ({ default: m.Checkout })));
+const PaymentResult = lazy(() => import('./pages/PaymentResult').then(m => ({ default: m.PaymentResult })));
+const AccountProfile = lazy(() => import('./pages/AccountProfile').then(m => ({ default: m.AccountProfile })));
+const CustomerOrders = lazy(() => import('./pages/CustomerOrders').then(m => ({ default: m.CustomerOrders })));
+
+const AdminLayout = lazy(() => import('./layouts/AdminLayout').then(m => ({ default: m.AdminLayout })));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
+const AdminProducts = lazy(() => import('./pages/AdminProducts').then(m => ({ default: m.AdminProducts })));
+const AdminProductEditor = lazy(() => import('./pages/AdminProductEditor').then(m => ({ default: m.AdminProductEditor })));
+const AdminCatalogReference = lazy(() => import('./pages/AdminCatalogReference').then(m => ({ default: m.AdminCatalogReference })));
+const AdminUsers = lazy(() => import('./pages/AdminUsers').then(m => ({ default: m.AdminUsers })));
+const AdminVouchers = lazy(() => import('./pages/AdminVouchers').then(m => ({ default: m.AdminVouchers })));
+const AdminInventory = lazy(() => import('./pages/AdminInventory').then(m => ({ default: m.AdminInventory })));
+const AdminReviews = lazy(() => import('./pages/AdminReviews').then(m => ({ default: m.AdminReviews })));
+const AdminOrders = lazy(() => import('./pages/AdminOrders').then(m => ({ default: m.AdminOrders })));
+
+function LazyRoute({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return (
+    <RouteErrorBoundary resetKey={pathname}>
+      <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
+        {children}
+      </Suspense>
+    </RouteErrorBoundary>
+  );
+}
 
 function App() {
   return (
@@ -35,42 +49,28 @@ function App() {
           <Route index element={<Home />} />
           <Route path="promotions" element={<Promotions />} />
           <Route path="products" element={<ProductSearch />} />
-          <Route
-            path="products/:idOrSlug"
-            element={
-              <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
-                <ProductDetail />
-              </Suspense>
-            }
-          />
-          <Route
-            path="compare"
-            element={
-              <Suspense fallback={<div className="p-6 text-center text-gray-600">Đang tải...</div>}>
-                <ProductCompare />
-              </Suspense>
-            }
-          />
+          <Route path="products/:idOrSlug" element={<LazyRoute><ProductDetail /></LazyRoute>} />
+          <Route path="compare" element={<LazyRoute><ProductCompare /></LazyRoute>} />
           <Route path="cart" element={<Cart />} />
-          <Route path="orders" element={<CustomerOrders />} />
-          <Route path="checkout" element={<Checkout />} />
-          <Route path="payment/result" element={<PaymentResult />} />
-          <Route path="profile" element={<AccountProfile />} />
+          <Route path="orders" element={<LazyRoute><CustomerOrders /></LazyRoute>} />
+          <Route path="checkout" element={<LazyRoute><Checkout /></LazyRoute>} />
+          <Route path="payment/result" element={<LazyRoute><PaymentResult /></LazyRoute>} />
+          <Route path="profile" element={<LazyRoute><AccountProfile /></LazyRoute>} />
         </Route>
-        <Route path="/admin" element={<RequireStaffOrAdmin><AdminLayout /></RequireStaffOrAdmin>}>
+        <Route path="/admin" element={<RequireStaffOrAdmin><LazyRoute><AdminLayout /></LazyRoute></RequireStaffOrAdmin>}>
           <Route index element={<Navigate to="dashboard" replace />} />
-          <Route path="dashboard" element={<AdminDashboard />} />
-          <Route path="orders" element={<AdminOrders />} />
-          <Route path="inventory" element={<AdminInventory />} />
-          <Route path="products" element={<RequireAdmin><AdminProducts /></RequireAdmin>} />
-          <Route path="products/new" element={<RequireAdmin><AdminProductEditor /></RequireAdmin>} />
-          <Route path="products/:id" element={<RequireAdmin><AdminProductEditor /></RequireAdmin>} />
-          <Route path="categories" element={<RequireAdmin><AdminCatalogReference key="categories" kind="categories" /></RequireAdmin>} />
-          <Route path="brands" element={<RequireAdmin><AdminCatalogReference key="brands" kind="brands" /></RequireAdmin>} />
-          <Route path="categories/:categoryId/attributes" element={<RequireAdmin><AdminCatalogReference kind="attributes" /></RequireAdmin>} />
-          <Route path="vouchers" element={<RequireAdmin><AdminVouchers /></RequireAdmin>} />
-          <Route path="reviews" element={<RequireAdmin><AdminReviews /></RequireAdmin>} />
-          <Route path="users" element={<RequireAdmin><AdminUsers /></RequireAdmin>} />
+          <Route path="dashboard" element={<LazyRoute><AdminDashboard /></LazyRoute>} />
+          <Route path="orders" element={<LazyRoute><AdminOrders /></LazyRoute>} />
+          <Route path="inventory" element={<LazyRoute><AdminInventory /></LazyRoute>} />
+          <Route path="products" element={<RequireAdmin><LazyRoute><AdminProducts /></LazyRoute></RequireAdmin>} />
+          <Route path="products/new" element={<RequireAdmin><LazyRoute><AdminProductEditor /></LazyRoute></RequireAdmin>} />
+          <Route path="products/:id" element={<RequireAdmin><LazyRoute><AdminProductEditor /></LazyRoute></RequireAdmin>} />
+          <Route path="categories" element={<RequireAdmin><LazyRoute><AdminCatalogReference key="categories" kind="categories" /></LazyRoute></RequireAdmin>} />
+          <Route path="brands" element={<RequireAdmin><LazyRoute><AdminCatalogReference key="brands" kind="brands" /></LazyRoute></RequireAdmin>} />
+          <Route path="categories/:categoryId/attributes" element={<RequireAdmin><LazyRoute><AdminCatalogReference kind="attributes" /></LazyRoute></RequireAdmin>} />
+          <Route path="vouchers" element={<RequireAdmin><LazyRoute><AdminVouchers /></LazyRoute></RequireAdmin>} />
+          <Route path="reviews" element={<RequireAdmin><LazyRoute><AdminReviews /></LazyRoute></RequireAdmin>} />
+          <Route path="users" element={<RequireAdmin><LazyRoute><AdminUsers /></LazyRoute></RequireAdmin>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

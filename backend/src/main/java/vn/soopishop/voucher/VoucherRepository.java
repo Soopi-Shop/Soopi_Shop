@@ -14,6 +14,7 @@ public class VoucherRepository {
     private final JdbcClient jdbc;
 
     public record CartCategorySubtotal(long categoryId, BigDecimal subtotal) {}
+    public record UserAccess(long id, String role, String status) {}
 
     private static final RowMapper<VoucherAdminView> MAPPER = (rs, rowNum) -> new VoucherAdminView(
             rs.getLong("id"),
@@ -112,10 +113,14 @@ public class VoucherRepository {
                 .single();
     }
 
-    public Optional<Long> findUserIdByClerkId(String clerkUserId) {
-        return jdbc.sql("SELECT id FROM users WHERE clerk_user_id = :clerkUserId")
+    public Optional<UserAccess> findUserAccessByClerkId(String clerkUserId) {
+        return jdbc.sql("SELECT id, role, status FROM users WHERE clerk_user_id = :clerkUserId")
                 .param("clerkUserId", clerkUserId)
-                .query(Long.class)
+                .query((rs, row) -> new UserAccess(
+                        rs.getLong("id"),
+                        rs.getString("role"),
+                        rs.getString("status")
+                ))
                 .optional();
     }
 
