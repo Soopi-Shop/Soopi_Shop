@@ -16,7 +16,7 @@ import {
 } from '../lib/orders';
 import type { OrderStatus } from '../lib/orders';
 
-const btnClass = 'rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 disabled:cursor-not-allowed disabled:opacity-50';
+const btnClass = 'rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-zinc-800 transition hover:border-zinc-400 disabled:cursor-not-allowed disabled:opacity-50';
 const money = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
 
 export function AdminOrders() {
@@ -121,14 +121,14 @@ export function AdminOrders() {
   const isTerminal = detail ? (detail.status === 'COMPLETED' || detail.status === 'CANCELLED') : false;
 
   return (
-    <section className="space-y-5 text-left text-gray-900">
+    <section className="mx-auto max-w-7xl space-y-5 text-left text-zinc-950">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="m-0! text-2xl! font-bold! text-gray-900!">Quản lý đơn hàng</h1>
+        <h1 className="m-0! text-2xl! font-extrabold! tracking-tight! text-zinc-950!">Quản lý đơn hàng</h1>
         <form onSubmit={handleSearch} className="flex flex-wrap gap-2">
           <input
             type="search"
             placeholder="Tìm mã đơn, tên, SĐT..."
-            className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900"
+            className="rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-sm text-zinc-900 outline-none focus:border-zinc-900"
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
           />
@@ -136,11 +136,11 @@ export function AdminOrders() {
         </form>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc trạng thái đơn hàng quản trị">
+      <div className="flex flex-wrap gap-2 rounded-2xl border border-zinc-200/80 bg-white p-3" role="group" aria-label="Lọc trạng thái đơn hàng quản trị">
         <button
           type="button"
           aria-pressed={statusFilter === ''}
-          className={`${btnClass} ${statusFilter === '' ? 'bg-gray-900! text-white!' : ''}`}
+          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${statusFilter === '' ? 'bg-zinc-950 text-white' : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-900 hover:bg-white'}`}
           onClick={() => { setStatusFilter(''); setPage(0); }}
         >
           Tất cả
@@ -150,7 +150,7 @@ export function AdminOrders() {
             key={st}
             type="button"
             aria-pressed={statusFilter === st}
-            className={`${btnClass} ${statusFilter === st ? 'bg-gray-900! text-white!' : ''}`}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${statusFilter === st ? 'bg-zinc-950 text-white' : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-900 hover:bg-white'}`}
             onClick={() => { setStatusFilter(st); setPage(0); }}
           >
             {ORDER_STATUS_LABELS[st]}
@@ -185,8 +185,8 @@ export function AdminOrders() {
                       type="button"
                       disabled={transitionMutation.isPending}
                       onClick={() => selectOrder(item.id)}
-                      className={`w-full rounded border bg-white p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                        selectedOrderId === item.id ? 'border-blue-600 bg-blue-50/40' : 'border-gray-200 hover:bg-gray-50'
+                      className={`w-full rounded-2xl border bg-white p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                        selectedOrderId === item.id ? 'border-zinc-950 bg-zinc-50 ring-1 ring-zinc-950/10' : 'border-zinc-200/80 hover:border-zinc-400'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -224,7 +224,7 @@ export function AdminOrders() {
             )}
           </div>
 
-          <div className="rounded border bg-white p-4">
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-5">
             {selectedOrderId === null && (
               <p className="text-sm text-gray-600">Chọn một đơn hàng để xem chi tiết và điều phối trạng thái vòng đời.</p>
             )}

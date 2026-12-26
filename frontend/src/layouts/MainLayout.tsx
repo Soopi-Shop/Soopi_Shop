@@ -65,10 +65,12 @@ export const MainLayout = () => {
     <div className="min-h-screen flex flex-col bg-white text-zinc-950">
       <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/95 backdrop-blur" aria-label="Main header">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 md:h-16">
-          <Link to="/" className="inline-flex shrink-0 items-center gap-2.5 text-zinc-950 no-underline">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-950 text-sm font-extrabold tracking-tight text-white">
-              S
-            </span>
+          <Link to="/" className="inline-flex shrink-0 items-center gap-2 text-zinc-950 no-underline">
+            <img
+              src="/images/soopi-logo-mark.png"
+              alt=""
+              className="h-8 w-8 shrink-0 object-contain md:h-9 md:w-9"
+            />
             <span className="text-lg font-extrabold tracking-tight text-zinc-950">SOOPI</span>
             <span className="sr-only">Soopi Shop</span>
           </Link>
@@ -213,13 +215,13 @@ export const MainLayout = () => {
                 <Link to="/profile" className={navLinkClass(pathname.startsWith('/profile'))}>Tài khoản</Link>
               )}
               {canAccessPanel && (
-                <Link to="/admin" className={navLinkClass(pathname.startsWith('/admin'))}>Quản trị</Link>
+                <Link to="/admin/dashboard" className={navLinkClass(pathname.startsWith('/admin'))}>Quản trị</Link>
               )}
             </nav>
 
             {canAccessPanel ? (
               <Link
-                to="/admin"
+                to="/admin/dashboard"
                 className="hidden items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 sm:inline-flex"
               >
                 <span>Bảng quản trị</span>

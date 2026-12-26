@@ -40,7 +40,22 @@ export function AdminProducts() {
         <p>{products.data?.totalElements} sản phẩm</p>
         {!products.data?.items.length && <p>Không tìm thấy sản phẩm phù hợp.</p>}
         <ul className="divide-y divide-gray-200">{products.data?.items.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div><strong>{item.name}</strong><p>{item.status === 'INACTIVE' ? 'Đã ẩn' : item.status === 'OUT_OF_STOCK' ? 'Hết hàng' : 'Đang bán'}</p></div>
+          <div>
+            <strong>{item.name}</strong>
+            <div className="mt-1">
+              <span
+                className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                  item.status === 'ACTIVE'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : item.status === 'OUT_OF_STOCK'
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-zinc-200 bg-zinc-100 text-zinc-600'
+                }`}
+              >
+                {item.status === 'INACTIVE' ? 'Đã ẩn' : item.status === 'OUT_OF_STOCK' ? 'Hết hàng' : 'Đang bán'}
+              </span>
+            </div>
+          </div>
           <div className="flex gap-2"><Link className={action} to={`/admin/products/${item.id}`}>Chi tiết / Sửa</Link><button className={action} disabled={mutation.isPending || item.status === 'INACTIVE'} onClick={() => { void hide(item.id); }}>Ẩn</button></div>
         </li>)}</ul>
         <nav className="flex flex-wrap items-center gap-3" aria-label="Phân trang sản phẩm">
