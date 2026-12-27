@@ -75,6 +75,10 @@ test('renders Vietnamese trigger, opens calendar on Monday-first grid, and selec
 
   const emptyValueSpan = trigger.querySelector('span');
   assert.ok(emptyValueSpan);
+  assert.ok(emptyValueSpan.id);
+  assert.equal(trigger.getAttribute('aria-label'), 'Từ ngày');
+  assert.equal(trigger.getAttribute('aria-describedby'), emptyValueSpan.id);
+  assert.equal(document.getElementById(trigger.getAttribute('aria-describedby'))?.textContent, 'dd/mm/yyyy');
   assert.ok(emptyValueSpan.classList.contains('tabular-nums'));
   assert.ok(emptyValueSpan.classList.contains('text-zinc-400'));
   assert.equal(emptyValueSpan.classList.contains('font-mono'), false);
@@ -108,6 +112,8 @@ test('renders Vietnamese trigger, opens calendar on Monday-first grid, and selec
   assert.match(trigger.textContent ?? '', /15\/12\/2026/);
   const selectedValueSpan = trigger.querySelector('span');
   assert.ok(selectedValueSpan);
+  assert.equal(trigger.getAttribute('aria-describedby'), selectedValueSpan.id);
+  assert.equal(document.getElementById(trigger.getAttribute('aria-describedby'))?.textContent, '15/12/2026');
   assert.ok(selectedValueSpan.classList.contains('tabular-nums'));
   assert.ok(selectedValueSpan.classList.contains('text-zinc-900'));
   assert.equal(selectedValueSpan.classList.contains('font-mono'), false);
@@ -496,4 +502,114 @@ test('renders custom placeholder when empty and displays formatted date once sel
   });
 
   assert.match(trigger.textContent ?? '', /12\/12\/2026/);
+});
+
+test('arrow and page keys do not hijack focus outside the day grid while Escape still closes popup', async () => {
+  await renderPicker({
+    label: 'Từ ngày',
+    initialValue: '2026-12-15',
+    today: '2026-12-27',
+  });
+
+  const trigger = document.querySelector('button[aria-label="Từ ngày"]');
+  await act(async () => {
+    trigger.click();
+  });
+
+  const dialog = document.querySelector('[role="dialog"]');
+  const prevBtn = dialog?.querySelector('button[aria-label="Tháng trước"]');
+  assert.ok(dialog && prevBtn);
+
+  await act(async () => {
+    prevBtn.focus();
+  });
+  assert.equal(document.activeElement, prevBtn);
+
+  const arrowEvent = new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+  await act(async () => {
+    prevBtn.dispatchEvent(arrowEvent);
+  });
+  assert.equal(arrowEvent.defaultPrevented, false);
+  assert.equal(document.activeElement, prevBtn);
+  assert.match(dialog.textContent ?? '', /Tháng 12, 2026/);
+
+  const pageUpEvent = new window.KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, cancelable: true });
+  await act(async () => {
+    prevBtn.dispatchEvent(pageUpEvent);
+  });
+  assert.equal(pageUpEvent.defaultPrevented, false);
+  assert.equal(document.activeElement, prevBtn);
+  assert.match(dialog.textContent ?? '', /Tháng 12, 2026/);
+
+  await act(async () => {
+    prevBtn.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+  assert.equal(document.activeElement, trigger);
+});
+
+test('pressing Escape inside a parent dialog guards cancel across microtasks via dialogGuard', async () => {
+  dom.window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  dom.window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+
+  let dialogCancelClosed = false;
+  function DialogHarness() {
+    const [openDialog, setOpenDialog] = useState(true);
+    if (!openDialog) return null;
+    return h('dialog', {
+      ref: (el) => {
+        if (el && !el.open) el.showModal();
+      },
+      onCancel: (event) => {
+        if (!event.defaultPrevented) {
+          dialogCancelClosed = true;
+          setOpenDialog(false);
+        }
+      },
+    },
+    h(ControlledDatePicker, {
+      label: 'Ngày bắt đầu',
+      initialValue: '2026-12-15',
+      today: '2026-12-27',
+    }));
+  }
+
+  await act(async () => {
+    root.render(h(DialogHarness));
+  });
+
+  const parentDialog = document.querySelector('dialog');
+  const trigger = parentDialog?.querySelector('button[aria-label="Ngày bắt đầu"]');
+  assert.ok(parentDialog && parentDialog.open && trigger);
+
+  await act(async () => {
+    trigger.click();
+  });
+  assert.ok(parentDialog.querySelector('[role="dialog"]'));
+
+  const delayedCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    document.activeElement.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+    parentDialog.dispatchEvent(delayedCancel);
+  });
+  assert.equal(delayedCancel.defaultPrevented, true);
+  assert.equal(parentDialog.querySelector('[role="dialog"]'), null);
+  assert.equal(parentDialog.open, true);
+  assert.equal(dialogCancelClosed, false);
+  assert.equal(document.activeElement, trigger);
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const nextCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    parentDialog.dispatchEvent(nextCancel);
+  });
+  assert.equal(nextCancel.defaultPrevented, false);
+  assert.equal(dialogCancelClosed, true);
 });

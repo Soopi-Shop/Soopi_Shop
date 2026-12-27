@@ -24,7 +24,7 @@ const MAX_TOASTS = 3;
 
 let nextId = 0;
 let toasts: readonly ToastItem[] = [];
-const dismissCallbacks = new Map<number, (id: number) => void>();
+const dismissCallbacks = new Map<number, Array<(id: number) => void>>();
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -32,9 +32,10 @@ function notify() {
 }
 
 function invokeDismiss(id: number) {
-  const cb = dismissCallbacks.get(id);
-  if (cb) {
-    dismissCallbacks.delete(id);
+  const callbacks = dismissCallbacks.get(id);
+  if (!callbacks) return;
+  dismissCallbacks.delete(id);
+  for (const cb of callbacks) {
     cb(id);
   }
 }
@@ -52,7 +53,12 @@ export function showToast(input: ToastInput): number {
       revision: existing.revision + 1,
     };
     if (input.onDismiss) {
-      dismissCallbacks.set(existing.id, input.onDismiss);
+      const existingCallbacks = dismissCallbacks.get(existing.id);
+      if (existingCallbacks) {
+        existingCallbacks.push(input.onDismiss);
+      } else {
+        dismissCallbacks.set(existing.id, [input.onDismiss]);
+      }
     }
     const next = toasts.slice();
     next[existingIndex] = updated;
@@ -71,7 +77,7 @@ export function showToast(input: ToastInput): number {
     revision: 1,
   };
   if (input.onDismiss) {
-    dismissCallbacks.set(id, input.onDismiss);
+    dismissCallbacks.set(id, [input.onDismiss]);
   }
 
   const combined = [...toasts, item];

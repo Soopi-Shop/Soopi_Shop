@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { guardParentDialogCancel } from '../lib/dialogGuard';
 
 export interface ComboboxOption {
   value: string;
@@ -68,18 +69,6 @@ function findNextEnabledIndex(list: ComboboxOption[], current: number, direction
   }
   if (!list[current].disabled) return current;
   return direction === 1 ? findFirstEnabledIndex(list) : findLastEnabledIndex(list);
-}
-
-function guardParentDialogCancel(wrapper: HTMLElement | null) {
-  const parentDialog = wrapper?.closest('dialog');
-  if (!parentDialog) return;
-  const preventCancel = (cancelEvent: Event) => {
-    cancelEvent.preventDefault();
-  };
-  parentDialog.addEventListener('cancel', preventCancel, { capture: true, once: true });
-  queueMicrotask(() => {
-    parentDialog.removeEventListener('cancel', preventCancel, { capture: true });
-  });
 }
 
 function computePopupPosition(trigger: HTMLElement | null): PopupPosition {
@@ -492,14 +481,6 @@ export function Combobox({
         event.preventDefault();
         setActiveIndex(findNextEnabledIndex(filteredOptions, resolvedActiveIndex, -1));
         return;
-      case 'Home':
-        event.preventDefault();
-        setActiveIndex(findFirstEnabledIndex(filteredOptions));
-        return;
-      case 'End':
-        event.preventDefault();
-        setActiveIndex(findLastEnabledIndex(filteredOptions));
-        return;
       case 'Enter':
         event.preventDefault();
         event.stopPropagation();
@@ -620,9 +601,7 @@ export function Combobox({
               <input
                 ref={searchInputRef}
                 type="text"
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={true}
+                role="searchbox"
                 aria-controls={listboxId}
                 aria-activedescendant={activeOptionId}
                 aria-label={searchAriaLabel}

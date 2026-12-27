@@ -291,9 +291,12 @@ test('searchable combobox auto-enables over 8 options and filters Vietnamese acc
   const searchInput = document.querySelector('input[placeholder="Tìm..."]');
   assert.ok(searchInput);
   assert.equal(document.activeElement, searchInput);
-  assert.equal(searchInput.getAttribute('role'), 'combobox');
-  assert.equal(searchInput.getAttribute('aria-expanded'), 'true');
+  assert.equal(document.querySelectorAll('[role="combobox"]').length, 1);
+  assert.equal(searchInput.getAttribute('role'), 'searchbox');
+  assert.equal(searchInput.getAttribute('aria-expanded'), null);
+  assert.equal(searchInput.getAttribute('aria-autocomplete'), null);
   assert.equal(searchInput.getAttribute('aria-controls'), document.querySelector('[role="listbox"]')?.id);
+  assert.equal(searchInput.getAttribute('aria-label'), 'Tìm danh mục');
 
   await setInputValue(searchInput, 'dien thoai');
   let visibleOptions = [...document.querySelectorAll('[role="option"]')];
@@ -356,11 +359,22 @@ test('pressing Escape inside a dialog closes only the listbox, not the dialog', 
   await click(trigger);
   assert.ok(dialog.querySelector('[role="listbox"]'));
 
-  await pressKey(document.activeElement, 'Escape');
+  // Cancel fired after microtask flush (before setTimeout 0) is still prevented
+  const delayedCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    document.activeElement.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+    dialog.dispatchEvent(delayedCancel);
+  });
+  assert.equal(delayedCancel.defaultPrevented, true);
   assert.equal(dialog.querySelector('[role="listbox"]'), null);
   assert.equal(dialog.open, true);
   assert.equal(dialogCancelClosed, false);
   assert.equal(document.activeElement, trigger);
+
+  await new Promise(resolve => setTimeout(resolve, 10));
 
   // Direct cancel event while listbox is open is also prevented
   await click(trigger);
@@ -373,6 +387,47 @@ test('pressing Escape inside a dialog closes only the listbox, not the dialog', 
   assert.equal(dialog.querySelector('[role="listbox"]'), null);
   assert.equal(dialog.open, true);
   assert.equal(dialogCancelClosed, false);
+
+  // Once listbox is closed and guard expires, cancel closes the dialog
+  const secondCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    dialog.dispatchEvent(secondCancel);
+  });
+  assert.equal(secondCancel.defaultPrevented, false);
+  assert.equal(dialogCancelClosed, true);
+});
+
+test('Home and End keep default caret behavior when searchbox is focused', async () => {
+  await mount(
+    h(ControlledCombobox, {
+      label: 'Danh mục',
+      searchable: true,
+      initial: '1',
+      options: [
+        { value: '1', label: 'Bo mạch chủ' },
+        { value: '2', label: 'Bộ vi xử lý' },
+        { value: '3', label: 'Card đồ họa' },
+      ],
+    }),
+  );
+
+  const trigger = document.querySelector('button[role="combobox"]');
+  await click(trigger);
+  const searchInput = document.querySelector('input[role="searchbox"]');
+  assert.ok(searchInput);
+  assert.equal(document.activeElement, searchInput);
+
+  await pressKey(searchInput, 'ArrowDown');
+  const activeBefore = searchInput.getAttribute('aria-activedescendant');
+  assert.equal(document.getElementById(activeBefore)?.textContent.trim(), 'Bộ vi xử lý');
+
+  const homeEvent = await pressKey(searchInput, 'Home');
+  assert.equal(homeEvent.defaultPrevented, false);
+  assert.equal(searchInput.getAttribute('aria-activedescendant'), activeBefore);
+
+  const endEvent = await pressKey(searchInput, 'End');
+  assert.equal(endEvent.defaultPrevented, false);
+  assert.equal(searchInput.getAttribute('aria-activedescendant'), activeBefore);
 });
 
 test('clicking outside closes listbox without returning focus to trigger', async () => {

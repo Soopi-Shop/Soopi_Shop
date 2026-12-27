@@ -69,7 +69,8 @@ function ToastCard({ toast }: { toast: ToastItem }) {
 
   return (
     <div
-      role={toast.kind === 'error' ? 'alert' : 'status'}
+      role={toast.kind === 'error' ? 'alert' : undefined}
+      data-toast-kind={toast.kind}
       onMouseEnter={() => {
         hoveredRef.current = true;
         pauseTimer();
@@ -154,12 +155,74 @@ function ToastCard({ toast }: { toast: ToastItem }) {
 
 export function ToastViewport() {
   const toasts = useSyncExternalStore(subscribeToasts, getToasts, getServerToasts);
-  if (toasts.length === 0) return null;
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const isPopoverOpenRef = useRef(false);
+  const prevRevisionsRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    const prevRevisions = prevRevisionsRef.current;
+    const hasNewToast = toasts.some((toast) => prevRevisions.get(toast.id) !== toast.revision);
+    const nextRevisions = new Map<number, number>();
+    for (const toast of toasts) {
+      nextRevisions.set(toast.id, toast.revision);
+    }
+    prevRevisionsRef.current = nextRevisions;
+
+    if (!el) return;
+    const canShow = typeof el.showPopover === 'function';
+    const canHide = typeof el.hidePopover === 'function';
+
+    if (toasts.length === 0) {
+      if (isPopoverOpenRef.current && canHide) {
+        try {
+          el.hidePopover();
+        } catch {
+          // Bỏ qua nếu popover đã đóng.
+        }
+      }
+      isPopoverOpenRef.current = false;
+      return;
+    }
+
+    const hasOpenDialog = Boolean(document.querySelector('dialog[open]'));
+    if (hasNewToast && hasOpenDialog && isPopoverOpenRef.current) {
+      if (canHide) {
+        try {
+          el.hidePopover();
+        } catch {
+          // Bỏ qua nếu popover chưa mở.
+        }
+      }
+      if (canShow) {
+        try {
+          el.showPopover();
+          isPopoverOpenRef.current = true;
+        } catch {
+          isPopoverOpenRef.current = false;
+        }
+      }
+      return;
+    }
+
+    if (!isPopoverOpenRef.current && canShow) {
+      try {
+        el.showPopover();
+        isPopoverOpenRef.current = true;
+      } catch {
+        isPopoverOpenRef.current = false;
+      }
+    }
+  }, [toasts]);
 
   return (
     <div
+      ref={viewportRef}
       data-toast-viewport=""
-      className="pointer-events-none fixed top-4 right-3 left-3 z-[60] flex flex-col items-end gap-2 sm:left-auto sm:right-4 sm:w-full sm:max-w-[380px]"
+      popover="manual"
+      aria-live="polite"
+      aria-atomic="false"
+      className="pointer-events-none fixed inset-auto top-4 right-3 bottom-auto left-3 z-[60] m-0 flex w-auto flex-col items-end gap-2 overflow-visible border-0 bg-transparent p-0 text-inherit sm:left-auto sm:right-4 sm:w-full sm:max-w-[380px]"
     >
       {toasts.map((toast) => (
         <ToastCard key={toast.id} toast={toast} />

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { formatDisplayDate, formatIsoDateUtc } from '../lib/dashboard';
+import { guardParentDialogCancel } from '../lib/dialogGuard';
 
 export interface DatePickerProps {
   label: string;
@@ -156,6 +157,7 @@ export function DatePicker({
 }: DatePickerProps) {
   const triggerId = useId();
   const dialogId = useId();
+  const valueId = useId();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -189,6 +191,7 @@ export function DatePicker({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        guardParentDialogCancel(wrapperRef.current);
         setOpen(false);
         triggerRef.current?.focus();
       }
@@ -202,12 +205,20 @@ export function DatePicker({
       }
     }
 
+    const parentDialog = wrapperRef.current?.closest('dialog') ?? null;
+    function handleDialogCancel(event: Event) {
+      event.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+    }
+
     document.addEventListener('mousedown', handleDocumentMouseDown);
     document.addEventListener('keydown', handleDocumentKeyDown);
     window.addEventListener('resize', handleWindowResize);
     if (popupStrategy === 'fixed') {
       window.addEventListener('scroll', handleWindowResize, true);
     }
+    parentDialog?.addEventListener('cancel', handleDialogCancel, { capture: true });
     return () => {
       document.removeEventListener('mousedown', handleDocumentMouseDown);
       document.removeEventListener('keydown', handleDocumentKeyDown);
@@ -215,6 +226,7 @@ export function DatePicker({
       if (popupStrategy === 'fixed') {
         window.removeEventListener('scroll', handleWindowResize, true);
       }
+      parentDialog?.removeEventListener('cancel', handleDialogCancel, { capture: true });
     };
   }, [open, popupStrategy]);
 
@@ -295,6 +307,16 @@ export function DatePicker({
   }
 
   function handleDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopPropagation();
+      guardParentDialogCancel(wrapperRef.current);
+      closeAndFocusTrigger();
+    }
+  }
+
+  function handleGridKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     switch (event.key) {
       case 'ArrowLeft':
         event.preventDefault();
@@ -319,11 +341,6 @@ export function DatePicker({
       case 'PageDown':
         event.preventDefault();
         moveFocusTo(addMonthsUtc(focusedDate, 1), true);
-        break;
-      case 'Escape':
-        event.preventDefault();
-        event.stopPropagation();
-        closeAndFocusTrigger();
         break;
       default:
         break;
@@ -384,6 +401,7 @@ export function DatePicker({
         ref={triggerRef}
         type="button"
         aria-label={label}
+        aria-describedby={valueId}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
@@ -393,7 +411,7 @@ export function DatePicker({
           ?? 'mt-1 inline-flex min-w-[140px] items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 transition hover:border-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-900'
         }
       >
-        <span className={value ? 'tabular-nums text-zinc-900' : 'tabular-nums text-zinc-400'}>
+        <span id={valueId} className={value ? 'tabular-nums text-zinc-900' : 'tabular-nums text-zinc-400'}>
           {value ? formatDisplayDate(value) : (placeholder ?? 'dd/mm/yyyy')}
         </span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true">
@@ -450,7 +468,7 @@ export function DatePicker({
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-1" onKeyDown={handleGridKeyDown}>
             {Array.from({ length: leadingEmpty }, (_, index) => (
               <span key={`empty-${index}`} aria-hidden="true" />
             ))}

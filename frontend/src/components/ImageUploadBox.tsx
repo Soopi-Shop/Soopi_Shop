@@ -77,6 +77,7 @@ export function ImageUploadBox({
   }, []);
 
   const addFiles = (fileList: FileList | File[]) => {
+    if (disabled || uploading) return;
     const incoming = Array.from(fileList);
     if (!incoming.length) return;
 
@@ -122,6 +123,10 @@ export function ImageUploadBox({
   };
 
   const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (disabled || uploading) {
+      event.target.value = '';
+      return;
+    }
     if (event.target.files) {
       addFiles(event.target.files);
     }
@@ -130,7 +135,11 @@ export function ImageUploadBox({
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (!disabled && !dragging) setDragging(true);
+    if (disabled || uploading) {
+      if (dragging) setDragging(false);
+      return;
+    }
+    if (!dragging) setDragging(true);
   };
 
   const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
@@ -142,7 +151,7 @@ export function ImageUploadBox({
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragging(false);
-    if (disabled) return;
+    if (disabled || uploading) return;
     if (event.dataTransfer?.files?.length) {
       addFiles(event.dataTransfer.files);
     }
@@ -162,6 +171,7 @@ export function ImageUploadBox({
   const handleUpload = async () => {
     if (!onUpload || !selectedFiles.length || disabled || uploading) return;
     setUploading(true);
+    setDragging(false);
     setErrors([]);
     try {
       const urls = await onUpload(selectedFiles.map(item => item.file));
@@ -187,7 +197,7 @@ export function ImageUploadBox({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={`flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed p-4 text-center transition focus-within:border-zinc-900 ${
-          dragging ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-300 bg-white'
+          dragging && !disabled && !uploading ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-300 bg-white'
         }`}
       >
         <input

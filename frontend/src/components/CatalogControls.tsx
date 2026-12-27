@@ -63,7 +63,12 @@ export function RecordForm({ fields, initial, onSave, onChange, onCancel, busy, 
     event.preventDefault();
     const result = normalizeValues(fields, initial, values);
     const missingRequiredMoney = fields.some(field => field.type === 'money' && field.required && result[field.name] === '');
-    if (missingRequiredMoney) return;
+    const missingRequiredSelect = fields.some(field => {
+      if (field.type !== 'select' || !field.required) return false;
+      const rawValue = String(values[field.name] ?? '');
+      return rawValue === '' || !(field.options ?? []).some(option => String(option.value) === rawValue);
+    });
+    if (missingRequiredMoney || missingRequiredSelect) return;
     onSave(result);
   };
   return <form onSubmit={submit} className={className} aria-label={title}>
@@ -84,12 +89,13 @@ export function RecordForm({ fields, initial, onSave, onChange, onCancel, busy, 
           const rawValue = String(values[field.name] ?? '');
           const selectValue = selectOptions.some(option => option.value === rawValue)
             ? rawValue
-            : (selectOptions[0]?.value ?? '');
+            : '';
           return <Combobox
             key={field.name}
             label={field.label}
             labelClassName="text-sm font-medium text-zinc-700"
             value={selectValue}
+            placeholder={field.placeholder ?? `Chọn ${field.label.toLowerCase()}`}
             required={field.required}
             disabled={busy}
             onChange={nextValue => updateValue(field.name, nextValue)}

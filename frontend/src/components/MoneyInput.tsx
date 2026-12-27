@@ -8,16 +8,8 @@ export interface MoneyInputProps
   onChange: (rawValue: string, formatted: string) => void;
 }
 
-function formatDisplayValue(value: string): string {
-  if (!value) return '';
-  if (/^\d+\.\d{1,2}$/.test(value)) {
-    return formatMoneyInput(Number(value));
-  }
-  return formatMoneyInput(value);
-}
-
 export function MoneyInput({ value, onChange, className, ...rest }: MoneyInputProps) {
-  const displayValue = formatDisplayValue(value);
+  const displayValue = formatMoneyInput(value);
   const pendingCaretRef = useRef<{ input: HTMLInputElement; pos: number } | null>(null);
   const [, setCaretTick] = useState(0);
 
