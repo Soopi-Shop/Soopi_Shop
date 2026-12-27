@@ -90,6 +90,10 @@ export function AccountProfile() {
       addressId !== null
         ? updateMyAddress(getToken, addressId, input)
         : createMyAddress(getToken, input),
+    onMutate: () => {
+      setDefaultMutation.reset();
+      deleteAddressMutation.reset();
+    },
     onSuccess: (_, variables) => {
       invalidateAddresses();
       setShowAddressForm(false);
@@ -105,17 +109,20 @@ export function AccountProfile() {
 
   const setDefaultMutation = useMutation({
     mutationFn: (addressId: number) => setDefaultMyAddress(getToken, addressId),
+    onMutate: () => {
+      deleteAddressMutation.reset();
+    },
     onSuccess: () => {
       invalidateAddresses();
       showToast({ kind: 'success', text: 'Đã cập nhật địa chỉ giao hàng mặc định.' });
-    },
-    onError: err => {
-      showToast({ kind: 'error', text: userProfileError(err) });
     },
   });
 
   const deleteAddressMutation = useMutation({
     mutationFn: (addressId: number) => deleteMyAddress(getToken, addressId),
+    onMutate: () => {
+      setDefaultMutation.reset();
+    },
     onSuccess: (_, deletedId) => {
       invalidateAddresses();
       setConfirmDeleteId(null);
@@ -128,12 +135,14 @@ export function AccountProfile() {
       }
       showToast({ kind: 'success', text: 'Đã xóa địa chỉ giao hàng.' });
     },
-    onError: err => {
-      showToast({ kind: 'error', text: userProfileError(err) });
-    },
   });
 
   const addressActionPending = saveAddressMutation.isPending || setDefaultMutation.isPending || deleteAddressMutation.isPending;
+  const addressActionError = setDefaultMutation.error ?? deleteAddressMutation.error;
+  const clearAddressActionErrors = () => {
+    setDefaultMutation.reset();
+    deleteAddressMutation.reset();
+  };
 
   const handleProfileSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -152,6 +161,7 @@ export function AccountProfile() {
 
   const openCreateAddress = () => {
     if (addressActionPending) return;
+    clearAddressActionErrors();
     saveAddressMutation.reset();
     setEditingAddressId(null);
     setAddressForm({
@@ -166,6 +176,7 @@ export function AccountProfile() {
 
   const openEditAddress = (address: UserAddress) => {
     if (addressActionPending) return;
+    clearAddressActionErrors();
     saveAddressMutation.reset();
     setEditingAddressId(address.id);
     setAddressForm({
@@ -184,6 +195,7 @@ export function AccountProfile() {
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (addressActionPending) return;
+    clearAddressActionErrors();
     const isFirst = editingAddressId === null && (addressesQuery.data?.length ?? 0) === 0;
     const payload: AddressInput = isFirst ? { ...addressForm, isDefault: true } : { ...addressForm };
     const err = validateAddressForm(payload);
@@ -448,9 +460,21 @@ export function AccountProfile() {
             {addressesQuery.isError && (
               <div role="alert" className="space-y-2 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
                 <p>{userProfileError(addressesQuery.error)}</p>
-                <button type="button" className={buttonClass} onClick={() => { void addressesQuery.refetch(); }}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => {
+                    clearAddressActionErrors();
+                    void addressesQuery.refetch();
+                  }}
+                >
                   Thử lại
                 </button>
+              </div>
+            )}
+            {addressActionError && (
+              <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                <p>{userProfileError(addressActionError)}</p>
               </div>
             )}
             {addressesQuery.data && addressesQuery.data.length === 0 && !showAddressForm && (
@@ -526,7 +550,10 @@ export function AccountProfile() {
                             type="button"
                             className="rounded border border-red-300 bg-white px-3 py-2 text-sm text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                             disabled={addressActionPending}
-                            onClick={() => setConfirmDeleteId(address.id)}
+                            onClick={() => {
+                              clearAddressActionErrors();
+                              setConfirmDeleteId(address.id);
+                            }}
                           >
                             Xóa
                           </button>

@@ -335,11 +335,19 @@ export function AdminVouchers({ now }: AdminVouchersProps = {}) {
     }
     const startParsed = parseLocalDateTime(editing.startAt);
     const endParsed = parseLocalDateTime(editing.endAt);
-    if ((!startParsed.ok && startParsed.reason === 'time') || (!endParsed.ok && endParsed.reason === 'time')) {
+    if (!startParsed.ok && startParsed.reason === 'date') {
+      setFormError('Chọn ngày bắt đầu.');
+      return;
+    }
+    if (!endParsed.ok && endParsed.reason === 'date') {
+      setFormError('Chọn ngày kết thúc.');
+      return;
+    }
+    if (!startParsed.ok || !endParsed.ok) {
       setFormError('Nhập giờ theo dạng 24 giờ, ví dụ 08:30.');
       return;
     }
-    if (!startParsed.ok || !endParsed.ok || endParsed.date <= startParsed.date) {
+    if (endParsed.date <= startParsed.date) {
       setFormError('Thời gian kết thúc phải sau thời gian bắt đầu.');
       return;
     }
@@ -620,9 +628,13 @@ export function AdminVouchers({ now }: AdminVouchersProps = {}) {
           onKeyDownCapture={event => {
             if (event.key === 'Escape' && dialog.current?.querySelector('[role="dialog"], [role="listbox"]')) {
               ignoreNextCancelRef.current = true;
-              queueMicrotask(() => {
+              const timer = setTimeout(() => {
                 ignoreNextCancelRef.current = false;
-              });
+              }, 0);
+              const handle = timer as unknown as { unref?: () => void };
+              if (typeof handle?.unref === 'function') {
+                handle.unref();
+              }
             }
           }}
           onCancel={event => {

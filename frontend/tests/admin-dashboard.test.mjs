@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { act, createElement as h } from 'react';
@@ -401,7 +401,7 @@ test('keeps rendering dashboard without error alert when previous-period query f
   assert.doesNotMatch(document.body.textContent ?? '', /so với kỳ trước/);
 });
 
-test('disambiguates duplicate product names within the same table only', async () => {
+test('always renders product and variant on one line in both tables, omitting blank or already-included variants without SKU sublines', async () => {
   api.defaults.adapter = async (config) => {
     requests.push(config);
     return {
@@ -415,18 +415,26 @@ test('disambiguates duplicate product names within the same table only', async (
               variantName: '1TB NVMe', sku: 'SSD-990-1TB', totalQuantitySold: 5, totalRevenue: 15000000, currentStock: 10,
             },
             {
-              productId: 20, variantId: 202, productName: 'SSD Samsung 990 PRO',
-              variantName: '2TB NVMe', sku: 'SSD-990-2TB', totalQuantitySold: 3, totalRevenue: 16500000, currentStock: 4,
-            },
-            {
               productId: 10, variantId: 100, productName: 'AMD Ryzen 7 7800X3D',
               variantName: 'Box', sku: 'AMD-7800X3D', totalQuantitySold: 2, totalRevenue: 19780000, currentStock: 3,
+            },
+            {
+              productId: 30, variantId: 301, productName: 'RAM DDR5 32GB',
+              variantName: '32GB', sku: 'RAM-DDR5-32', totalQuantitySold: 1, totalRevenue: 3200000, currentStock: 6,
+            },
+            {
+              productId: 40, variantId: 401, productName: 'Mainboard B650',
+              variantName: '   ', sku: 'MB-B650', totalQuantitySold: 1, totalRevenue: 4500000, currentStock: 2,
             },
           ],
           lowStockVariants: [
             {
               variantId: 100, productId: 10, productName: 'AMD Ryzen 7 7800X3D',
               variantName: 'Box', sku: 'AMD-7800X3D', stockQuantity: 3, lowStockThreshold: 5, salePrice: 9890000,
+            },
+            {
+              variantId: 202, productId: 20, productName: 'SSD Samsung 990 PRO 2TB',
+              variantName: '2tb', sku: 'SSD-990-2TB', stockQuantity: 1, lowStockThreshold: 5, salePrice: 5500000,
             },
           ],
         }),
@@ -443,16 +451,85 @@ test('disambiguates duplicate product names within the same table only', async (
   const lowTable = document.querySelector('section[aria-label="Sản phẩm sắp hết hàng"]');
   assert.ok(topTable && lowTable);
 
-  const topText = topTable.textContent ?? '';
-  assert.match(topText, /SSD Samsung 990 PRO – 1TB NVMe/);
-  assert.match(topText, /SSD Samsung 990 PRO – 2TB NVMe/);
-  assert.doesNotMatch(topText, /AMD Ryzen 7 7800X3D – Box/);
-  assert.doesNotMatch(topText, /SSD-990-1TB/);
-  assert.doesNotMatch(topText, /AMD-7800X3D/);
+  const topNameCells = [...topTable.querySelectorAll('tbody tr td:first-child')];
+  assert.deepEqual(
+    topNameCells.map((cell) => cell.textContent?.trim()),
+    [
+      'SSD Samsung 990 PRO – 1TB NVMe',
+      'AMD Ryzen 7 7800X3D – Box',
+      'RAM DDR5 32GB',
+      'Mainboard B650',
+    ],
+  );
+  for (const cell of topNameCells) {
+    assert.equal(cell.querySelectorAll('p').length, 1);
+  }
+  assert.doesNotMatch(topTable.textContent ?? '', /SSD-990-1TB|AMD-7800X3D|RAM-DDR5-32|MB-B650/);
 
-  const lowText = lowTable.textContent ?? '';
-  assert.match(lowText, /AMD Ryzen 7 7800X3D/);
-  assert.doesNotMatch(lowText, /AMD Ryzen 7 7800X3D – Box/);
+  const lowNameCells = [...lowTable.querySelectorAll('tbody tr td:first-child')];
+  assert.deepEqual(
+    lowNameCells.map((cell) => cell.textContent?.trim()),
+    [
+      'AMD Ryzen 7 7800X3D – Box',
+      'SSD Samsung 990 PRO 2TB',
+    ],
+  );
+  for (const cell of lowNameCells) {
+    assert.equal(cell.querySelectorAll('p').length, 1);
+  }
+  assert.doesNotMatch(lowTable.textContent ?? '', /AMD-7800X3D|SSD-990-2TB/);
+});
+
+test('uses Vietnam time (UTC+7) for today, presets, validation, previousDateRange, and Từ ngày picker', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-01T18:00:00Z') });
+  try {
+    assert.equal(dashLib.formatIsoDateVietnam(new Date()), '2026-12-02');
+    assert.deepEqual(dashLib.datePresetRange('7d'), { from: '2026-11-26', to: '2026-12-02' });
+    assert.deepEqual(dashLib.datePresetRange('30d'), { from: '2026-11-03', to: '2026-12-02' });
+    assert.equal(dashLib.validateDateRange('2026-12-02', '2026-12-02'), null);
+    assert.equal(
+      dashLib.validateDateRange('2026-12-03', '2026-12-03'),
+      'Ngày bắt đầu không được lớn hơn ngày hiện tại.',
+    );
+    assert.deepEqual(dashLib.previousDateRange('2026-12-02', ''), { from: '2026-12-01', to: '2026-12-01' });
+
+    await mount(
+      h(Routes, null, h(Route, { path: '/admin/dashboard', element: h(AdminDashboard) })),
+      { isConfigured: false, isSignedIn: true, isAdmin: true, isStaffOrAdmin: true, role: 'ADMIN', currentUserId: 1 },
+    );
+
+    const currentReq = requests.find((r) => r.params.topLimit === 5);
+    assert.ok(currentReq);
+    assert.equal(currentReq.params.from, '2026-11-03');
+    assert.equal(currentReq.params.to, '2026-12-02');
+
+    const fromTrigger = document.querySelector('button[aria-label="Từ ngày"]');
+    assert.ok(fromTrigger);
+    await act(async () => { fromTrigger.click(); });
+
+    const dialog = await navigateCalendarToMonth('2026-12-02');
+    const vnTodayBtn = dialog.querySelector('button[data-date="2026-12-02"]');
+    const vnTomorrowBtn = dialog.querySelector('button[data-date="2026-12-03"]');
+    assert.ok(vnTodayBtn && vnTomorrowBtn);
+    assert.equal(vnTodayBtn.disabled, false);
+    assert.equal(vnTodayBtn.getAttribute('aria-current'), 'date');
+    assert.equal(vnTomorrowBtn.disabled, true);
+
+    await act(async () => { vnTodayBtn.click(); });
+    assert.match(fromTrigger.textContent ?? '', /02\/12\/2026/);
+
+    const submitBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Áp dụng');
+    assert.ok(submitBtn);
+    await act(async () => { submitBtn.click(); });
+    await settle();
+
+    assert.equal(document.querySelector('[role="alert"]'), null);
+    const appliedReq = requests.filter((r) => r.params.topLimit === 5).at(-1);
+    assert.equal(appliedReq?.params.from, '2026-12-02');
+    assert.equal(appliedReq?.params.to, '2026-12-02');
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test('blocks future start date and reversed custom date ranges without sending API requests', async () => {
@@ -462,7 +539,7 @@ test('blocks future start date and reversed custom date ranges without sending A
   );
   assert.equal(requests.length, 2);
 
-  const todayIso = dashLib.formatIsoDateUtc(new Date());
+  const todayIso = dashLib.formatIsoDateVietnam(new Date());
   const tomorrowIso = shiftIsoDays(todayIso, 1);
   const fiveDaysAgo = shiftIsoDays(todayIso, -5);
   const tenDaysAgo = shiftIsoDays(todayIso, -10);

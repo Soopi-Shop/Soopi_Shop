@@ -583,6 +583,21 @@ test('invalid 24-hour time formats block submit without sending request and 4 di
   await click(document.querySelector('dialog button[aria-label="Ngày bắt đầu"]'));
   await click(button('Xóa', document.querySelector('dialog [role="dialog"]')));
   await submitDialog();
+  assert.match(document.querySelector('dialog [role="alert"]').textContent, /Chọn ngày bắt đầu\./);
+  assert.equal(requests.filter(r => r.method === 'post').length, 0);
+
+  await click(document.querySelector('dialog button[aria-label="Ngày bắt đầu"]'));
+  await click(button('Hôm nay', document.querySelector('dialog [role="dialog"]')));
+  await click(document.querySelector('dialog button[aria-label="Ngày kết thúc"]'));
+  await click(button('Xóa', document.querySelector('dialog [role="dialog"]')));
+  await submitDialog();
+  assert.match(document.querySelector('dialog [role="alert"]').textContent, /Chọn ngày kết thúc\./);
+  assert.equal(requests.filter(r => r.method === 'post').length, 0);
+
+  await click(document.querySelector('dialog button[aria-label="Ngày kết thúc"]'));
+  await click(button('Hôm nay', document.querySelector('dialog [role="dialog"]')));
+  await setInputValue(endTimeInput, '0800');
+  await submitDialog();
   assert.match(document.querySelector('dialog [role="alert"]').textContent, /Thời gian kết thúc phải sau thời gian bắt đầu\./);
   assert.equal(requests.filter(r => r.method === 'post').length, 0);
 });
@@ -732,4 +747,57 @@ test('filtering voucher discount type via Combobox sends discountType query para
   listRequests = requests.filter(r => r.method === 'get' && r.url === '/admin/vouchers');
   assert.equal(listRequests.at(-1).params.discountType, undefined);
   assert.equal(document.querySelectorAll('tbody tr').length, 2);
+});
+
+test('voucher dialog Escape guard persists across microtasks and allows closing on subsequent cancel', async () => {
+  await mountAdmin({ now: Date.parse('2026-12-15T12:00:00Z') });
+  await click(button('Tạo voucher'));
+
+  const dialog = document.querySelector('dialog');
+  assert.ok(dialog && dialog.open);
+
+  const categoryTrigger = comboboxTrigger('Danh mục áp dụng', dialog);
+  await click(categoryTrigger);
+  assert.ok(dialog.querySelector('[role="listbox"]'));
+
+  const delayedComboboxCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    document.activeElement.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+    dialog.dispatchEvent(delayedComboboxCancel);
+  });
+  assert.equal(delayedComboboxCancel.defaultPrevented, true);
+  assert.equal(dialog.querySelector('[role="listbox"]'), null);
+  assert.equal(dialog.open, true);
+  assert.equal(document.querySelector('dialog'), dialog);
+
+  await settle();
+
+  const dateTrigger = dialog.querySelector('button[aria-label="Ngày bắt đầu"]');
+  await click(dateTrigger);
+  assert.ok(dialog.querySelector('[role="dialog"]'));
+
+  const delayedDateCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    document.activeElement.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+    dialog.dispatchEvent(delayedDateCancel);
+  });
+  assert.equal(delayedDateCancel.defaultPrevented, true);
+  assert.equal(dialog.querySelector('[role="dialog"]'), null);
+  assert.equal(dialog.open, true);
+  assert.equal(document.querySelector('dialog'), dialog);
+
+  await settle();
+
+  const closeCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    dialog.dispatchEvent(closeCancel);
+  });
+  await settle();
+  assert.equal(document.querySelector('dialog'), null);
 });

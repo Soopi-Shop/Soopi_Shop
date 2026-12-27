@@ -418,3 +418,112 @@ test('Inventory SKU table sorts by name, price, stock and resets page to 0', asy
   await settle();
   assert.equal(requests.filter((r) => (r.url ?? '').includes('/inventory/skus')).at(-1)?.params?.sort, 'stock,desc');
 });
+
+test('Stock-in and adjustment cancel buttons are disabled while their mutations are pending', async () => {
+  let releaseStockIn;
+  let releaseAdjust;
+  const stockInGate = new Promise((resolve) => { releaseStockIn = resolve; });
+  const adjustGate = new Promise((resolve) => { releaseAdjust = resolve; });
+
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    const url = config.url ?? '';
+    if (url.includes('/inventory/stock-in')) {
+      await stockInGate;
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: {
+            sku: { ...sampleSkus().items[0], stockQuantity: 13 },
+            transaction: { ...sampleTransactions().items[0], quantityBefore: 3, quantityChange: 10, quantityAfter: 13 },
+            productReopened: false,
+          },
+        },
+      };
+    }
+    if (url.includes('/inventory/adjustments')) {
+      await adjustGate;
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: {
+            sku: { ...sampleSkus().items[0], stockQuantity: 2 },
+            transaction: { ...sampleTransactions().items[0], transactionType: 'ADJUSTMENT', quantityBefore: 3, quantityChange: -1, quantityAfter: 2 },
+            productReopened: false,
+          },
+        },
+      };
+    }
+    if (url.includes('/inventory/transactions')) {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: sampleTransactions() } };
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: sampleSkus() } };
+  };
+
+  await renderInventory('ADMIN');
+  await settle();
+
+  // 1. Stock-in modal cancel button disables while stockInMutation is pending
+  const stockInBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Nhập kho');
+  assert.ok(stockInBtn);
+  await act(async () => { stockInBtn.click(); });
+
+  let dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  let cancelBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Hủy');
+  let submitBtn = dialog.querySelector('button[type="submit"]');
+  assert.ok(cancelBtn && submitBtn);
+  assert.equal(cancelBtn.disabled, false);
+
+  await act(async () => {
+    dialog.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  });
+  assert.equal(cancelBtn.disabled, true);
+  assert.equal(submitBtn.disabled, true);
+  await act(async () => { cancelBtn.click(); });
+  assert.ok(document.querySelector('[role="dialog"]'));
+
+  await act(async () => { releaseStockIn(); });
+  await settle();
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+
+  // 2. Adjustment modal cancel button disables while adjustMutation is pending
+  const adjustBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Kiểm kê');
+  assert.ok(adjustBtn);
+  await act(async () => { adjustBtn.click(); });
+
+  dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  const reasonInput = dialog.querySelector('textarea');
+  assert.ok(reasonInput);
+  const textareaSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+  await act(async () => {
+    textareaSetter.call(reasonInput, 'Lệch kiểm kê thực tế');
+    reasonInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+
+  cancelBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Hủy');
+  submitBtn = dialog.querySelector('button[type="submit"]');
+  assert.ok(cancelBtn && submitBtn);
+  assert.equal(cancelBtn.disabled, false);
+
+  await act(async () => {
+    dialog.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  });
+  assert.equal(cancelBtn.disabled, true);
+  assert.equal(submitBtn.disabled, true);
+  await act(async () => { cancelBtn.click(); });
+  assert.ok(document.querySelector('[role="dialog"]'));
+
+  await act(async () => { releaseAdjust(); });
+  await settle();
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+});

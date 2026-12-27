@@ -59,9 +59,6 @@ export function Checkout() {
 
   const preview = useMutation({
     mutationFn: (code: string) => previewCheckout(getToken, code),
-    onSuccess: () => {
-      showToast({ kind: 'success', text: 'Đã cập nhật voucher.' });
-    },
   });
   const pricePreview = preview.data ?? null;
   const { mutate: runPreview, reset: resetPreview } = preview;
@@ -258,7 +255,11 @@ export function Checkout() {
           <input id="voucher-code" className={fieldClass} maxLength={50} placeholder="Mã voucher"
             value={voucherCode} onChange={event => { setVoucherCode(event.target.value); resetPreview(); }} />
           <button type="button" className={buttonClass} disabled={preview.isPending}
-            onClick={() => preview.mutate(voucherCode)}>
+            onClick={() => preview.mutate(voucherCode, {
+              onSuccess: () => {
+                showToast({ kind: 'success', text: 'Đã cập nhật voucher.' });
+              },
+            })}>
             Áp dụng
           </button>
         </div>

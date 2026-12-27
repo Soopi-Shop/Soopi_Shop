@@ -90,11 +90,17 @@ export interface TrendIndicator {
 }
 
 const DAY_MS = 86_400_000;
+const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 const MIN_ALLOWED_DATE = '2000-01-01';
 const trendPercentFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
 
 export function formatIsoDateUtc(date: Date): string {
   return date.toISOString().slice(0, 10);
+}
+
+/** Formats a timestamp as an ISO calendar date (`YYYY-MM-DD`) in Vietnam time (fixed UTC+7). */
+export function formatIsoDateVietnam(date: Date): string {
+  return new Date(date.getTime() + VIETNAM_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** Formats an ISO calendar date (`YYYY-MM-DD`) as Vietnamese `dd/MM/yyyy` without timezone conversion. */
@@ -104,13 +110,14 @@ export function formatDisplayDate(iso: string): string {
   return `${day}/${month}/${year}`;
 }
 
-/** Computes UTC date range matching Backend's `created_at` UTC calendar window. */
+/** Computes Vietnam-time (UTC+7) date range matching Backend's calendar window. */
 export function datePresetRange(preset: DatePreset, now = new Date()): { from: string; to: string } {
   if (preset === 'all') return { from: '', to: '' };
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const todayIso = formatIsoDateVietnam(now);
+  const endMs = Date.parse(`${todayIso}T00:00:00Z`);
   const daysBack = preset === '7d' ? 6 : 29;
-  const start = new Date(end.getTime() - daysBack * DAY_MS);
-  return { from: formatIsoDateUtc(start), to: formatIsoDateUtc(end) };
+  const startIso = formatIsoDateUtc(new Date(endMs - daysBack * DAY_MS));
+  return { from: startIso, to: todayIso };
 }
 
 function isValidCalendarDate(iso: string): boolean {
@@ -123,7 +130,7 @@ function isValidCalendarDate(iso: string): boolean {
 export function validateDateRange(
   from: string,
   to: string,
-  today = formatIsoDateUtc(new Date()),
+  today = formatIsoDateVietnam(new Date()),
 ): string | null {
   if (from && !isValidCalendarDate(from)) return 'Ngày bắt đầu không hợp lệ (định dạng YYYY-MM-DD).';
   if (to && !isValidCalendarDate(to)) return 'Ngày kết thúc không hợp lệ (định dạng YYYY-MM-DD).';
@@ -141,7 +148,7 @@ export function validateDateRange(
 }
 
 /**
- * Computes the immediately preceding UTC date range of equal length for period-over-period comparison.
+ * Computes the immediately preceding Vietnam-time (UTC+7) date range of equal length for period-over-period comparison.
  * Returns `null` when `from` is missing/invalid, the effective range is inverted, or the previous
  * range starts before `2000-01-01` (rejected by the backend).
  */
@@ -151,7 +158,7 @@ export function previousDateRange(
   now = new Date(),
 ): { from: string; to: string } | null {
   if (!from || !isValidCalendarDate(from)) return null;
-  const todayIso = formatIsoDateUtc(now);
+  const todayIso = formatIsoDateVietnam(now);
   let effectiveTo = todayIso;
   if (to) {
     if (!isValidCalendarDate(to)) return null;

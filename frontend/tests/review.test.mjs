@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { act, createElement as h } from 'react';
@@ -650,129 +650,136 @@ test('AdminReviews filter comboboxes pass visible and rating params to the API',
 });
 
 test('AdminReviews filters by date range, sorts by rating and date, and resets dates and sort', async () => {
-  api.defaults.adapter = async (config) => {
-    requests.push(config);
-    if (config.method === 'get' && config.url === '/admin/reviews') {
-      return {
-        config,
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        data: {
-          success: true,
-          data: { items: [sampleAdminReview()] },
-          meta: {
-            page: config.params?.page ?? 0,
-            size: 20,
-            totalElements: 1,
-            totalPages: 1,
-            sort: config.params?.sort ?? 'createdAt,desc',
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-06-15T12:00:00Z') });
+  try {
+    api.defaults.adapter = async (config) => {
+      requests.push(config);
+      if (config.method === 'get' && config.url === '/admin/reviews') {
+        return {
+          config,
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          data: {
+            success: true,
+            data: { items: [sampleAdminReview()] },
+            meta: {
+              page: config.params?.page ?? 0,
+              size: 20,
+              totalElements: 1,
+              totalPages: 1,
+              sort: config.params?.sort ?? 'createdAt,desc',
+            },
           },
-        },
-      };
-    }
-    throw new Error(`Unexpected request: ${config.method} ${config.url}`);
-  };
+        };
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
 
-  await act(async () => {
-    root.render(
-      h(QueryClientProvider, { client },
-        h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
-          h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
-            h(ToastViewport),
-            h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+    await act(async () => {
+      root.render(
+        h(QueryClientProvider, { client },
+          h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
+            h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+              h(ToastViewport),
+              h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+            ),
           ),
         ),
-      ),
-    );
-  });
-  await settle();
+      );
+    });
+    await settle();
 
-  const fromTrigger = document.querySelector('button[aria-label="Từ ngày"]');
-  const toTrigger = document.querySelector('button[aria-label="Đến ngày"]');
-  assert.ok(fromTrigger);
-  assert.ok(toTrigger);
-  assert.match(fromTrigger.textContent ?? '', /Chọn ngày/);
-  assert.match(toTrigger.textContent ?? '', /Chọn ngày/);
+    const fromTrigger = document.querySelector('button[aria-label="Từ ngày"]');
+    const toTrigger = document.querySelector('button[aria-label="Đến ngày"]');
+    assert.ok(fromTrigger);
+    assert.ok(toTrigger);
+    assert.match(fromTrigger.textContent ?? '', /Chọn ngày/);
+    assert.match(toTrigger.textContent ?? '', /Chọn ngày/);
 
-  const headerButton = (label) =>
-    [...document.querySelectorAll('table thead th button')].find((b) => b.textContent.trim() === label);
-  const ratingBtn = headerButton('Đánh giá');
-  const dateBtn = headerButton('Ngày');
-  assert.ok(ratingBtn);
-  assert.ok(dateBtn);
-  assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
-  assert.equal(ratingBtn.closest('th')?.getAttribute('aria-sort'), 'none');
+    const headerButton = (label) =>
+      [...document.querySelectorAll('table thead th button')].find((b) => b.textContent.trim() === label);
+    const ratingBtn = headerButton('Đánh giá');
+    const dateBtn = headerButton('Ngày');
+    assert.ok(ratingBtn);
+    assert.ok(dateBtn);
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+    assert.equal(ratingBtn.closest('th')?.getAttribute('aria-sort'), 'none');
 
-  // Pick a fromDate and verify toDate disables earlier dates
-  await act(async () => { fromTrigger.click(); });
-  const fromDialog = document.querySelector('[role="dialog"]');
-  assert.ok(fromDialog);
-  const day10 = [...fromDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-10'));
-  assert.ok(day10);
-  const chosenFrom = day10.getAttribute('data-date');
-  await act(async () => { day10.click(); });
-  await settle();
+    // Pick a fromDate and verify toDate disables earlier dates
+    await act(async () => { fromTrigger.click(); });
+    const fromDialog = document.querySelector('[role="dialog"]');
+    assert.ok(fromDialog);
+    const day10 = [...fromDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-10'));
+    assert.ok(day10);
+    const chosenFrom = day10.getAttribute('data-date');
+    assert.equal(chosenFrom, '2026-06-10');
+    await act(async () => { day10.click(); });
+    await settle();
 
-  let reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
-  assert.equal(reviewReqs.at(-1)?.params?.fromDate, chosenFrom);
-  assert.equal(reviewReqs.at(-1)?.params?.page, 0);
+    let reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+    assert.equal(reviewReqs.at(-1)?.params?.fromDate, chosenFrom);
+    assert.equal(reviewReqs.at(-1)?.params?.page, 0);
 
-  await act(async () => { toTrigger.click(); });
-  const toDialog = document.querySelector('[role="dialog"]');
-  assert.ok(toDialog);
-  const day09 = [...toDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-09'));
-  const day15 = [...toDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-15'));
-  assert.equal(day09?.disabled, true);
-  assert.ok(day15 && !day15.disabled);
-  const chosenTo = day15.getAttribute('data-date');
-  await act(async () => { day15.click(); });
-  await settle();
+    await act(async () => { toTrigger.click(); });
+    const toDialog = document.querySelector('[role="dialog"]');
+    assert.ok(toDialog);
+    const day09 = [...toDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-09'));
+    const day15 = [...toDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-15'));
+    assert.equal(day09?.disabled, true);
+    assert.ok(day15 && !day15.disabled);
+    const chosenTo = day15.getAttribute('data-date');
+    assert.equal(chosenTo, '2026-06-15');
+    await act(async () => { day15.click(); });
+    await settle();
 
-  reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
-  assert.equal(reviewReqs.at(-1)?.params?.fromDate, chosenFrom);
-  assert.equal(reviewReqs.at(-1)?.params?.toDate, chosenTo);
+    reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+    assert.equal(reviewReqs.at(-1)?.params?.fromDate, chosenFrom);
+    assert.equal(reviewReqs.at(-1)?.params?.toDate, chosenTo);
 
-  // Sort by rating: rating,desc -> rating,asc -> back to default createdAt,desc
-  await act(async () => { ratingBtn.click(); });
-  await settle();
-  assert.equal(headerButton('Đánh giá'), ratingBtn);
-  assert.equal(headerButton('Ngày'), dateBtn);
-  assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'rating,desc');
-  assert.equal(ratingBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
-  assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'none');
+    // Sort by rating: rating,desc -> rating,asc -> back to default createdAt,desc
+    await act(async () => { ratingBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(headerButton('Ngày'), dateBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'rating,desc');
+    assert.equal(ratingBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'none');
 
-  await act(async () => { ratingBtn.click(); });
-  await settle();
-  assert.equal(headerButton('Đánh giá'), ratingBtn);
-  assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'rating,asc');
+    await act(async () => { ratingBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'rating,asc');
 
-  await act(async () => { ratingBtn.click(); });
-  await settle();
-  assert.equal(headerButton('Đánh giá'), ratingBtn);
-  assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'createdAt,desc');
-  assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+    await act(async () => { ratingBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'createdAt,desc');
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
 
-  // Sort by date toggles between desc and asc without clearing
-  await act(async () => { dateBtn.click(); });
-  await settle();
-  assert.equal(headerButton('Ngày'), dateBtn);
-  assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'createdAt,asc');
-  assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'ascending');
+    // Sort by date toggles between desc and asc without clearing
+    await act(async () => { dateBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Ngày'), dateBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'createdAt,asc');
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'ascending');
 
-  // Reset clears dates and restores default sort createdAt,desc
-  const resetBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Đặt lại');
-  assert.ok(resetBtn);
-  await act(async () => { resetBtn.click(); });
-  await settle();
+    // Reset clears dates and restores default sort createdAt,desc
+    const resetBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Đặt lại');
+    assert.ok(resetBtn);
+    await act(async () => { resetBtn.click(); });
+    await settle();
 
-  reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
-  assert.equal(reviewReqs.at(-1)?.params?.fromDate, undefined);
-  assert.equal(reviewReqs.at(-1)?.params?.toDate, undefined);
-  assert.equal(reviewReqs.at(-1)?.params?.sort, 'createdAt,desc');
-  assert.match(fromTrigger.textContent ?? '', /Chọn ngày/);
-  assert.match(toTrigger.textContent ?? '', /Chọn ngày/);
-  assert.equal(headerButton('Đánh giá'), ratingBtn);
-  assert.equal(headerButton('Ngày'), dateBtn);
-  assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+    reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+    assert.equal(reviewReqs.at(-1)?.params?.fromDate, undefined);
+    assert.equal(reviewReqs.at(-1)?.params?.toDate, undefined);
+    assert.equal(reviewReqs.at(-1)?.params?.sort, 'createdAt,desc');
+    assert.match(fromTrigger.textContent ?? '', /Chọn ngày/);
+    assert.match(toTrigger.textContent ?? '', /Chọn ngày/);
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(headerButton('Ngày'), dateBtn);
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+  } finally {
+    mock.timers.reset();
+  }
 });

@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useCatalog, useCatalogMutation } from '../hooks/useCatalog';
 import type { Brand, Category, Product, ProductPage } from '../lib/catalog';
 import { formatCategoryName, getCategoryProductFallback, resolveProductImage } from '../lib/catalogMedia';
+import { showToast } from '../lib/toast';
 
 const filterLabel = 'flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-zinc-600';
 
@@ -88,6 +89,7 @@ export function AdminProducts() {
           status: 'ACTIVE',
         },
       });
+      showToast({ kind: 'success', text: `Đã hiện lại ${item.name}.` });
     } catch { /* Inline feedback. */ }
   };
 
@@ -100,8 +102,10 @@ export function AdminProducts() {
   const handleConfirmHide = async () => {
     if (!confirmHide || mutation.isPending) return;
     try {
+      const name = confirmHide.name;
       await mutation.mutateAsync({ method: 'DELETE', path: `/products/${confirmHide.id}` });
       setConfirmHide(null);
+      showToast({ kind: 'success', text: `Đã ẩn ${name}.` });
     } catch { /* Shown inside ConfirmDialog. */ }
   };
 

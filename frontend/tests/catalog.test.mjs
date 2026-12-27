@@ -348,10 +348,12 @@ test('product list renders image link and visibility switch with confirm-off and
   assert.equal(requests.filter(item => item.method === 'delete').length, 1);
   await waitFor(() => document.querySelector('dialog') === null);
   await waitFor(() => document.querySelector('button[role="switch"]')?.getAttribute('aria-checked') === 'false');
+  assert.ok(document.body.textContent.includes('Đã ẩn CPU Box.'));
 
   await click(document.querySelector('button[role="switch"]'));
   assert.equal(document.querySelector('dialog'), null);
   await waitFor(() => requests.some(item => item.method === 'put' && item.url === '/admin/products/1'));
+  await waitFor(() => document.body.textContent.includes('Đã hiện lại CPU Box.'));
   const putReq = requests.find(item => item.method === 'put' && item.url === '/admin/products/1');
   const payload = JSON.parse(putReq.data);
   assert.deepEqual(payload, {
@@ -638,6 +640,7 @@ test('hiding a SKU requires dialog confirmation, handles API error, and sends on
   await click(button('Ẩn SKU', dialog));
   await waitFor(() => document.querySelector('dialog') === null);
   assert.equal(requests.filter(item => item.method === 'delete' && item.url === '/admin/products/1/variants/2').length, 1);
+  assert.ok(document.body.textContent.includes('Đã ẩn SKU CPU-001.'));
   await waitFor(() => button('Ẩn SKU')?.disabled === true);
 });
 
@@ -1137,4 +1140,221 @@ test('categories and brands filter with Vietnamese accents, sort client-side, re
   await waitFor(() => document.querySelector('h1')?.textContent === 'Thông số của Đèn LED');
   assert.equal(document.querySelector('input[type="search"]'), null);
   assert.equal(document.body.textContent.includes('Số sản phẩm'), false);
+});
+
+test('FormDialog in AdminCatalogReference closes open Combobox on first Escape and dialog on second Escape', async () => {
+  await mount('/admin/categories', h(Reference, { kind: 'categories' }));
+  await waitFor(() => button('Thêm danh mục'));
+
+  await click(button('Thêm danh mục'));
+  const dialog = document.querySelector('dialog');
+  assert.ok(dialog && dialog.open);
+
+  const parentTrigger = comboboxTrigger('Danh mục cha', dialog);
+  assert.ok(parentTrigger);
+  await act(async () => {
+    parentTrigger.focus();
+  });
+  await click(parentTrigger);
+  assert.ok(dialog.querySelector('[role="listbox"]'));
+  assert.equal(document.activeElement, parentTrigger);
+
+  // Cancel fired after microtasks (before setTimeout 0) must still be ignored
+  const delayedCancel = new window.Event('cancel', { cancelable: true });
+  await act(async () => {
+    document.activeElement.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+    dialog.dispatchEvent(delayedCancel);
+  });
+  assert.equal(delayedCancel.defaultPrevented, true);
+  assert.equal(dialog.querySelector('[role="listbox"]'), null);
+  assert.equal(document.querySelector('dialog'), dialog);
+  assert.equal(dialog.open, true);
+  assert.equal(document.activeElement, parentTrigger);
+
+  await settle();
+
+  // Escape dispatched directly on document while Combobox is open closes only listbox
+  await click(parentTrigger);
+  assert.ok(dialog.querySelector('[role="listbox"]'));
+  await act(async () => {
+    document.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  assert.equal(dialog.querySelector('[role="listbox"]'), null);
+  assert.equal(document.querySelector('dialog'), dialog);
+  assert.equal(dialog.open, true);
+
+  await settle();
+
+  // Second Escape with no popup open closes the dialog
+  await act(async () => {
+    document.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  assert.equal(document.querySelector('dialog'), null);
+});
+
+test('saving a new image syncs server-assigned id so a second save includes id and does not overwrite active drafts', async () => {
+  let nextImageId = 501;
+  const baseAdapter = api.defaults.adapter;
+  api.defaults.adapter = async config => {
+    const path = config.url.split('?')[0];
+    if (config.method === 'put' && path === '/admin/products/1/images') {
+      requests.push(config);
+      const data = JSON.parse(config.data);
+      images = [...data.items]
+        .map(item => ({ ...item, id: item.id ?? nextImageId++ }))
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      return { config, data: { success: true, data: images.map(item => ({ ...item })) }, status: 200, statusText: 'OK', headers: {} };
+    }
+    if (config.method === 'get' && path === '/admin/products/1') {
+      requests.push(config);
+      return {
+        config,
+        data: {
+          success: true,
+          data: {
+            product: { ...product },
+            variants: variants.map(item => ({ ...item })),
+            specifications: specs.map(item => ({ ...item })),
+            images: images.map(item => ({ ...item })),
+          },
+        },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+      };
+    }
+    return baseAdapter(config);
+  };
+
+  await mount('/admin/products/1', h(Editor), '/admin/products/:id');
+  await waitFor(() => button('Thêm ảnh'));
+
+  const imageForm = document.querySelector('form[aria-label="Ảnh sản phẩm"]');
+  await click(button('Thêm ảnh', imageForm));
+  await setValue(field(imageForm, 'Địa chỉ ảnh'), 'https://example.com/new-img.png');
+  await click(button('Lưu ảnh', imageForm));
+  await waitFor(() => document.body.textContent.includes('Đã lưu ảnh.'));
+
+  const firstSave = requests.find(item => item.method === 'put' && item.url === '/admin/products/1/images');
+  assert.ok(firstSave);
+  assert.equal('id' in JSON.parse(firstSave.data).items[0], false);
+
+  await setValue(field(imageForm, 'Địa chỉ ảnh'), 'https://example.com/new-img-v2.png');
+  await click(button('Lưu ảnh', imageForm));
+  await waitFor(() =>
+    requests.filter(item => item.method === 'put' && item.url === '/admin/products/1/images').length === 2
+    && !button('Lưu ảnh', imageForm)?.disabled
+    && client.isMutating() === 0
+    && client.isFetching() === 0,
+  );
+
+  const imagePuts = requests.filter(item => item.method === 'put' && item.url === '/admin/products/1/images');
+  const secondPayload = JSON.parse(imagePuts[1].data);
+  assert.equal(secondPayload.items[0].id, 501);
+  assert.equal(secondPayload.items[0].imageUrl, 'https://example.com/new-img-v2.png');
+
+  // Active draft is not overwritten by a background refetch
+  await setValue(field(imageForm, 'Địa chỉ ảnh'), 'https://example.com/unsaved-draft.png');
+  images = [{ id: 501, variantId: null, imageUrl: 'https://example.com/server-updated.png', primaryImage: true, sortOrder: 1 }];
+  await act(async () => { await client.invalidateQueries({ queryKey: ['admin-catalog'] }); });
+  await waitFor(() => client.isFetching() === 0);
+  assert.equal(field(imageForm, 'Địa chỉ ảnh').value, 'https://example.com/unsaved-draft.png');
+});
+
+test('product editor compares imagesDirty against normalized images, syncs saved spec ids, and scopes spec drafts by category', async () => {
+  let nextSpecId = 701;
+  images = [
+    { id: 101, variantId: null, imageUrl: 'https://example.com/cpu-first.png', primaryImage: true, sortOrder: 1 },
+    { id: 102, variantId: null, imageUrl: 'https://example.com/cpu-second.png', primaryImage: false, sortOrder: 1 },
+  ];
+  const categoriesData = [
+    { id: 10, parentId: null, name: 'CPU', slug: 'cpu', description: '', active: true },
+    { id: 11, parentId: null, name: 'GPU', slug: 'gpu', description: '', active: true },
+  ];
+  const baseAdapter = api.defaults.adapter;
+  api.defaults.adapter = async config => {
+    const path = config.url.split('?')[0];
+    if (config.method === 'get' && path === '/admin/categories') {
+      requests.push(config);
+      return { config, data: { success: true, data: categoriesData }, status: 200, statusText: 'OK', headers: {} };
+    }
+    if (config.method === 'get' && path === '/admin/categories/11/attributes') {
+      requests.push(config);
+      return { config, data: { success: true, data: [] }, status: 200, statusText: 'OK', headers: {} };
+    }
+    if (config.method === 'put' && path === '/admin/products/1/specifications') {
+      requests.push(config);
+      const data = JSON.parse(config.data);
+      specs = data.items.map(item => ({ ...item, id: item.id ?? nextSpecId++ }));
+      return { config, data: { success: true, data: specs.map(item => ({ ...item })) }, status: 200, statusText: 'OK', headers: {} };
+    }
+    if (config.method === 'get' && path === '/admin/products/1') {
+      requests.push(config);
+      return {
+        config,
+        data: {
+          success: true,
+          data: {
+            product: { ...product },
+            variants: variants.map(item => ({ ...item })),
+            specifications: specs.map(item => ({ ...item })),
+            images: images.map(item => ({ ...item })),
+          },
+        },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+      };
+    }
+    return baseAdapter(config);
+  };
+
+  await mount('/admin/products/1', h(Editor), '/admin/products/:id');
+  await waitFor(() => button('Thêm thông số') && !button('Thêm thông số').disabled);
+
+  // Editing and reverting a normalized image clears unsaved warning even when server sortOrders were duplicated
+  const imageForm = document.querySelector('form[aria-label="Ảnh sản phẩm"]');
+  const urlInputs = [...imageForm.querySelectorAll('input[type="url"]')];
+  await setValue(urlInputs[1], 'https://example.com/cpu-second-temp.png');
+  await setValue(urlInputs[1], 'https://example.com/cpu-second.png');
+  await click(button('Xem như khách hàng'));
+  assert.equal(document.body.textContent.includes('Đang xem cả thay đổi chưa lưu.'), false);
+  await click(button('Chỉnh sửa'));
+
+  // Saving specs syncs server-assigned id so a second save includes id
+  const specForm = document.querySelector('form[aria-label="Thông số kỹ thuật"]');
+  await click(button('Thêm thông số', specForm));
+  await selectComboboxOption('Thuộc tính', 'Số nhân', specForm);
+  await setValue(field(specForm, 'Giá trị'), '8');
+  await click(button('Lưu thông số', specForm));
+  await waitFor(() => document.body.textContent.includes('Đã lưu thông số.'));
+
+  await setValue(field(specForm, 'Giá trị'), '12');
+  await click(button('Lưu thông số', specForm));
+  await waitFor(() =>
+    requests.filter(item => item.method === 'put' && item.url === '/admin/products/1/specifications').length === 2
+    && !button('Lưu thông số', specForm)?.disabled
+    && client.isMutating() === 0
+    && client.isFetching() === 0,
+  );
+  const specPuts = requests.filter(item => item.method === 'put' && item.url === '/admin/products/1/specifications');
+  assert.equal(JSON.parse(specPuts[1].data).items[0].id, 701);
+
+  // Changing product category drops unsaved spec drafts scoped to the previous category
+  await setValue(field(specForm, 'Giá trị'), '16');
+  const productForm = document.querySelector('form[aria-label="Thông tin sản phẩm"]');
+  await selectComboboxOption('Danh mục', 'GPU', productForm);
+  specs = [];
+  await click(button('Lưu thay đổi', productForm));
+  await waitFor(() => document.body.textContent.includes('Đã lưu sản phẩm.'));
+  await click(button('Xem như khách hàng'));
+  assert.equal(document.body.textContent.includes('Đang xem cả thay đổi chưa lưu.'), false);
 });

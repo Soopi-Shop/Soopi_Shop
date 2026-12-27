@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ReactNode, SyntheticEvent } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, SyntheticEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { action, control, Notice, primaryAction, QueryState, RecordForm } from '../components/CatalogControls';
 import type { Field, Values } from '../components/CatalogControls';
@@ -130,6 +130,7 @@ function FormDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
   const openerRef = useRef<HTMLElement | null>(opener);
+  const ignoreNextCancelRef = useRef(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -156,6 +157,13 @@ function FormDialog({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (
+        event.defaultPrevented
+        || ignoreNextCancelRef.current
+        || Boolean(dialogRef.current?.querySelector('[role="dialog"], [role="listbox"]'))
+      ) {
+        return;
+      }
       event.preventDefault();
       if (!busy) {
         onCloseRef.current();
@@ -168,17 +176,38 @@ function FormDialog({
     };
   }, [busy]);
 
-  const handleCancel = (event: SyntheticEvent<HTMLDialogElement>) => {
-    event.preventDefault();
-    if (!busy) {
-      onClose();
+  const handleKeyDownCapture = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    if (event.key === 'Escape' && dialogRef.current?.querySelector('[role="dialog"], [role="listbox"]')) {
+      ignoreNextCancelRef.current = true;
+      const timer = setTimeout(() => {
+        ignoreNextCancelRef.current = false;
+      }, 0);
+      const handle = timer as unknown as { unref?: () => void };
+      if (typeof handle?.unref === 'function') {
+        handle.unref();
+      }
     }
+  };
+
+  const handleCancel = (event: SyntheticEvent<HTMLDialogElement>) => {
+    if (
+      busy
+      || ignoreNextCancelRef.current
+      || event.defaultPrevented
+      || Boolean(dialogRef.current?.querySelector('[role="dialog"], [role="listbox"]'))
+    ) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    onClose();
   };
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
+      onKeyDownCapture={handleKeyDownCapture}
       onCancel={handleCancel}
       className="m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-[560px] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-5 text-left text-zinc-950 backdrop:bg-black/40"
     >

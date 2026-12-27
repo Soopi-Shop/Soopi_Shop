@@ -657,7 +657,14 @@ export function AdminInventory() {
                 />
               </div>
               <div className="flex justify-end gap-2">
-                <button type="button" className={whiteBtn} onClick={() => setStockInTarget(null)}>Hủy</button>
+                <button
+                  type="button"
+                  className={whiteBtn}
+                  disabled={stockInMutation.isPending}
+                  onClick={() => setStockInTarget(null)}
+                >
+                  Hủy
+                </button>
                 <button type="submit" className={blackBtn} disabled={stockInMutation.isPending}>
                   {stockInMutation.isPending ? 'Đang lưu...' : 'Xác nhận nhập kho'}
                 </button>
@@ -732,7 +739,14 @@ export function AdminInventory() {
                 />
               </div>
               <div className="flex justify-end gap-2">
-                <button type="button" className={whiteBtn} onClick={() => setAdjustTarget(null)}>Hủy</button>
+                <button
+                  type="button"
+                  className={whiteBtn}
+                  disabled={adjustMutation.isPending}
+                  onClick={() => setAdjustTarget(null)}
+                >
+                  Hủy
+                </button>
                 <button type="submit" className={blackBtn} disabled={adjustMutation.isPending}>
                   {adjustMutation.isPending ? 'Đang lưu...' : 'Xác nhận kiểm kê'}
                 </button>

@@ -14,7 +14,7 @@ import {
   datePresetRange,
   fetchDashboardSummary,
   formatDisplayDate,
-  formatIsoDateUtc,
+  formatIsoDateVietnam,
   previousDateRange,
   validateDateRange,
 } from '../lib/dashboard';
@@ -30,26 +30,13 @@ import { formatPrice } from '../lib/productSearch';
 const control = 'rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-900 transition hover:border-zinc-400 disabled:opacity-50';
 const ACTIVE_ORDER_STATUSES: ReadonlySet<OrderStatusKey> = new Set(['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING']);
 
-function findDuplicateProductNames(items: readonly { productName: string }[]): Set<string> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    counts.set(item.productName, (counts.get(item.productName) ?? 0) + 1);
+function formatTableProductName(item: { productName: string; variantName: string }): string {
+  const productName = item.productName.trim();
+  const variantName = item.variantName.trim();
+  if (!variantName || productName.toLocaleLowerCase('vi-VN').includes(variantName.toLocaleLowerCase('vi-VN'))) {
+    return productName;
   }
-  const duplicates = new Set<string>();
-  for (const [name, count] of counts) {
-    if (count > 1) duplicates.add(name);
-  }
-  return duplicates;
-}
-
-function formatTableProductName(
-  item: { productName: string; variantName: string },
-  duplicates: ReadonlySet<string>,
-): string {
-  if (duplicates.has(item.productName) && item.variantName.trim()) {
-    return `${item.productName} – ${item.variantName}`;
-  }
-  return item.productName;
+  return `${productName} – ${variantName}`;
 }
 
 function buildDailySeries(points: DailyRevenuePoint[]): { date: string; time: number; revenue: number; completedOrders: number }[] {
@@ -245,7 +232,7 @@ export function AdminDashboard() {
   const [toDraft, setToDraft] = useState(initialRange.to);
   const [validationError, setValidationError] = useState<string | null>(null);
   const canQuery = isLoaded && isSignedIn && Boolean(isStaffOrAdmin || isAdmin);
-  const [todayIso] = useState(() => formatIsoDateUtc(new Date()));
+  const [todayIso] = useState(() => formatIsoDateVietnam(new Date()));
 
   const query = useQuery({
     queryKey: dashboardQueryKey(currentUserId, filters),
@@ -321,14 +308,6 @@ export function AdminDashboard() {
       : '';
 
   const fromMaxDate = toDraft && toDraft < todayIso ? toDraft : todayIso;
-  const topDuplicateNames = useMemo(
-    () => findDuplicateProductNames(data?.topSellingProducts ?? []),
-    [data?.topSellingProducts],
-  );
-  const lowStockDuplicateNames = useMemo(
-    () => findDuplicateProductNames(data?.lowStockVariants ?? []),
-    [data?.lowStockVariants],
-  );
 
   return (
     <section className="mx-auto w-full min-w-0 max-w-7xl space-y-5 text-left text-zinc-950">
@@ -558,7 +537,7 @@ export function AdminDashboard() {
                         <tr key={item.variantId} className="hover:bg-zinc-50/60">
                           <td className="py-3 pl-3 pr-3">
                             <p className="font-semibold text-zinc-900">
-                              {formatTableProductName(item, topDuplicateNames)}
+                              {formatTableProductName(item)}
                             </p>
                           </td>
                           <td className="whitespace-nowrap px-2 py-3 text-right font-bold tabular-nums text-zinc-900">
@@ -604,7 +583,7 @@ export function AdminDashboard() {
                           <tr key={item.variantId} className="hover:bg-zinc-50/60">
                             <td className="py-3 pl-3 pr-3">
                               <p className="font-semibold text-zinc-900">
-                                {formatTableProductName(item, lowStockDuplicateNames)}
+                                {formatTableProductName(item)}
                               </p>
                             </td>
                             <td

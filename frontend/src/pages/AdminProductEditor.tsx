@@ -37,6 +37,7 @@ export function AdminProductEditor() {
   const categories = useCatalog<Category[]>('/categories');
   const brands = useCatalog<Brand[]>('/brands');
   const product = detail.data?.product;
+  const specsScopeKey = `${scopeKey}-${product?.categoryId ?? ''}`;
   const attributes = useCatalog<Attribute[]>(product ? `/categories/${product.categoryId}/attributes` : null);
   const mutation = useCatalogMutation();
   const navigate = useNavigate();
@@ -44,13 +45,13 @@ export function AdminProductEditor() {
   const [modeState, setModeState] = useState<{ scope: string; mode: 'edit' | 'preview' }>({ scope: scopeKey, mode: 'edit' });
   const [productDraftState, setProductDraftState] = useState<{ scope: string; values: Values | null }>({ scope: scopeKey, values: null });
   const [variantDraftState, setVariantDraftState] = useState<{ scope: string; draft: VariantDraft | null }>({ scope: scopeKey, draft: null });
-  const [specsDraftState, setSpecsDraftState] = useState<{ scope: string; items: Specification[] | null }>({ scope: scopeKey, items: null });
+  const [specsDraftState, setSpecsDraftState] = useState<{ scope: string; items: Specification[] | null }>({ scope: specsScopeKey, items: null });
   const [imagesDraftState, setImagesDraftState] = useState<{ scope: string; items: Image[] | null }>({ scope: scopeKey, items: null });
 
   const mode = !isNew && modeState.scope === scopeKey ? modeState.mode : 'edit';
   const draftProduct = productDraftState.scope === scopeKey ? productDraftState.values : null;
   const draftVariant = variantDraftState.scope === scopeKey ? variantDraftState.draft : null;
-  const draftSpecs = specsDraftState.scope === scopeKey ? specsDraftState.items : null;
+  const draftSpecs = specsDraftState.scope === specsScopeKey ? specsDraftState.items : null;
   const draftImages = imagesDraftState.scope === scopeKey ? imagesDraftState.items : null;
 
   const pageTitle = isNew ? 'Thêm sản phẩm' : (product?.name || 'Sửa sản phẩm');
@@ -112,13 +113,14 @@ export function AdminProductEditor() {
       })
     ),
   );
+  const normalizedServerImages = detail.data ? normalizeImages(detail.data.images) : null;
   const imagesDirty = Boolean(
-    draftImages && detail.data && (
-      draftImages.length !== detail.data.images.length
+    draftImages && normalizedServerImages && (
+      draftImages.length !== normalizedServerImages.length
       || draftImages.some((item, index) => {
-        const original = detail.data!.images[index];
+        const original = normalizedServerImages[index];
         return !original
-          || item.variantId !== original.variantId
+          || (item.variantId ?? null) !== (original.variantId ?? null)
           || item.imageUrl !== original.imageUrl
           || item.primaryImage !== original.primaryImage
           || item.sortOrder !== original.sortOrder;
@@ -181,14 +183,16 @@ export function AdminProductEditor() {
           categoryId={product.categoryId}
           variants={detail.data!.variants}
           initial={detail.data!.specifications}
-          onChange={items => setSpecsDraftState({ scope: scopeKey, items })}
-          onSaved={() => setSpecsDraftState({ scope: scopeKey, items: null })}
+          hasDraft={draftSpecs !== null}
+          onChange={items => setSpecsDraftState({ scope: specsScopeKey, items })}
+          onSaved={() => setSpecsDraftState({ scope: specsScopeKey, items: null })}
         />
         <ImageEditor
           key={`img-${product.id}`}
           productId={product.id}
           variants={detail.data!.variants}
           initial={detail.data!.images}
+          hasDraft={draftImages !== null}
           onChange={items => setImagesDraftState({ scope: scopeKey, items })}
           onSaved={() => setImagesDraftState({ scope: scopeKey, items: null })}
         />
@@ -246,10 +250,11 @@ function VariantEditor({ productId, variants, onDraftChange }: {
   const handleConfirmHide = async () => {
     if (!confirmHide || mutation.isPending) return;
     try {
+      const sku = confirmHide.sku;
       await mutation.mutateAsync({ method: 'DELETE', path: `/products/${productId}/variants/${confirmHide.id}` });
       setConfirmHide(null);
       reset();
-      showToast({ kind: 'success', text: 'Đã lưu SKU.' });
+      showToast({ kind: 'success', text: `Đã ẩn SKU ${sku}.` });
     } catch { /* Shown inside ConfirmDialog. */ }
   };
   return <section className={panel}>
@@ -337,16 +342,22 @@ function VariantSelect({
   );
 }
 
-function SpecificationEditor({ productId, categoryId, variants, initial, onChange, onSaved }: {
+function SpecificationEditor({ productId, categoryId, variants, initial, hasDraft = false, onChange, onSaved }: {
   productId: number;
   categoryId: number;
   variants: Variant[];
   initial: Specification[];
+  hasDraft?: boolean;
   onChange?: (items: Specification[]) => void;
   onSaved?: () => void;
 }) {
   const attributes = useCatalog<Attribute[]>(`/categories/${categoryId}/attributes`);
+  const [syncedInitial, setSyncedInitial] = useState(initial);
   const [items, setItems] = useState(initial);
+  if (!hasDraft && initial !== syncedInitial) {
+    setSyncedInitial(initial);
+    setItems(initial);
+  }
   const mutation = useCatalogMutation();
   const attributeOptions: ComboboxOption[] = [
     { value: '', label: 'Chọn thông số' },
@@ -463,16 +474,27 @@ function toImagePayload(item: DraftImage): Image {
   return payload;
 }
 
-function ImageEditor({ productId, variants, initial, onChange, onSaved }: {
+function toDraftImages(list: Image[]): DraftImage[] {
+  return normalizeImages(list).map((item, idx) => ({
+    ...item,
+    _localKey: item.id !== undefined ? `id-${item.id}` : `init-${idx}`,
+  }));
+}
+
+function ImageEditor({ productId, variants, initial, hasDraft = false, onChange, onSaved }: {
   productId: number;
   variants: Variant[];
   initial: Image[];
+  hasDraft?: boolean;
   onChange?: (items: Image[]) => void;
   onSaved?: () => void;
 }) {
-  const [items, setItems] = useState<DraftImage[]>(() =>
-    normalizeImages(initial).map((item, idx) => ({ ...item, _localKey: `init-${idx}` })),
-  );
+  const [syncedInitial, setSyncedInitial] = useState(initial);
+  const [items, setItems] = useState<DraftImage[]>(() => toDraftImages(initial));
+  if (!hasDraft && initial !== syncedInitial) {
+    setSyncedInitial(initial);
+    setItems(toDraftImages(initial));
+  }
   const nextKeyRef = useRef(0);
   const mutation = useCatalogMutation();
 
