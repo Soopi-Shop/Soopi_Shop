@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h, act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-let server, api, userProfile, AccountProfile, AuthContext, createRoot, root, requests;
+let server, api, userProfile, AccountProfile, ToastViewport, clearToasts, AuthContext, createRoot, root, requests;
 
 before(async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' });
@@ -29,6 +29,8 @@ before(async () => {
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
   userProfile = await server.ssrLoadModule('/src/lib/userProfile.ts');
   ({ AccountProfile } = await server.ssrLoadModule('/src/pages/AccountProfile.tsx'));
+  ({ ToastViewport } = await server.ssrLoadModule('/src/components/ToastViewport.tsx'));
+  ({ clearToasts } = await server.ssrLoadModule('/src/lib/toast.ts'));
   ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
 });
 
@@ -37,11 +39,16 @@ after(async () => {
   await server?.close();
 });
 
-beforeEach(async () => {
+afterEach(async () => {
   if (root) {
     await act(async () => { root.unmount(); });
     root = null;
   }
+  clearToasts();
+});
+
+beforeEach(async () => {
+  clearToasts();
   document.getElementById('root').innerHTML = '';
   requests = [];
   api.defaults.adapter = async config => {
@@ -159,7 +166,7 @@ test('AccountProfile loads profile & addresses, validates client-side, updates p
   await mount(
     h(QueryClientProvider, { client },
       h(AuthContext.Provider, { value: authValue() },
-        h(MemoryRouter, null, h(AccountProfile)))),
+        h(MemoryRouter, null, h(AccountProfile), h(ToastViewport)))),
   );
   await flush();
 
@@ -280,7 +287,7 @@ test('AccountProfile disables default checkbox for first address and closes edit
   await mount(
     h(QueryClientProvider, { client },
       h(AuthContext.Provider, { value: authValue() },
-        h(MemoryRouter, null, h(AccountProfile)))),
+        h(MemoryRouter, null, h(AccountProfile), h(ToastViewport)))),
   );
   await flush();
 

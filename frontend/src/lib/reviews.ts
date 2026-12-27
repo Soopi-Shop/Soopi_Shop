@@ -56,10 +56,15 @@ export interface AdminReviewItem {
   updatedAt: string;
 }
 
+export type AdminReviewSort = 'createdAt,desc' | 'createdAt,asc' | 'rating,desc' | 'rating,asc';
+
 export interface AdminReviewFilters {
   visible: '' | 'true' | 'false';
   rating: '' | '1' | '2' | '3' | '4' | '5';
   keyword: string;
+  fromDate?: string;
+  toDate?: string;
+  sort?: AdminReviewSort;
   page: number;
 }
 
@@ -116,6 +121,9 @@ export async function fetchAdminReviews(
       visible: filters.visible === '' ? undefined : filters.visible === 'true',
       rating: filters.rating === '' ? undefined : Number(filters.rating),
       keyword: filters.keyword.trim() || undefined,
+      fromDate: filters.fromDate || undefined,
+      toDate: filters.toDate || undefined,
+      sort: filters.sort || undefined,
       page: filters.page,
       size: ADMIN_REVIEWS_PAGE_SIZE,
     },

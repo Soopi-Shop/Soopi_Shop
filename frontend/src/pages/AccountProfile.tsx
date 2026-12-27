@@ -17,6 +17,7 @@ import {
   validateProfileForm,
 } from '../lib/userProfile';
 import type { AddressInput, UserAddress } from '../lib/userProfile';
+import { showToast } from '../lib/toast';
 
 const fieldClass = 'w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900';
 const buttonClass = 'rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -57,13 +58,11 @@ export function AccountProfile() {
   const [fullNameDraft, setFullNameDraft] = useState<string | null>(null);
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [profileValidationError, setProfileValidationError] = useState<string | null>(null);
-  const [profileNotice, setProfileNotice] = useState<string | null>(null);
 
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<number | null>(null);
   const [addressForm, setAddressForm] = useState<AddressInput>(emptyAddressForm);
   const [addressValidationError, setAddressValidationError] = useState<string | null>(null);
-  const [addressNotice, setAddressNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const fullName = fullNameDraft ?? profileQuery.data?.fullName ?? '';
@@ -82,10 +81,7 @@ export function AccountProfile() {
       setFullNameDraft(null);
       setPhoneDraft(null);
       setProfileValidationError(null);
-      setProfileNotice('Đã cập nhật hồ sơ cá nhân.');
-    },
-    onError: () => {
-      setProfileNotice(null);
+      showToast({ kind: 'success', text: 'Đã cập nhật hồ sơ cá nhân.' });
     },
   });
 
@@ -100,10 +96,10 @@ export function AccountProfile() {
       setEditingAddressId(null);
       setAddressForm(emptyAddressForm);
       setAddressValidationError(null);
-      setAddressNotice(variables.addressId !== null ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng mới.');
-    },
-    onError: () => {
-      setAddressNotice(null);
+      showToast({
+        kind: 'success',
+        text: variables.addressId !== null ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng mới.',
+      });
     },
   });
 
@@ -111,10 +107,10 @@ export function AccountProfile() {
     mutationFn: (addressId: number) => setDefaultMyAddress(getToken, addressId),
     onSuccess: () => {
       invalidateAddresses();
-      setAddressNotice('Đã cập nhật địa chỉ giao hàng mặc định.');
+      showToast({ kind: 'success', text: 'Đã cập nhật địa chỉ giao hàng mặc định.' });
     },
-    onError: () => {
-      setAddressNotice(null);
+    onError: err => {
+      showToast({ kind: 'error', text: userProfileError(err) });
     },
   });
 
@@ -130,10 +126,10 @@ export function AccountProfile() {
         setAddressValidationError(null);
         saveAddressMutation.reset();
       }
-      setAddressNotice('Đã xóa địa chỉ giao hàng.');
+      showToast({ kind: 'success', text: 'Đã xóa địa chỉ giao hàng.' });
     },
-    onError: () => {
-      setAddressNotice(null);
+    onError: err => {
+      showToast({ kind: 'error', text: userProfileError(err) });
     },
   });
 
@@ -142,7 +138,6 @@ export function AccountProfile() {
   const handleProfileSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saveProfileMutation.isPending) return;
-    setProfileNotice(null);
     const input = { fullName, phone };
     const currentServerPhone = profileQuery.data?.phone;
     const err = validateProfileForm(input, currentServerPhone);
@@ -166,7 +161,6 @@ export function AccountProfile() {
       isDefault: (addressesQuery.data?.length ?? 0) === 0,
     });
     setAddressValidationError(null);
-    setAddressNotice(null);
     setShowAddressForm(true);
   };
 
@@ -184,14 +178,12 @@ export function AccountProfile() {
       isDefault: address.isDefault,
     });
     setAddressValidationError(null);
-    setAddressNotice(null);
     setShowAddressForm(true);
   };
 
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (addressActionPending) return;
-    setAddressNotice(null);
     const isFirst = editingAddressId === null && (addressesQuery.data?.length ?? 0) === 0;
     const payload: AddressInput = isFirst ? { ...addressForm, isDefault: true } : { ...addressForm };
     const err = validateAddressForm(payload);
@@ -200,8 +192,6 @@ export function AccountProfile() {
       setAddressValidationError(err);
       return;
     }
-    setDefaultMutation.reset();
-    deleteAddressMutation.reset();
     setAddressValidationError(null);
     saveAddressMutation.mutate({ addressId: editingAddressId, input: payload });
   };
@@ -290,9 +280,6 @@ export function AccountProfile() {
               ) : saveProfileMutation.isError ? (
                 <p role="alert" className="text-sm text-red-700">{userProfileError(saveProfileMutation.error)}</p>
               ) : null}
-              {profileNotice && (
-                <p role="status" className="text-sm text-green-700">{profileNotice}</p>
-              )}
               <button type="submit" className={primaryButtonClass} disabled={saveProfileMutation.isPending}>
                 {saveProfileMutation.isPending ? 'Đang lưu...' : 'Lưu hồ sơ'}
               </button>
@@ -331,17 +318,6 @@ export function AccountProfile() {
 
         {isCustomer && (
           <>
-            {addressNotice && (
-              <p role="status" className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-                {addressNotice}
-              </p>
-            )}
-            {(setDefaultMutation.isError || deleteAddressMutation.isError) && (
-              <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                {userProfileError(setDefaultMutation.error ?? deleteAddressMutation.error)}
-              </p>
-            )}
-
             {showAddressForm && (
               <form
                 aria-label={editingAddressId !== null ? 'Chỉnh sửa địa chỉ' : 'Thêm địa chỉ mới'}
@@ -510,8 +486,6 @@ export function AccountProfile() {
                             className={buttonClass}
                             disabled={addressActionPending}
                             onClick={() => {
-                              deleteAddressMutation.reset();
-                              setAddressNotice(null);
                               setDefaultMutation.mutate(address.id);
                             }}
                           >
@@ -533,8 +507,6 @@ export function AccountProfile() {
                               className="rounded bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
                               disabled={addressActionPending}
                               onClick={() => {
-                                setDefaultMutation.reset();
-                                setAddressNotice(null);
                                 deleteAddressMutation.mutate(address.id);
                               }}
                             >

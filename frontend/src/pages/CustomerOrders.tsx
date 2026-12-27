@@ -15,6 +15,7 @@ import {
   orderError,
 } from '../lib/orders';
 import type { OrderStatus } from '../lib/orders';
+import { showToast } from '../lib/toast';
 
 const btnClass = 'rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 disabled:cursor-not-allowed disabled:opacity-50';
 const money = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
@@ -36,7 +37,6 @@ export function CustomerOrders() {
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelValidationError, setCancelValidationError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
 
   const isNonCustomerSignedIn = isLoaded && isSignedIn && role != null && role !== 'CUSTOMER';
   const canLoad = isLoaded && isSignedIn && !profileError && (role === undefined || role === 'CUSTOMER');
@@ -63,11 +63,12 @@ export function CustomerOrders() {
       setShowCancelForm(false);
       setCancelReason('');
       setCancelValidationError(null);
-      setFeedback(
-        updated.paymentStatus === 'REFUNDED'
+      showToast({
+        kind: 'success',
+        text: updated.paymentStatus === 'REFUNDED'
           ? `Đã hủy đơn hàng ${updated.orderCode}. Yêu cầu hoàn tiền đã được ghi nhận.`
           : `Đã hủy đơn hàng ${updated.orderCode} thành công.`,
-      );
+      });
       queryClient.setQueryData(['customer-order-detail', currentUserId, updated.id], updated);
       void queryClient.invalidateQueries({ queryKey: ['customer-orders'] });
     },
@@ -79,7 +80,6 @@ export function CustomerOrders() {
     setShowCancelForm(false);
     setCancelReason('');
     setCancelValidationError(null);
-    setFeedback(null);
     cancelMutation.reset();
   }
 
@@ -155,12 +155,6 @@ export function CustomerOrders() {
         ))}
       </div>
 
-      {feedback && (
-        <p role="status" className="rounded border border-green-300 bg-green-50 p-3 text-sm text-green-800">
-          {feedback}
-        </p>
-      )}
-
       {ordersQuery.isPending && <p role="status">Đang tải danh sách đơn hàng...</p>}
       {ordersQuery.isError && (
         <div role="alert" className="space-y-2 rounded border border-red-200 bg-red-50 p-4 text-red-800">
@@ -170,8 +164,8 @@ export function CustomerOrders() {
       )}
 
       {pageData && (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-          <div className="space-y-3">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-3">
             {pageData.items.length === 0 ? (
               <p className="rounded border p-4 text-sm text-gray-600">Chưa có đơn hàng nào khớp bộ lọc hiện tại.</p>
             ) : (
@@ -220,7 +214,7 @@ export function CustomerOrders() {
             )}
           </div>
 
-          <div className="rounded border p-4">
+          <div className="min-w-0 rounded border p-4">
             {selectedOrderId === null && (
               <p className="text-sm text-gray-600">Chọn một đơn hàng ở danh sách bên trái để xem chi tiết, giá snapshot và lịch sử trạng thái.</p>
             )}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { createServer } from 'vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-let server, checkout, api, Checkout, AuthContext, requests;
+let server, checkout, api, Checkout, ToastViewport, clearToasts, AuthContext, requests;
 
 before(async () => {
   server = await createServer({
@@ -19,10 +19,16 @@ before(async () => {
   checkout = await server.ssrLoadModule('/src/lib/checkout.ts');
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
   ({ Checkout } = await server.ssrLoadModule('/src/pages/Checkout.tsx'));
+  ({ ToastViewport } = await server.ssrLoadModule('/src/components/ToastViewport.tsx'));
+  ({ clearToasts } = await server.ssrLoadModule('/src/lib/toast.ts'));
   ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
 });
 
 after(async () => { await server?.close(); });
+
+afterEach(() => {
+  clearToasts();
+});
 
 beforeEach(() => {
   requests = [];
@@ -224,7 +230,9 @@ test('checkout auto-previews forwarded voucherCode once after context loads and 
       await act(async () => {
         root.render(h(AuthContext.Provider, { value: auth },
           h(QueryClientProvider, { client },
-            h(MemoryRouter, { initialEntries: [{ pathname: '/checkout', state: { voucherCode: 'SOOPI10' } }] }, h(Checkout)))));
+            h(MemoryRouter, { initialEntries: [{ pathname: '/checkout', state: { voucherCode: 'SOOPI10' } }] },
+              h(Checkout),
+              h(ToastViewport)))));
       });
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -244,6 +252,7 @@ test('checkout auto-previews forwarded voucherCode once after context loads and 
       if (root) {
         await act(async () => { root.unmount(); });
       }
+      clearToasts();
       dom.window.close();
       globalThis.window = prevWindow;
       globalThis.document = prevDocument;

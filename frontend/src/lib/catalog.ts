@@ -2,10 +2,10 @@ import axios from 'axios';
 import api from './axios';
 import { getApiErrorMessage } from './apiFeedback';
 
-export interface Category { id: number; parentId: number | null; name: string; slug: string; description: string | null; active: boolean }
-export interface Brand { id: number; name: string; slug: string; logoUrl: string | null; active: boolean }
+export interface Category { id: number; parentId: number | null; name: string; slug: string; description: string | null; active: boolean; productCount?: number }
+export interface Brand { id: number; name: string; slug: string; logoUrl: string | null; active: boolean; productCount?: number }
 export interface Attribute { id: number; categoryId: number; name: string; code: string; unit: string | null; dataType: 'TEXT' | 'NUMBER' | 'BOOLEAN'; filterable: boolean; displayOrder: number }
-export interface Product { id: number; categoryId: number; brandId: number; name: string; slug: string; description: string | null; warrantyMonths: number; conditionType: string; status: string; avgRating: number; reviewCount: number }
+export interface Product { id: number; categoryId: number; brandId: number; name: string; slug: string; description: string | null; warrantyMonths: number; conditionType: string; status: string; avgRating: number; reviewCount: number; primaryImageUrl?: string | null }
 export interface Variant { id: number; productId: number; sku: string; variantName: string; listPrice: number; salePrice: number; stockQuantity: number; lowStockThreshold: number; active: boolean }
 export interface Image { id?: number; variantId: number | null; imageUrl: string; primaryImage: boolean; sortOrder: number }
 export interface Specification { id?: number; variantId: number | null; specAttributeId: number; valueText: string }

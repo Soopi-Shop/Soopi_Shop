@@ -8,6 +8,7 @@ import {
   checkoutError, createCheckoutOrder, fetchCheckoutContext, previewCheckout,
 } from '../lib/checkout';
 import type { CheckoutAddress, CheckoutRequest } from '../lib/checkout';
+import { showToast } from '../lib/toast';
 import { PaymentActionPanel } from '../components/PaymentActionPanel';
 
 const fieldClass = 'w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900';
@@ -58,6 +59,9 @@ export function Checkout() {
 
   const preview = useMutation({
     mutationFn: (code: string) => previewCheckout(getToken, code),
+    onSuccess: () => {
+      showToast({ kind: 'success', text: 'Đã cập nhật voucher.' });
+    },
   });
   const pricePreview = preview.data ?? null;
   const { mutate: runPreview, reset: resetPreview } = preview;
@@ -259,7 +263,6 @@ export function Checkout() {
           </button>
         </div>
         {preview.isError && <p role="alert" className="text-sm text-red-700">{checkoutError(preview.error)}</p>}
-        {preview.isSuccess && <p role="status" className="text-sm text-green-700">Đã cập nhật voucher.</p>}
         <dl className="space-y-2 border-t pt-3">
           <div className="flex justify-between"><dt>Tạm tính</dt><dd>{money.format(subtotal)} ₫</dd></div>
           <div className="flex justify-between"><dt>Giảm voucher</dt><dd>-{money.format(discount)} ₫</dd></div>
