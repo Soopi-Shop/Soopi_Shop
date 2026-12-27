@@ -35,13 +35,13 @@ public final class CatalogSeedData {
 
     public static List<CatDef> categories() {
         return List.of(
-                new CatDef("cpu", "CPU (Vi xử lý)", "Bộ vi xử lý Intel Core & AMD Ryzen chính hãng phục vụ gaming và đồ họa"),
-                new CatDef("gpu", "GPU (Card màn hình)", "Card đồ họa NVIDIA GeForce RTX & AMD Radeon RX hiệu năng cao"),
-                new CatDef("mainboard", "Mainboard (Bo mạch chủ)", "Bo mạch chủ chuẩn Intel & AMD đa dạng chipset và kích thước"),
-                new CatDef("ram", "RAM (Bộ nhớ trong)", "Bộ nhớ trong DDR4 & DDR5 dung lượng lớn, xung nhịp cao"),
-                new CatDef("ssd-hdd", "SSD/HDD (Ổ cứng)", "Ổ cứng SSD NVMe PCIe, SSD SATA 2.5 inch & HDD lưu trữ dung lượng lớn"),
-                new CatDef("psu", "PSU (Nguồn máy tính)", "Nguồn máy tính chuẩn 80 Plus Bronze, Gold & Platinum ổn định điện áp"),
-                new CatDef("case", "Case (Vỏ máy tính)", "Vỏ case PC gaming, mặt lưới thoáng khí, kính cường lực & workstation"),
+                new CatDef("cpu", "CPU", "Bộ vi xử lý Intel Core & AMD Ryzen chính hãng phục vụ gaming và đồ họa"),
+                new CatDef("gpu", "GPU", "Card đồ họa NVIDIA GeForce RTX & AMD Radeon RX hiệu năng cao"),
+                new CatDef("mainboard", "Mainboard", "Bo mạch chủ chuẩn Intel & AMD đa dạng chipset và kích thước"),
+                new CatDef("ram", "RAM", "Bộ nhớ trong DDR4 & DDR5 dung lượng lớn, xung nhịp cao"),
+                new CatDef("ssd-hdd", "SSD/HDD", "Ổ cứng SSD NVMe PCIe, SSD SATA 2.5 inch & HDD lưu trữ dung lượng lớn"),
+                new CatDef("psu", "PSU", "Nguồn máy tính chuẩn 80 Plus Bronze, Gold & Platinum ổn định điện áp"),
+                new CatDef("case", "Case", "Vỏ case PC gaming, mặt lưới thoáng khí, kính cường lực & workstation"),
                 new CatDef("tan-nhiet", "Tản nhiệt", "Tản nhiệt khí tháp đôi hiệu năng cao & tản nhiệt nước AIO 240mm/360mm"),
                 new CatDef("phu-kien", "Phụ kiện", "Bàn phím cơ, chuột gaming, tai nghe, quạt case, keo tản nhiệt & phụ kiện PC")
         );
