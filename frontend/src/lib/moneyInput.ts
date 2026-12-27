@@ -18,11 +18,11 @@ function integerNumberToDigits(value: number): string {
   return normalizeIntDigits(raw);
 }
 
-function extractMoneyIntDigits(text: string): string {
+function extractMoneyIntDigits(text: string, allowDotDecimal = true): string {
   const trimmed = text.trim();
   if (!trimmed || trimmed.startsWith('-')) return '';
 
-  if (/^\d+\.\d{1,2}$/.test(trimmed)) {
+  if (allowDotDecimal && /^\d+\.\d{1,2}$/.test(trimmed)) {
     return integerNumberToDigits(Number(trimmed));
   }
 
@@ -34,12 +34,21 @@ function extractMoneyIntDigits(text: string): string {
   return normalizeIntDigits(intSource.replace(/\D/g, ''));
 }
 
+// Formats stored/prop/API money values (accepts numbers and dot-decimal strings like "500000.00").
 export function formatMoneyInput(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '';
 
   const intPart = typeof value === 'number'
     ? integerNumberToDigits(value)
     : extractMoneyIntDigits(value);
+  return intPart ? groupThousands(intPart) : '';
+}
+
+// Formats live user input while typing/editing (treats "." strictly as a thousands separator).
+export function formatTypedMoneyInput(text: string): string {
+  if (!text) return '';
+
+  const intPart = extractMoneyIntDigits(text, false);
   return intPart ? groupThousands(intPart) : '';
 }
 

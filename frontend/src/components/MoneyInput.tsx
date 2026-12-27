@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, InputHTMLAttributes } from 'react';
-import { computeMoneyCaret, formatMoneyInput, parseMoneyInput } from '../lib/moneyInput';
+import { computeMoneyCaret, formatMoneyInput, formatTypedMoneyInput, parseMoneyInput } from '../lib/moneyInput';
 
 export interface MoneyInputProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'inputMode' | 'value' | 'onChange'> {
@@ -24,7 +24,7 @@ export function MoneyInput({ value, onChange, className, ...rest }: MoneyInputPr
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const raw = event.target.value;
-    const formatted = formatMoneyInput(raw);
+    const formatted = formatTypedMoneyInput(raw);
     const nextCaret = computeMoneyCaret(raw, event.target.selectionStart, formatted);
     if (nextCaret !== null && document.activeElement === event.target) {
       pendingCaretRef.current = { input: event.target, pos: nextCaret };

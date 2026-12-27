@@ -11,6 +11,7 @@ let createRoot;
 let root;
 let moneyMod;
 let formatMoneyInput;
+let formatTypedMoneyInput;
 let parseMoneyInput;
 let computeMoneyCaret;
 let MoneyInput;
@@ -40,7 +41,7 @@ before(async () => {
     server: { middlewareMode: true },
   });
   moneyMod = await server.ssrLoadModule('/src/lib/moneyInput.ts');
-  ({ formatMoneyInput, parseMoneyInput, computeMoneyCaret } = moneyMod);
+  ({ formatMoneyInput, formatTypedMoneyInput, parseMoneyInput, computeMoneyCaret } = moneyMod);
   ({ MoneyInput } = await server.ssrLoadModule('/src/components/MoneyInput.tsx'));
 });
 
@@ -184,4 +185,72 @@ test('MoneyInput keeps inputMode numeric, strips trailing comma so next digit ap
   await setInputValue(input, `${input.value}5`);
   assert.equal(input.value, '1.005');
   assert.deepEqual(history.at(-1), { raw: '1005', formatted: '1.005' });
+});
+
+test('formatTypedMoneyInput treats dots as thousands separators while formatMoneyInput keeps API dot decimals', () => {
+  assert.equal(formatTypedMoneyInput('100.00'), '10.000');
+  assert.equal(formatTypedMoneyInput('25.50'), '2.550');
+  assert.equal(formatTypedMoneyInput('1.20'), '120');
+  assert.equal(formatTypedMoneyInput('1.2'), '12');
+  assert.equal(formatTypedMoneyInput('1.500.000,00'), '1.500.000');
+  assert.equal(formatTypedMoneyInput('-50000'), '');
+  assert.equal(formatMoneyInput('500000.00'), '500.000');
+});
+
+test('MoneyInput handles repeated Backspace on 4-6 digit and API decimal values without dropping digits', async () => {
+  const history = [];
+
+  function Harness({ initial = '' }) {
+    const [val, setVal] = useState(initial);
+    return h(MoneyInput, {
+      'aria-label': 'Giá tiền',
+      value: val,
+      onChange: (raw, formatted) => {
+        history.push({ raw, formatted });
+        setVal(raw);
+      },
+    });
+  }
+
+  const mountWith = async (initial) => {
+    await act(async () => {
+      root.render(h(Harness, { key: initial, initial }));
+    });
+    const input = document.querySelector('input[aria-label="Giá tiền"]');
+    assert.ok(input);
+    return input;
+  };
+
+  let input = await mountWith('100000');
+  assert.equal(input.value, '100.000');
+  for (const expected of [
+    { formatted: '10.000', raw: '10000' },
+    { formatted: '1.000', raw: '1000' },
+    { formatted: '100', raw: '100' },
+    { formatted: '10', raw: '10' },
+    { formatted: '1', raw: '1' },
+    { formatted: '', raw: '' },
+  ]) {
+    await setInputValue(input, input.value.slice(0, -1));
+    assert.equal(input.value, expected.formatted);
+    assert.deepEqual(history.at(-1), expected);
+  }
+
+  input = await mountWith('25500');
+  assert.equal(input.value, '25.500');
+  await setInputValue(input, input.value.slice(0, -1));
+  assert.equal(input.value, '2.550');
+  assert.deepEqual(history.at(-1), { raw: '2550', formatted: '2.550' });
+
+  input = await mountWith('1200');
+  assert.equal(input.value, '1.200');
+  await setInputValue(input, input.value.slice(0, -1));
+  assert.equal(input.value, '120');
+  assert.deepEqual(history.at(-1), { raw: '120', formatted: '120' });
+
+  input = await mountWith('500000.00');
+  assert.equal(input.value, '500.000');
+  await setInputValue(input, input.value.slice(0, -1));
+  assert.equal(input.value, '50.000');
+  assert.deepEqual(history.at(-1), { raw: '50000', formatted: '50.000' });
 });
