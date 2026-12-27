@@ -21,12 +21,12 @@ interface OrderDetailPanelProps {
 export function OrderDetailPanel({ order, showReviewLinks = false }: OrderDetailPanelProps) {
   return (
     <div className="space-y-5 text-sm text-gray-900">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-        <div>
-          <h2 className="m-0! text-xl! font-bold! text-gray-900!">Đơn hàng {order.orderCode}</h2>
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-3">
+        <div className="min-w-0">
+          <h2 className="m-0! break-all text-xl! font-bold! text-gray-900!">Đơn hàng {order.orderCode}</h2>
           <p className="text-xs text-gray-600">Đặt lúc {formatDateTime(order.createdAt)}</p>
         </div>
-        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS_BADGE_CLASSES[order.status]}`}>
+        <span className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS_BADGE_CLASSES[order.status]}`}>
           {ORDER_STATUS_LABELS[order.status]}
         </span>
       </div>
