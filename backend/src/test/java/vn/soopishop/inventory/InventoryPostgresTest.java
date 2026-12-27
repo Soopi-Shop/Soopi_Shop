@@ -126,21 +126,21 @@ class InventoryPostgresTest {
 
     @Test
     void filterLowStockAndOutOfStockWorksAccurately() {
-        InventorySkuPage all = service.listSkus("user_staff", "", "ALL", null, null, 0, 20);
+        InventorySkuPage all = service.listSkus("user_staff", "", "ALL", null, null, 0, 20).page();
         assertEquals(3, all.totalElements());
         assertEquals(2, all.lowStockCount());
         assertEquals(1, all.outOfStockCount());
 
-        InventorySkuPage low = service.listSkus("user_staff", "", "LOW_STOCK", null, null, 0, 20);
+        InventorySkuPage low = service.listSkus("user_staff", "", "LOW_STOCK", null, null, 0, 20).page();
         assertEquals(2, low.totalElements());
         assertTrue(low.items().stream().allMatch(i -> i.stockQuantity() <= i.lowStockThreshold()));
 
-        InventorySkuPage oos = service.listSkus("user_staff", "", "OUT_OF_STOCK", null, null, 0, 20);
+        InventorySkuPage oos = service.listSkus("user_staff", "", "OUT_OF_STOCK", null, null, 0, 20).page();
         assertEquals(1, oos.totalElements());
         assertEquals("AMD-7600-BOX", oos.items().getFirst().sku());
 
         // Verify SQL LIKE wildcard '_' is escaped properly (must not match '-' in 'AMD-7600-BOX')
-        InventorySkuPage wildcardMiss = service.listSkus("user_staff", "7600_BOX", "ALL", null, null, 0, 20);
+        InventorySkuPage wildcardMiss = service.listSkus("user_staff", "7600_BOX", "ALL", null, null, 0, 20).page();
         assertEquals(0, wildcardMiss.totalElements());
     }
 
@@ -167,41 +167,42 @@ class InventoryPostgresTest {
                        (?, 'SKU-ETH', 'Standard', 10000000, 9500000, 5, 2)
                 """, pDay, pDen, pEth);
 
-        List<String> byNameAsc = service.listSkus("user_staff", "", "ALL", null, "name,asc", 0, 20)
-                .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
+        InventoryService.InventorySkuResult byNameAscResult = service.listSkus("user_staff", "", "ALL", null, "name,asc", 0, 20);
+        assertEquals("name,asc", byNameAscResult.meta().sort());
+        List<String> byNameAsc = byNameAscResult.page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
         assertEquals(List.of(
                 "SKU-DAY", "SKU-DEN", "SKU-ETH", "AMD-7600-BOX", "AMD-7800X3D-BOX", "AMD-7800X3D-TRAY"
         ), byNameAsc);
 
         List<String> byNameDesc = service.listSkus("user_staff", "", "ALL", null, "name,desc", 0, 20)
-                .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
+                .page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
         assertEquals(byNameAsc.reversed(), byNameDesc);
 
         List<String> byPriceAsc = service.listSkus("user_staff", "", "ALL", null, "price,asc", 0, 20)
-                .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
+                .page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
         assertEquals(List.of(
                 "SKU-DEN", "AMD-7600-BOX", "AMD-7800X3D-TRAY", "SKU-DAY", "SKU-ETH", "AMD-7800X3D-BOX"
         ), byPriceAsc);
 
         List<String> byPriceDesc = service.listSkus("user_staff", "", "ALL", null, "price,desc", 0, 20)
-                .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
+                .page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
         assertEquals(byPriceAsc.reversed(), byPriceDesc);
 
         List<String> byStockDesc = service.listSkus("user_staff", "", "ALL", null, "stock,desc", 0, 20)
-                .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
+                .page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
         assertEquals(List.of(
                 "SKU-DEN", "AMD-7800X3D-BOX", "SKU-ETH", "SKU-DAY", "AMD-7800X3D-TRAY", "AMD-7600-BOX"
         ), byStockDesc);
 
         List<String> byStockAsc = service.listSkus("user_staff", "", "ALL", null, "stock,asc", 0, 20)
-                .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
+                .page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList();
         assertEquals(byStockDesc.reversed(), byStockAsc);
 
         // Stable pagination across tied values: concatenating pages of size 2 matches unpaginated order with no duplicates
         List<String> paged = new ArrayList<>();
         for (int p = 0; p < 3; p++) {
             paged.addAll(service.listSkus("user_staff", "", "ALL", null, "price,desc", p, 2)
-                    .items().stream().map(InventoryDtos.InventorySkuItem::sku).toList());
+                    .page().items().stream().map(InventoryDtos.InventorySkuItem::sku).toList());
         }
         assertEquals(byPriceDesc, paged);
 

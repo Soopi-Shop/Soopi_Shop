@@ -21,12 +21,12 @@ Tham chiếu: Schedule A28 · WBS 1.4.4.4 · BF-08 · FR-OMS-04 · BR-OMS-02 · 
 
 | Mã | Method & Path | Quyền | Tham số |
 | --- | --- | --- | --- |
-| API-ADM-DASH-01 | `GET /api/v1/staff/dashboard/summary` | `STAFF`, `ADMIN` | `from` (`YYYY-MM-DD`, UTC, tùy chọn), `to` (`YYYY-MM-DD`, UTC, tùy chọn), `topLimit` (`1..20`, mặc định `5`), `lowStockLimit` (`1..50`, mặc định `10`) |
+| API-ADM-DASH-01 | `GET /api/v1/staff/dashboard/summary` | `STAFF`, `ADMIN` | `from` (`YYYY-MM-DD`, giờ Việt Nam `Asia/Ho_Chi_Minh`, tùy chọn), `to` (`YYYY-MM-DD`, giờ Việt Nam `Asia/Ho_Chi_Minh`, tùy chọn), `topLimit` (`1..20`, mặc định `5`), `lowStockLimit` (`1..50`, mặc định `10`) |
 
 ### Quy tắc xác thực tham số
 
 - `from` / `to` phải đúng định dạng ISO `YYYY-MM-DD`, năm trong khoảng `2000..2100`, và `from <= to`; sai trả `400 VALIDATION_ERROR` kèm `error.metadata.field`.
-- `revenueByDate` nhóm theo ngày UTC và giới hạn tối đa 60 ngày gần nhất có đơn hoàn tất để giữ kích thước payload ổn định.
+- `revenueByDate` nhóm theo ngày giờ Việt Nam (`Asia/Ho_Chi_Minh`) và giới hạn tối đa 60 ngày gần nhất có đơn hoàn tất để giữ kích thước payload ổn định.
 - Mọi phương thức ghi (`POST`/`PUT`/`PATCH`/`DELETE`) trên `/api/v1/staff/dashboard/summary` đều bị từ chối (`405`).
 
 ## Kiểm thử tự động

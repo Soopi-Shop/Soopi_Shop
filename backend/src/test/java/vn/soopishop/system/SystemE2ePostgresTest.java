@@ -204,7 +204,7 @@ class SystemE2ePostgresTest {
         assertEquals(orderId, replayed.orderId(), "Idempotent replay must return the same orderId without double deduction");
 
         // 4. Inventory verification (stock deducted once: 10 -> 8, ORDER_DEDUCT logged)
-        InventorySkuPage skus = inventoryService.listSkus("clerk_e2e_staff", "AMD-7800X3D-BOX", null, true, null, 0, 10);
+        InventorySkuPage skus = inventoryService.listSkus("clerk_e2e_staff", "AMD-7800X3D-BOX", null, true, null, 0, 10).page();
         assertEquals(1, skus.items().size());
         assertEquals(8, skus.items().get(0).stockQuantity());
 

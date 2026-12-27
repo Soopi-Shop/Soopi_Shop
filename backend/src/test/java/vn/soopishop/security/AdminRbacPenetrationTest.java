@@ -194,7 +194,9 @@ class AdminRbacPenetrationTest {
         when(reviewService.listAdminReviews(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new ReviewService.AdminReviewResult(new AdminReviewList(List.of()), PageMeta.of(0, 20, 0, "createdAt,desc")));
         when(inventoryService.listSkus(any(), any(), any(), any(), any(), anyInt(), anyInt()))
-                .thenReturn(new InventorySkuPage(List.of(), 0, 20, 0, 0, 0, 0));
+                .thenReturn(new InventoryService.InventorySkuResult(
+                        new InventorySkuPage(List.of(), 0, 20, 0, 0, 0, 0),
+                        PageMeta.of(0, 20, 0, "outOfStock,desc;lowStock,desc;stockQuantity,asc")));
         when(inventoryService.listTransactions(any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new InventoryTransactionPage(List.of(), 0, 20, 0, 0));
     }

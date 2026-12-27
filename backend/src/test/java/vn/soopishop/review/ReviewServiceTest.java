@@ -35,11 +35,13 @@ class ReviewServiceTest {
         User admin = user(1L, "Admin", User.Role.ADMIN, User.Status.ACTIVE);
         User staff = user(2L, "Staff", User.Role.STAFF, User.Status.ACTIVE);
         User locked = user(3L, "Locked", User.Role.CUSTOMER, User.Status.LOCKED);
+        User lockedAdmin = user(4L, "Locked Admin", User.Role.ADMIN, User.Status.LOCKED);
 
         when(accounts.loadOrProvision("clerk_cust")).thenReturn(customer);
         when(accounts.loadOrProvision("clerk_admin")).thenReturn(admin);
         when(accounts.loadOrProvision("clerk_staff")).thenReturn(staff);
         when(accounts.loadOrProvision("clerk_locked")).thenReturn(locked);
+        when(accounts.loadOrProvision("clerk_locked_admin")).thenReturn(lockedAdmin);
     }
 
     @Test
@@ -134,6 +136,15 @@ class ReviewServiceTest {
         BusinessException missing = assertThrows(BusinessException.class,
                 () -> service.updateVisibility("clerk_admin", 999L, false));
         assertEquals(ErrorCode.REV_NOT_FOUND, missing.code());
+    }
+
+    @Test
+    void lockedAdminWithInvalidSortReceivesAccountLocked() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_locked_admin", null, null, null, null,
+                        null, null, "invalid,desc", 0, 20));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, ex.code());
+        verifyNoInteractions(repo);
     }
 
     @Test

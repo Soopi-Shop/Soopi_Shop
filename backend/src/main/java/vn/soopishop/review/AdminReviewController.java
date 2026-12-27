@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.soopishop.common.ApiResponse;
 import vn.soopishop.review.ReviewDtos.AdminReviewItem;
 import vn.soopishop.review.ReviewDtos.AdminReviewList;
-import vn.soopishop.review.ReviewDtos.AdminReviewSort;
 import vn.soopishop.review.ReviewDtos.UpdateVisibilityRequest;
 
 import java.time.LocalDate;
@@ -45,7 +44,6 @@ public class AdminReviewController {
             @RequestParam(required = false) String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        AdminReviewSort.parse(sort);
         ReviewService.AdminReviewResult result = service.listAdminReviews(
                 auth.getName(), visible, rating, productId, keyword, fromDate, toDate, sort, page, size);
         return ApiResponse.ok("Lấy danh sách đánh giá thành công", result.data(), result.meta());
