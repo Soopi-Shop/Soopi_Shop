@@ -23,7 +23,7 @@ export function CompareBar() {
   return (
     <aside
       aria-label="Thanh so sánh sản phẩm"
-      className="sticky bottom-0 z-30 border-t border-zinc-200 bg-white/95 p-3 shadow-2xl backdrop-blur"
+      className="sticky bottom-0 z-30 border-t border-zinc-200 bg-white/95 p-3 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur"
     >
       <div className="mx-auto max-w-7xl space-y-2">
         {error && (

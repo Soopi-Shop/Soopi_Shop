@@ -233,7 +233,7 @@ export const MainLayout = () => {
           </div>
       </div>
 
-      <main className={isFullBleed ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-4 py-6 sm:px-6'}>
+      <main className={isFullBleed ? 'min-w-0 flex-1 pb-16' : 'min-w-0 flex-1 px-4 pt-6 pb-16 sm:px-6'}>
         <div className={isFullBleed ? 'mx-auto max-w-7xl px-4 sm:px-6' : ''}>
           <AuthStatus />
         </div>
@@ -242,7 +242,7 @@ export const MainLayout = () => {
 
       <CompareBar />
 
-      <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-400" aria-label="Footer">
+      <footer className="border-t border-zinc-800 bg-zinc-950 text-zinc-400" aria-label="Footer">
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-12 sm:grid-cols-3 sm:px-6">
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2.5 text-white">

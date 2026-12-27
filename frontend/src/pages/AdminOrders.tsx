@@ -189,9 +189,9 @@ export function AdminOrders() {
                         selectedOrderId === item.id ? 'border-zinc-950 bg-zinc-50 ring-1 ring-zinc-950/10' : 'border-zinc-200/80 hover:border-zinc-400'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">{item.orderCode}</span>
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ORDER_STATUS_BADGE_CLASSES[item.status]}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 break-all font-semibold">{item.orderCode}</span>
+                        <span className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${ORDER_STATUS_BADGE_CLASSES[item.status]}`}>
                           {ORDER_STATUS_LABELS[item.status]}
                         </span>
                       </div>
