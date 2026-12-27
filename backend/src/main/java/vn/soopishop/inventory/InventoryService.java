@@ -6,6 +6,7 @@ import vn.soopishop.common.BusinessException;
 import vn.soopishop.common.ErrorCode;
 import vn.soopishop.inventory.InventoryDtos.InventorySkuItem;
 import vn.soopishop.inventory.InventoryDtos.InventorySkuPage;
+import vn.soopishop.inventory.InventoryDtos.InventorySkuSort;
 import vn.soopishop.inventory.InventoryDtos.InventoryTransactionPage;
 import vn.soopishop.inventory.InventoryDtos.InventoryTransactionView;
 import vn.soopishop.inventory.InventoryDtos.StockAdjustmentRequest;
@@ -41,16 +42,17 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public InventorySkuPage listSkus(String clerkUserId, String query, String stockFilterRaw,
-                                     Boolean activeOnly, int page, int size) {
+                                     Boolean activeOnly, String sortRaw, int page, int size) {
         operator(clerkUserId);
         validatePagination(page, size);
         StockStatusFilter filter = parseStockFilter(stockFilterRaw);
+        InventorySkuSort sort = InventorySkuSort.parse(sortRaw);
 
         StockSummaryCounts summary = repository.countSkuMetrics(query, filter, activeOnly);
         long total = summary.filteredCount();
         List<InventorySkuItem> items = total == 0
                 ? List.of()
-                : repository.findSkus(query, filter, activeOnly, page, size);
+                : repository.findSkus(query, filter, activeOnly, sort, page, size);
         long totalPages = total == 0 ? 0 : (total + size - 1) / size;
 
         return new InventorySkuPage(

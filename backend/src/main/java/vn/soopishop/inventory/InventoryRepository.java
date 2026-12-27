@@ -3,6 +3,7 @@ package vn.soopishop.inventory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import vn.soopishop.inventory.InventoryDtos.InventorySkuItem;
+import vn.soopishop.inventory.InventoryDtos.InventorySkuSort;
 import vn.soopishop.inventory.InventoryDtos.InventoryTransactionView;
 import vn.soopishop.inventory.InventoryDtos.StockStatusFilter;
 
@@ -44,9 +45,10 @@ public class InventoryRepository {
     }
 
     public List<InventorySkuItem> findSkus(String query, StockStatusFilter filter, Boolean activeOnly,
-                                           int page, int size) {
+                                           InventorySkuSort sort, int page, int size) {
         Map<String, Object> params = new LinkedHashMap<>();
         String where = buildSkuWhere(query, filter, activeOnly, params);
+        InventorySkuSort resolvedSort = sort == null ? InventorySkuSort.DEFAULT : sort;
         params.put("limit", size);
         params.put("offset", (long) page * size);
 
@@ -69,13 +71,7 @@ public class InventoryRepository {
                 JOIN categories c ON c.id = p.category_id
                 JOIN brands b ON b.id = p.brand_id
                 WHERE 1=1
-                """ + where + """
-                ORDER BY (v.stock_quantity = 0) DESC,
-                         (v.stock_quantity <= v.low_stock_threshold) DESC,
-                         v.stock_quantity ASC,
-                         v.id ASC
-                LIMIT :limit OFFSET :offset
-                """)
+                """ + where + "\n" + resolvedSort.orderByClause() + "\nLIMIT :limit OFFSET :offset")
                 .params(params)
                 .query((rs, i) -> mapSkuItem(rs))
                 .list();

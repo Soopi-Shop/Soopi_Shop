@@ -23,10 +23,11 @@ public class AdminVoucherController {
     public ApiResponse<VoucherPage> list(
             @RequestParam(defaultValue = "") String query,
             @RequestParam(required = false) Boolean active,
+            @RequestParam(required = false) DiscountType discountType,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        VoucherPage result = vouchers.list(query, active, page, size);
+        VoucherPage result = vouchers.list(query, active, discountType, page, size);
         return ApiResponse.ok(
                 "Lấy danh sách voucher thành công",
                 result,

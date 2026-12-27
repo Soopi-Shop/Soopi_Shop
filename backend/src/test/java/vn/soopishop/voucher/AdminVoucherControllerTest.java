@@ -101,7 +101,8 @@ class AdminVoucherControllerTest {
                 new BigDecimal("10"), new BigDecimal("500000"), new BigDecimal("1000000"),
                 50, 0, 1, null, null, now, now.plusDays(10), true, now
         );
-        when(vouchers.list("", true, 0, 20)).thenReturn(new VoucherPage(List.of(view), 0, 20, 1, 1));
+        when(vouchers.list("", true, null, 0, 20)).thenReturn(new VoucherPage(List.of(view), 0, 20, 1, 1));
+        when(vouchers.list("", null, DiscountType.PERCENT, 0, 20)).thenReturn(new VoucherPage(List.of(view), 0, 20, 1, 1));
         when(vouchers.create(any())).thenReturn(view);
         when(vouchers.update(eq(1L), any())).thenReturn(view);
         when(vouchers.updateStatus(1L, false)).thenReturn(view);
@@ -110,6 +111,14 @@ class AdminVoucherControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].code").value("SOOPI10"))
                 .andExpect(jsonPath("$.meta.totalElements").value(1));
+
+        mvc.perform(get("/api/v1/admin/vouchers").header("Authorization", "Bearer admin").param("discountType", "PERCENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].discountType").value("PERCENT"));
+
+        mvc.perform(get("/api/v1/admin/vouchers").header("Authorization", "Bearer admin").param("discountType", "INVALID"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
         mvc.perform(post("/api/v1/admin/vouchers").header("Authorization", "Bearer admin")
                         .contentType("application/json").content(VALID_BODY))

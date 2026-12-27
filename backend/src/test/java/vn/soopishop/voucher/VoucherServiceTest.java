@@ -299,11 +299,15 @@ class VoucherServiceTest {
     }
 
     @Test
-    void listHandlesNullQuerySafely() {
-        when(repository.search("", null, 0, 20)).thenReturn(new VoucherPage(List.of(), 0, 20, 0, 0));
-        VoucherPage page = service.list(null, null, 0, 20);
+    void listHandlesNullQuerySafelyAndForwardsDiscountType() {
+        when(repository.search("", null, null, 0, 20)).thenReturn(new VoucherPage(List.of(), 0, 20, 0, 0));
+        VoucherPage page = service.list(null, null, null, 0, 20);
         assertEquals(0, page.totalElements());
-        verify(repository).search("", null, 0, 20);
+        verify(repository).search("", null, null, 0, 20);
+
+        when(repository.search("SOOPI", true, DiscountType.FIXED, 0, 20)).thenReturn(new VoucherPage(List.of(), 0, 20, 0, 0));
+        service.list(" SOOPI ", true, DiscountType.FIXED, 0, 20);
+        verify(repository).search("SOOPI", true, DiscountType.FIXED, 0, 20);
     }
 
     @Test

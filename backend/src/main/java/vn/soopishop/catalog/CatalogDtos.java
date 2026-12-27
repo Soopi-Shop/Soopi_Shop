@@ -8,8 +8,8 @@ import java.util.List;
 
 public final class CatalogDtos {
     private CatalogDtos() {}
-    public record Category(long id, Long parentId, String name, String slug, String description, boolean active) {}
-    public record Brand(long id, String name, String slug, String logoUrl, boolean active) {}
+    public record Category(long id, Long parentId, String name, String slug, String description, boolean active, long productCount) {}
+    public record Brand(long id, String name, String slug, String logoUrl, boolean active, long productCount) {}
     public record Attribute(long id, long categoryId, String name, String code, String unit,
                             String dataType, boolean filterable, int displayOrder) {}
     public record Product(long id, long categoryId, long brandId, String name, String slug, String description,

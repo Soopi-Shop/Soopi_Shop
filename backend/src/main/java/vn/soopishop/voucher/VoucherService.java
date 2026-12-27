@@ -36,12 +36,12 @@ public class VoucherService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public VoucherPage list(String query, Boolean active, int page, int size) {
+    public VoucherPage list(String query, Boolean active, DiscountType discountType, int page, int size) {
         String normalizedQuery = query == null ? "" : query.strip();
         if (page < 0 || size < 1 || size > 100 || normalizedQuery.length() > 150) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-        return vouchers.search(normalizedQuery, active, page, size);
+        return vouchers.search(normalizedQuery, active, discountType, page, size);
     }
 
     @Transactional(readOnly = true)

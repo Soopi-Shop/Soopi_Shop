@@ -11,6 +11,7 @@ import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 
@@ -110,12 +111,24 @@ class ReviewServiceTest {
     @Test
     void adminListAndModerationValidateInputsAndRole() {
         BusinessException staffEx = assertThrows(BusinessException.class,
-                () -> service.listAdminReviews("clerk_staff", null, null, null, null, 0, 20));
+                () -> service.listAdminReviews("clerk_staff", null, null, null, null, null, null, null, 0, 20));
         assertEquals(ErrorCode.AUTH_FORBIDDEN, staffEx.code());
 
         BusinessException badFilter = assertThrows(BusinessException.class,
-                () -> service.listAdminReviews("clerk_admin", null, 0, null, null, 0, 20));
+                () -> service.listAdminReviews("clerk_admin", null, 0, null, null, null, null, null, 0, 20));
         assertEquals(ErrorCode.VALIDATION_ERROR, badFilter.code());
+
+        BusinessException badRange = assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_admin", null, null, null, null,
+                        LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 10), null, 0, 20));
+        assertEquals(ErrorCode.VALIDATION_ERROR, badRange.code());
+        assertNotNull(badRange.getMessage());
+        assertFalse(badRange.getMessage().isBlank());
+
+        BusinessException badSort = assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_admin", null, null, null, null,
+                        null, null, "rating,up", 0, 20));
+        assertEquals(ErrorCode.VALIDATION_ERROR, badSort.code());
 
         when(repo.findProductIdByReviewId(999L)).thenReturn(Optional.empty());
         BusinessException missing = assertThrows(BusinessException.class,

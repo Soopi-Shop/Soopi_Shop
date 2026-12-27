@@ -6,10 +6,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import vn.soopishop.common.BusinessException;
+import vn.soopishop.common.ErrorCode;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 
 /** DTOs for Inventory Management (BF-07 / FR-INV-01..04). */
 public final class InventoryDtos {
@@ -29,6 +32,85 @@ public final class InventoryDtos {
         ADJUSTMENT,
         ORDER_DEDUCT,
         ORDER_CANCEL_RESTOCK
+    }
+
+    public enum InventorySkuSort {
+        DEFAULT(
+                "outOfStock,desc;lowStock,desc;stockQuantity,asc",
+                """
+                ORDER BY (v.stock_quantity = 0) DESC,
+                         (v.stock_quantity <= v.low_stock_threshold) DESC,
+                         v.stock_quantity ASC,
+                         v.id ASC
+                """
+        ),
+        NAME_ASC(
+                "name,asc",
+                """
+                ORDER BY p.name COLLATE "vi-x-icu" ASC,
+                         v.variant_name COLLATE "vi-x-icu" ASC,
+                         v.id ASC
+                """
+        ),
+        NAME_DESC(
+                "name,desc",
+                """
+                ORDER BY p.name COLLATE "vi-x-icu" DESC,
+                         v.variant_name COLLATE "vi-x-icu" DESC,
+                         v.id DESC
+                """
+        ),
+        PRICE_ASC(
+                "price,asc",
+                "ORDER BY v.sale_price ASC, v.id ASC"
+        ),
+        PRICE_DESC(
+                "price,desc",
+                "ORDER BY v.sale_price DESC, v.id DESC"
+        ),
+        STOCK_ASC(
+                "stock,asc",
+                "ORDER BY v.stock_quantity ASC, v.id ASC"
+        ),
+        STOCK_DESC(
+                "stock,desc",
+                "ORDER BY v.stock_quantity DESC, v.id DESC"
+        );
+
+        private final String metaValue;
+        private final String orderByClause;
+
+        InventorySkuSort(String metaValue, String orderByClause) {
+            this.metaValue = metaValue;
+            this.orderByClause = orderByClause;
+        }
+
+        public String metaValue() {
+            return metaValue;
+        }
+
+        public String orderByClause() {
+            return orderByClause;
+        }
+
+        public static InventorySkuSort parse(String raw) {
+            if (raw == null || raw.isBlank()) {
+                return DEFAULT;
+            }
+            return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+                case "name,asc" -> NAME_ASC;
+                case "name,desc" -> NAME_DESC;
+                case "price,asc" -> PRICE_ASC;
+                case "price,desc" -> PRICE_DESC;
+                case "stock,asc" -> STOCK_ASC;
+                case "stock,desc" -> STOCK_DESC;
+                default -> throw new BusinessException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Tham số sắp xếp tồn kho không hợp lệ",
+                        null
+                );
+            };
+        }
     }
 
     public record InventorySkuItem(

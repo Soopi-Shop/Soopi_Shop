@@ -86,14 +86,15 @@ class InventoryControllerTest {
                 10L, 100L, "AMD Ryzen 7 7800X3D", "ACTIVE", "CPU", "AMD",
                 "AMD-7800X3D", "Box", 15, 5, true, false, false,
                 new BigDecimal("9900000"), OffsetDateTime.now());
-        when(inventory.listSkus(eq("user_staff"), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(inventory.listSkus(eq("user_staff"), anyString(), anyString(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new InventorySkuPage(List.of(sku), 0, 20, 1, 1, 0, 0));
 
         mvc.perform(get("/api/v1/inventory/skus")
                         .header("Authorization", "Bearer staff"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].sku").value("AMD-7800X3D"))
-                .andExpect(jsonPath("$.meta.totalElements").value(1));
+                .andExpect(jsonPath("$.meta.totalElements").value(1))
+                .andExpect(jsonPath("$.meta.sort").value("outOfStock,desc;lowStock,desc;stockQuantity,asc"));
 
         InventoryTransactionView tx = new InventoryTransactionView(
                 1L, 10L, "AMD-7800X3D", "AMD Ryzen 7 7800X3D", "Box", null,
@@ -123,6 +124,24 @@ class InventoryControllerTest {
                         .header("Authorization", "Bearer staff")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"variantId\":10,\"quantityChange\":-2,\"reason\":\"\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void listSkusReflectsSortInPageMetaAndRejectsUnknownSort() throws Exception {
+        when(inventory.listSkus(eq("user_staff"), anyString(), anyString(), any(), eq("price,desc"), anyInt(), anyInt()))
+                .thenReturn(new InventorySkuPage(List.of(), 0, 20, 0, 0, 0, 0));
+
+        mvc.perform(get("/api/v1/inventory/skus")
+                        .header("Authorization", "Bearer staff")
+                        .param("sort", "price,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.meta.sort").value("price,desc"));
+
+        mvc.perform(get("/api/v1/inventory/skus")
+                        .header("Authorization", "Bearer staff")
+                        .param("sort", "unknown,asc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }

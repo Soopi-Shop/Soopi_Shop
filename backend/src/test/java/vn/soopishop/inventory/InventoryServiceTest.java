@@ -50,8 +50,16 @@ class InventoryServiceTest {
         when(accounts.loadOrProvision("cust_1")).thenReturn(customer);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.listSkus("cust_1", "", "ALL", null, 0, 20));
+                () -> service.listSkus("cust_1", "", "ALL", null, null, 0, 20));
         assertEquals(ErrorCode.AUTH_FORBIDDEN, ex.code());
+    }
+
+    @Test
+    void listSkusRejectsInvalidSort() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.listSkus("staff_1", "", "ALL", null, "name; DROP TABLE products", 0, 20));
+        assertEquals(ErrorCode.VALIDATION_ERROR, ex.code());
+        verifyNoInteractions(repository);
     }
 
     @Test

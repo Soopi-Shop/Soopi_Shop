@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.soopishop.common.ApiResponse;
 import vn.soopishop.common.PageMeta;
 import vn.soopishop.inventory.InventoryDtos.InventorySkuPage;
+import vn.soopishop.inventory.InventoryDtos.InventorySkuSort;
 import vn.soopishop.inventory.InventoryDtos.InventoryTransactionPage;
 import vn.soopishop.inventory.InventoryDtos.StockAdjustmentRequest;
 import vn.soopishop.inventory.InventoryDtos.StockInRequest;
@@ -39,13 +40,15 @@ public class InventoryController {
             @RequestParam(defaultValue = "") String query,
             @RequestParam(defaultValue = "ALL") String stockFilter,
             @RequestParam(required = false) Boolean activeOnly,
+            @RequestParam(required = false) String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        InventorySkuPage result = inventory.listSkus(auth.getName(), query, stockFilter, activeOnly, page, size);
+        InventorySkuSort resolvedSort = InventorySkuSort.parse(sort);
+        InventorySkuPage result = inventory.listSkus(auth.getName(), query, stockFilter, activeOnly, sort, page, size);
         return ApiResponse.ok(
                 "Lấy danh sách tồn kho thành công",
                 result,
-                PageMeta.of(result.page(), result.size(), result.totalElements(), "outOfStock,desc;lowStock,desc;stockQuantity,asc")
+                PageMeta.of(result.page(), result.size(), result.totalElements(), resolvedSort.metaValue())
         );
     }
 

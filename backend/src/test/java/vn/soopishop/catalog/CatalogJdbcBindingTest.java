@@ -27,7 +27,7 @@ class CatalogJdbcBindingTest {
             return 1;
         });
         when(operations.query(anyString(), any(SqlParameterSource.class), org.mockito.ArgumentMatchers.<RowMapper<Category>>any()))
-                .thenReturn(List.of(new Category(7, null, "CPU", "cpu", null, true)));
+                .thenReturn(List.of(new Category(7, null, "CPU", "cpu", null, true, 0L)));
         assertEquals(7, repository.saveCategory(7L, new CategoryInput(null, "CPU", "cpu", null, true)).id());
     }
     @Test void nestedWritesBindIdsAndNullableValuesWithoutDroppingParameters() {

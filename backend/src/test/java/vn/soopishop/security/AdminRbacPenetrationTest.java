@@ -189,11 +189,11 @@ class AdminRbacPenetrationTest {
         when(jwtDecoder.decode("expired")).thenThrow(new BadJwtException("Jwt expired at 2026-11-30T00:00:00Z"));
 
         // Stub list endpoints so authorized probes return clean 200 responses instead of NPE 500 stacktraces.
-        when(voucherService.list(any(), any(), anyInt(), anyInt()))
+        when(voucherService.list(any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new VoucherPage(List.of(), 0, 20, 0, 0));
-        when(reviewService.listAdminReviews(any(), any(), any(), any(), any(), anyInt(), anyInt()))
+        when(reviewService.listAdminReviews(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new ReviewService.AdminReviewResult(new AdminReviewList(List.of()), PageMeta.of(0, 20, 0, "createdAt,desc")));
-        when(inventoryService.listSkus(any(), any(), any(), any(), anyInt(), anyInt()))
+        when(inventoryService.listSkus(any(), any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new InventorySkuPage(List.of(), 0, 20, 0, 0, 0, 0));
         when(inventoryService.listTransactions(any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new InventoryTransactionPage(List.of(), 0, 20, 0, 0));
