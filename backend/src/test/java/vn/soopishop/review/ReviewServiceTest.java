@@ -11,6 +11,7 @@ import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 
@@ -34,11 +35,13 @@ class ReviewServiceTest {
         User admin = user(1L, "Admin", User.Role.ADMIN, User.Status.ACTIVE);
         User staff = user(2L, "Staff", User.Role.STAFF, User.Status.ACTIVE);
         User locked = user(3L, "Locked", User.Role.CUSTOMER, User.Status.LOCKED);
+        User lockedAdmin = user(4L, "Locked Admin", User.Role.ADMIN, User.Status.LOCKED);
 
         when(accounts.loadOrProvision("clerk_cust")).thenReturn(customer);
         when(accounts.loadOrProvision("clerk_admin")).thenReturn(admin);
         when(accounts.loadOrProvision("clerk_staff")).thenReturn(staff);
         when(accounts.loadOrProvision("clerk_locked")).thenReturn(locked);
+        when(accounts.loadOrProvision("clerk_locked_admin")).thenReturn(lockedAdmin);
     }
 
     @Test
@@ -110,17 +113,38 @@ class ReviewServiceTest {
     @Test
     void adminListAndModerationValidateInputsAndRole() {
         BusinessException staffEx = assertThrows(BusinessException.class,
-                () -> service.listAdminReviews("clerk_staff", null, null, null, null, 0, 20));
+                () -> service.listAdminReviews("clerk_staff", null, null, null, null, null, null, null, 0, 20));
         assertEquals(ErrorCode.AUTH_FORBIDDEN, staffEx.code());
 
         BusinessException badFilter = assertThrows(BusinessException.class,
-                () -> service.listAdminReviews("clerk_admin", null, 0, null, null, 0, 20));
+                () -> service.listAdminReviews("clerk_admin", null, 0, null, null, null, null, null, 0, 20));
         assertEquals(ErrorCode.VALIDATION_ERROR, badFilter.code());
+
+        BusinessException badRange = assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_admin", null, null, null, null,
+                        LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 10), null, 0, 20));
+        assertEquals(ErrorCode.VALIDATION_ERROR, badRange.code());
+        assertNotNull(badRange.getMessage());
+        assertFalse(badRange.getMessage().isBlank());
+
+        BusinessException badSort = assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_admin", null, null, null, null,
+                        null, null, "rating,up", 0, 20));
+        assertEquals(ErrorCode.VALIDATION_ERROR, badSort.code());
 
         when(repo.findProductIdByReviewId(999L)).thenReturn(Optional.empty());
         BusinessException missing = assertThrows(BusinessException.class,
                 () -> service.updateVisibility("clerk_admin", 999L, false));
         assertEquals(ErrorCode.REV_NOT_FOUND, missing.code());
+    }
+
+    @Test
+    void lockedAdminWithInvalidSortReceivesAccountLocked() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_locked_admin", null, null, null, null,
+                        null, null, "invalid,desc", 0, 20));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, ex.code());
+        verifyNoInteractions(repo);
     }
 
     @Test

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { act, createElement as h } from 'react';
@@ -7,14 +7,16 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { createServer } from 'vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-let dom, server, createRoot, root, client, AuthContext, RequireAdmin, AdminLayout, AdminReviews, ProductDetail, api, requests;
+let dom, server, createRoot, root, client, AuthContext, RequireAdmin, AdminLayout, AdminReviews, ProductDetail, ToastViewport, clearToasts, api, requests;
 
-// Wait for queries and mutations to finish instead of a fixed delay, which failed on a busy machine.
+// Wait for 3 consecutive idle ticks so dependent queries scheduled via TanStack Query's async notifications can start and finish.
 const settle = async () => {
   const deadline = Date.now() + 5000;
-  do {
+  let idleTicks = 0;
+  while (idleTicks < 3 && Date.now() < deadline) {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 35)); });
-  } while ((client.isFetching() || client.isMutating()) && Date.now() < deadline);
+    idleTicks = client.isFetching() || client.isMutating() ? 0 : idleTicks + 1;
+  }
 };
 
 before(async () => {
@@ -22,6 +24,7 @@ before(async () => {
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   globalThis.HTMLElement = dom.window.HTMLElement;
+  globalThis.Node = dom.window.Node;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   ({ createRoot } = await import('react-dom/client'));
 
@@ -36,6 +39,8 @@ before(async () => {
   ({ AdminLayout } = await server.ssrLoadModule('/src/layouts/AdminLayout.tsx'));
   ({ AdminReviews } = await server.ssrLoadModule('/src/pages/AdminReviews.tsx'));
   ({ ProductDetail } = await server.ssrLoadModule('/src/pages/ProductDetail.tsx'));
+  ({ ToastViewport } = await server.ssrLoadModule('/src/components/ToastViewport.tsx'));
+  ({ clearToasts } = await server.ssrLoadModule('/src/lib/toast.ts'));
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
 });
 
@@ -52,6 +57,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
+  clearToasts();
   client?.clear();
 });
 
@@ -149,6 +155,7 @@ test('Guest sees login prompt and verified purchase badge on ProductDetail', asy
       h(QueryClientProvider, { client },
         h(AuthContext.Provider, { value: authValue() },
           h(MemoryRouter, { initialEntries: ['/products/ryzen-7800x3d'] },
+            h(ToastViewport),
             h(Routes, null, h(Route, { path: '/products/:idOrSlug', element: h(ProductDetail) })),
           ),
         ),
@@ -235,6 +242,7 @@ test('Eligible Customer submits verified review on ProductDetail', async () => {
       h(QueryClientProvider, { client },
         h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'CUSTOMER', currentUserId: 3 }) },
           h(MemoryRouter, { initialEntries: ['/products/ryzen-7800x3d'] },
+            h(ToastViewport),
             h(Routes, null, h(Route, { path: '/products/:idOrSlug', element: h(ProductDetail) })),
           ),
         ),
@@ -322,6 +330,7 @@ test('AdminReviews lists reviews, filters, and toggles visibility; Staff is bloc
       h(QueryClientProvider, { client },
         h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
           h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+            h(ToastViewport),
             h(Routes, null,
               h(Route, { path: '/admin', element: h(AdminLayout) },
                 h(Route, { path: 'reviews', element: h(RequireAdmin, null, h(AdminReviews)) }),
@@ -334,17 +343,35 @@ test('AdminReviews lists reviews, filters, and toggles visibility; Staff is bloc
   });
   await settle();
 
-  assert.match(document.body.textContent, /Kiểm duyệt đánh giá sản phẩm/);
-  assert.match(document.body.textContent, /Đang hiển thị/);
+  assert.match(document.body.textContent, /Quản lý đánh giá/);
+  assert.match(document.body.textContent, /1 đánh giá/);
+  assert.match(document.body.textContent, /Trung bình 5,00 · 1 đánh giá/);
+  assert.doesNotMatch(document.body.textContent, /Đã mua hàng/);
 
-  const hideBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Ẩn đánh giá'));
-  assert.ok(hideBtn, 'Expected hide button');
-  await act(async () => { hideBtn.click(); });
+  const toggleSwitch = document.querySelector('button[role="switch"]');
+  assert.ok(toggleSwitch, 'Expected visibility switch');
+  assert.equal(toggleSwitch.getAttribute('aria-checked'), 'true');
+  assert.equal(
+    toggleSwitch.getAttribute('aria-label'),
+    'Hiển thị đánh giá của Nguyễn Văn An về AMD Ryzen 7 7800X3D',
+  );
+
+  await act(async () => { toggleSwitch.click(); });
   await settle();
 
   assert.deepEqual(patchPayload, { isVisible: false });
-  assert.match(document.body.textContent, /Đã ẩn đánh giá #1/);
-  assert.match(document.body.textContent, /Hiển thị lại/);
+  assert.match(document.body.textContent, /Đã ẩn đánh giá của Nguyễn Văn An về AMD Ryzen 7 7800X3D\./);
+  assert.equal(document.querySelector('button[role="switch"]')?.getAttribute('aria-checked'), 'false');
+
+  // Toggle back on sends { isVisible: true }
+  const reEnableSwitch = document.querySelector('button[role="switch"]');
+  assert.ok(reEnableSwitch, 'Expected visibility switch for re-enabling');
+  await act(async () => { reEnableSwitch.click(); });
+  await settle();
+
+  assert.deepEqual(patchPayload, { isVisible: true });
+  assert.match(document.body.textContent, /Đã hiện lại đánh giá của Nguyễn Văn An về AMD Ryzen 7 7800X3D\./);
+  assert.equal(document.querySelector('button[role="switch"]')?.getAttribute('aria-checked'), 'true');
 });
 
 test('AdminReviews steps back from out-of-range page when filtered results shrink', async () => {
@@ -384,6 +411,7 @@ test('AdminReviews steps back from out-of-range page when filtered results shrin
       h(QueryClientProvider, { client },
         h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
           h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+            h(ToastViewport),
             h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
           ),
         ),
@@ -398,12 +426,360 @@ test('AdminReviews steps back from out-of-range page when filtered results shrin
   await settle();
   assert.match(document.body.textContent, /Trang 2 \/ 2/);
 
-  const hideBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Ẩn đánh giá'));
-  await act(async () => { hideBtn.click(); });
+  const toggleSwitch = document.querySelector('button[role="switch"]');
+  assert.ok(toggleSwitch, 'Expected visibility switch');
+  await act(async () => { toggleSwitch.click(); });
   await settle();
 
   const adminReviewGets = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
   assert.equal(adminReviewGets.at(-1)?.params?.page, 0);
   assert.ok(adminReviewGets.filter((r) => r.params?.page === 0).length >= 2);
   assert.match(document.body.textContent, /SOOPI-2026-0001/);
+});
+
+test('AdminReviews shows alert and preserves switch state when visibility PATCH fails', async () => {
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/admin/reviews') {
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: { items: [sampleAdminReview({ isVisible: true })] },
+          meta: { page: 0, size: 20, totalElements: 1, totalPages: 1, sort: 'createdAt,desc' },
+        },
+      };
+    }
+    if (config.method === 'patch' && config.url === '/admin/reviews/1/visibility') {
+      throw Object.assign(new Error('Server error'), { isAxiosError: true, response: { status: 500 } });
+    }
+    throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+  };
+
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
+          h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+            h(ToastViewport),
+            h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+          ),
+        ),
+      ),
+    );
+  });
+  await settle();
+
+  const toggleSwitch = document.querySelector('button[role="switch"]');
+  assert.ok(toggleSwitch, 'Expected visibility switch');
+  assert.equal(toggleSwitch.getAttribute('aria-checked'), 'true');
+
+  await act(async () => { toggleSwitch.click(); });
+  await settle();
+
+  const alertEl = document.querySelector('[role="alert"]');
+  assert.ok(alertEl, 'Expected alert element after PATCH failure');
+  assert.match(alertEl.textContent, /Máy chủ đang gặp sự cố/);
+  assert.equal(document.querySelector('button[role="switch"]')?.getAttribute('aria-checked'), 'true');
+});
+
+test('AdminReviews renders long comment toggle, zero-review label, and unverified purchase note', async () => {
+  const longComment = 'A'.repeat(220);
+  const multiLineComment = 'Dòng 1\nDòng 2\nDòng 3\nDòng 4\nDòng 5';
+
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/admin/reviews') {
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: {
+            items: [
+              sampleAdminReview({
+                id: 101,
+                productAvgRating: 0,
+                productReviewCount: 0,
+                comment: longComment,
+                isVerifiedPurchase: false,
+                createdAt: '2026-01-05T10:00:00Z',
+              }),
+              sampleAdminReview({
+                id: 102,
+                productAvgRating: 4.5,
+                productReviewCount: 2,
+                comment: multiLineComment,
+                isVerifiedPurchase: true,
+              }),
+              sampleAdminReview({
+                id: 103,
+                comment: null,
+                isVerifiedPurchase: true,
+              }),
+            ],
+          },
+          meta: { page: 0, size: 20, totalElements: 3, totalPages: 1, sort: 'createdAt,desc' },
+        },
+      };
+    }
+    throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+  };
+
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
+          h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+            h(ToastViewport),
+            h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+          ),
+        ),
+      ),
+    );
+  });
+  await settle();
+
+  const text = document.body.textContent;
+  assert.match(text, /3 đánh giá/);
+  assert.match(text, /Chưa có đánh giá hiển thị/);
+  assert.match(text, /Trung bình 4,50 · 2 đánh giá/);
+  assert.match(text, /Chưa xác minh mua hàng/);
+  assert.doesNotMatch(text, /Đã mua hàng/);
+  assert.match(text, /05\/01\/2026/);
+  assert.match(text, /Không có nhận xét/);
+  assert.doesNotMatch(text, /\(5\/5\)/);
+
+  const ratingImg = document.querySelector('[role="img"][aria-label="5 trên 5 sao"]');
+  assert.ok(ratingImg, 'Expected star rating with role="img" and aria-label');
+
+  const expandButtons = Array.from(document.querySelectorAll('button')).filter(
+    (b) => b.textContent === 'Xem thêm',
+  );
+  assert.equal(expandButtons.length, 2);
+  assert.equal(expandButtons[0].getAttribute('aria-expanded'), 'false');
+  assert.equal(expandButtons[1].getAttribute('aria-expanded'), 'false');
+  assert.ok(expandButtons[0].previousElementSibling?.className.includes('line-clamp-3'));
+  assert.ok(expandButtons[1].previousElementSibling?.className.includes('line-clamp-3'));
+
+  await act(async () => { expandButtons[0].click(); });
+  assert.equal(expandButtons[0].textContent, 'Thu gọn');
+  assert.equal(expandButtons[0].getAttribute('aria-expanded'), 'true');
+  assert.equal(expandButtons[0].previousElementSibling?.className.includes('line-clamp-3'), false);
+  // Second row remains collapsed independently
+  assert.equal(expandButtons[1].textContent, 'Xem thêm');
+  assert.equal(expandButtons[1].getAttribute('aria-expanded'), 'false');
+  assert.ok(expandButtons[1].previousElementSibling?.className.includes('line-clamp-3'));
+
+  await act(async () => { expandButtons[0].click(); });
+  assert.equal(expandButtons[0].textContent, 'Xem thêm');
+  assert.equal(expandButtons[0].getAttribute('aria-expanded'), 'false');
+  assert.ok(expandButtons[0].previousElementSibling?.className.includes('line-clamp-3'));
+});
+
+test('AdminReviews filter comboboxes pass visible and rating params to the API', async () => {
+  api.defaults.adapter = async (config) => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/admin/reviews') {
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: {
+          success: true,
+          data: { items: [sampleAdminReview()] },
+          meta: { page: 0, size: 20, totalElements: 1, totalPages: 1, sort: 'createdAt,desc' },
+        },
+      };
+    }
+    throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+  };
+
+  await act(async () => {
+    root.render(
+      h(QueryClientProvider, { client },
+        h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
+          h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+            h(ToastViewport),
+            h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+          ),
+        ),
+      ),
+    );
+  });
+  await settle();
+
+  assert.equal(document.querySelector('select'), null);
+  const findCombobox = (labelText) =>
+    [...document.querySelectorAll('button[role="combobox"]')].find((btn) => {
+      const labelledBy = btn.getAttribute('aria-labelledby');
+      const labelEl = labelledBy ? document.getElementById(labelledBy) : null;
+      return labelEl?.textContent.trim() === labelText;
+    });
+
+  const statusTrigger = findCombobox('Trạng thái');
+  assert.ok(statusTrigger);
+  await act(async () => { statusTrigger.click(); });
+  const hiddenOption = [...document.querySelectorAll('[role="option"]')].find((el) => el.textContent.trim() === 'Đã ẩn');
+  assert.ok(hiddenOption);
+  await act(async () => { hiddenOption.click(); });
+  await settle();
+
+  let reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+  assert.equal(reviewReqs.at(-1)?.params?.visible, false);
+  assert.equal(reviewReqs.at(-1)?.params?.page, 0);
+
+  const ratingTrigger = findCombobox('Số sao');
+  assert.ok(ratingTrigger);
+  await act(async () => { ratingTrigger.click(); });
+  const fourStarsOption = [...document.querySelectorAll('[role="option"]')].find((el) => el.textContent.trim() === '4 sao');
+  assert.ok(fourStarsOption);
+  await act(async () => { fourStarsOption.click(); });
+  await settle();
+
+  reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+  assert.equal(reviewReqs.at(-1)?.params?.visible, false);
+  assert.equal(reviewReqs.at(-1)?.params?.rating, 4);
+  assert.equal(reviewReqs.at(-1)?.params?.page, 0);
+});
+
+test('AdminReviews filters by date range, sorts by rating and date, and resets dates and sort', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-06-15T12:00:00Z') });
+  try {
+    api.defaults.adapter = async (config) => {
+      requests.push(config);
+      if (config.method === 'get' && config.url === '/admin/reviews') {
+        return {
+          config,
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          data: {
+            success: true,
+            data: { items: [sampleAdminReview()] },
+            meta: {
+              page: config.params?.page ?? 0,
+              size: 20,
+              totalElements: 1,
+              totalPages: 1,
+              sort: config.params?.sort ?? 'createdAt,desc',
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${config.method} ${config.url}`);
+    };
+
+    await act(async () => {
+      root.render(
+        h(QueryClientProvider, { client },
+          h(AuthContext.Provider, { value: authValue({ isSignedIn: true, role: 'ADMIN', isAdmin: true, isStaffOrAdmin: true, currentUserId: 1 }) },
+            h(MemoryRouter, { initialEntries: ['/admin/reviews'] },
+              h(ToastViewport),
+              h(Routes, null, h(Route, { path: '/admin/reviews', element: h(AdminReviews) })),
+            ),
+          ),
+        ),
+      );
+    });
+    await settle();
+
+    const fromTrigger = document.querySelector('button[aria-label="Từ ngày"]');
+    const toTrigger = document.querySelector('button[aria-label="Đến ngày"]');
+    assert.ok(fromTrigger);
+    assert.ok(toTrigger);
+    assert.match(fromTrigger.textContent ?? '', /Chọn ngày/);
+    assert.match(toTrigger.textContent ?? '', /Chọn ngày/);
+
+    const headerButton = (label) =>
+      [...document.querySelectorAll('table thead th button')].find((b) => b.textContent.trim() === label);
+    const ratingBtn = headerButton('Đánh giá');
+    const dateBtn = headerButton('Ngày');
+    assert.ok(ratingBtn);
+    assert.ok(dateBtn);
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+    assert.equal(ratingBtn.closest('th')?.getAttribute('aria-sort'), 'none');
+
+    // Pick a fromDate and verify toDate disables earlier dates
+    await act(async () => { fromTrigger.click(); });
+    const fromDialog = document.querySelector('[role="dialog"]');
+    assert.ok(fromDialog);
+    const day10 = [...fromDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-10'));
+    assert.ok(day10);
+    const chosenFrom = day10.getAttribute('data-date');
+    assert.equal(chosenFrom, '2026-06-10');
+    await act(async () => { day10.click(); });
+    await settle();
+
+    let reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+    assert.equal(reviewReqs.at(-1)?.params?.fromDate, chosenFrom);
+    assert.equal(reviewReqs.at(-1)?.params?.page, 0);
+
+    await act(async () => { toTrigger.click(); });
+    const toDialog = document.querySelector('[role="dialog"]');
+    assert.ok(toDialog);
+    const day09 = [...toDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-09'));
+    const day15 = [...toDialog.querySelectorAll('button[data-date]')].find((b) => b.getAttribute('data-date')?.endsWith('-15'));
+    assert.equal(day09?.disabled, true);
+    assert.ok(day15 && !day15.disabled);
+    const chosenTo = day15.getAttribute('data-date');
+    assert.equal(chosenTo, '2026-06-15');
+    await act(async () => { day15.click(); });
+    await settle();
+
+    reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+    assert.equal(reviewReqs.at(-1)?.params?.fromDate, chosenFrom);
+    assert.equal(reviewReqs.at(-1)?.params?.toDate, chosenTo);
+
+    // Sort by rating: rating,desc -> rating,asc -> back to default createdAt,desc
+    await act(async () => { ratingBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(headerButton('Ngày'), dateBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'rating,desc');
+    assert.equal(ratingBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'none');
+
+    await act(async () => { ratingBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'rating,asc');
+
+    await act(async () => { ratingBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'createdAt,desc');
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+
+    // Sort by date toggles between desc and asc without clearing
+    await act(async () => { dateBtn.click(); });
+    await settle();
+    assert.equal(headerButton('Ngày'), dateBtn);
+    assert.equal(requests.filter((r) => r.url === '/admin/reviews').at(-1)?.params?.sort, 'createdAt,asc');
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'ascending');
+
+    // Reset clears dates and restores default sort createdAt,desc
+    const resetBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Đặt lại');
+    assert.ok(resetBtn);
+    await act(async () => { resetBtn.click(); });
+    await settle();
+
+    reviewReqs = requests.filter((r) => r.method === 'get' && r.url === '/admin/reviews');
+    assert.equal(reviewReqs.at(-1)?.params?.fromDate, undefined);
+    assert.equal(reviewReqs.at(-1)?.params?.toDate, undefined);
+    assert.equal(reviewReqs.at(-1)?.params?.sort, 'createdAt,desc');
+    assert.match(fromTrigger.textContent ?? '', /Chọn ngày/);
+    assert.match(toTrigger.textContent ?? '', /Chọn ngày/);
+    assert.equal(headerButton('Đánh giá'), ratingBtn);
+    assert.equal(headerButton('Ngày'), dateBtn);
+    assert.equal(dateBtn.closest('th')?.getAttribute('aria-sort'), 'descending');
+  } finally {
+    mock.timers.reset();
+  }
 });

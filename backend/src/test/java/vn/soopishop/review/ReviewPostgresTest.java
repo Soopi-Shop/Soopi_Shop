@@ -25,6 +25,8 @@ import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -151,7 +153,7 @@ class ReviewPostgresTest {
         assertEquals(1, searchRepo.findProductReviews(cpuProdId, 0, 10).totalElements());
 
         // Admin filters work cleanly
-        var hiddenList = service.listAdminReviews("clerk_admin", false, 1, cpuProdId, "Spam", 0, 20);
+        var hiddenList = service.listAdminReviews("clerk_admin", false, 1, cpuProdId, "Spam", null, null, null, 0, 20);
         assertEquals(1, hiddenList.meta().totalElements());
         assertEquals(r2.id(), hiddenList.data().items().get(0).id());
 
@@ -167,6 +169,56 @@ class ReviewPostgresTest {
         AdminReviewItem allHidden = service.updateVisibility("clerk_admin", r2.id(), false);
         assertEquals(new BigDecimal("0.00"), allHidden.productAvgRating());
         assertEquals(0, allHidden.productReviewCount());
+    }
+
+    @Test
+    void adminListFiltersByVietnamDateRangeAndSortsByRatingAndCreatedAt() {
+        long o1 = insertOrder(cust1Id, "SOOPI-DT-1", "COMPLETED", cpuProdId, cpuSkuId);
+        long o2 = insertOrder(cust1Id, "SOOPI-DT-2", "COMPLETED", cpuProdId, cpuSkuId);
+        long o3 = insertOrder(cust2Id, "SOOPI-DT-3", "COMPLETED", cpuProdId, cpuSkuId);
+        long o4 = insertOrder(cust2Id, "SOOPI-DT-4", "COMPLETED", cpuProdId, cpuSkuId);
+
+        long rBefore = service.createReview("clerk_c1", cpuProdId, new CreateReviewRequest(o1, 5, "Trước nửa đêm")).id();
+        long rStart = service.createReview("clerk_c1", cpuProdId, new CreateReviewRequest(o2, 3, "Đầu ngày 10/12")).id();
+        long rEnd = service.createReview("clerk_c2", cpuProdId, new CreateReviewRequest(o3, 5, "Cuối ngày 10/12")).id();
+        long rAfter = service.createReview("clerk_c2", cpuProdId, new CreateReviewRequest(o4, 3, "Đầu ngày 11/12")).id();
+
+        // Asia/Ho_Chi_Minh is UTC+7: 2026-12-10 covers [2026-12-09T17:00:00Z, 2026-12-10T17:00:00Z)
+        jdbc.update("UPDATE reviews SET created_at = '2026-12-09T16:59:59Z'::timestamptz WHERE id = ?", rBefore);
+        jdbc.update("UPDATE reviews SET created_at = '2026-12-09T17:00:00Z'::timestamptz WHERE id = ?", rStart);
+        jdbc.update("UPDATE reviews SET created_at = '2026-12-10T16:59:59Z'::timestamptz WHERE id = ?", rEnd);
+        jdbc.update("UPDATE reviews SET created_at = '2026-12-10T17:00:00Z'::timestamptz WHERE id = ?", rAfter);
+
+        var singleDay = service.listAdminReviews(
+                "clerk_admin", null, null, null, null,
+                LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 10), null, 0, 20);
+        assertEquals(List.of(rEnd, rStart), singleDay.data().items().stream().map(AdminReviewItem::id).toList());
+        assertEquals("createdAt,desc", singleDay.meta().sort());
+
+        var ratingDesc = service.listAdminReviews(
+                "clerk_admin", null, null, null, null, null, null, "rating,desc", 0, 20);
+        assertEquals(List.of(rEnd, rBefore, rAfter, rStart),
+                ratingDesc.data().items().stream().map(AdminReviewItem::id).toList());
+        assertEquals("rating,desc", ratingDesc.meta().sort());
+
+        var ratingAsc = service.listAdminReviews(
+                "clerk_admin", null, null, null, null, null, null, "rating,asc", 0, 20);
+        assertEquals(List.of(rAfter, rStart, rEnd, rBefore),
+                ratingAsc.data().items().stream().map(AdminReviewItem::id).toList());
+        assertEquals("rating,asc", ratingAsc.meta().sort());
+
+        var oldestFirst = service.listAdminReviews(
+                "clerk_admin", null, null, null, null, null, null, "createdAt,asc", 0, 20);
+        assertEquals(List.of(rBefore, rStart, rEnd, rAfter),
+                oldestFirst.data().items().stream().map(AdminReviewItem::id).toList());
+        assertEquals("createdAt,asc", oldestFirst.meta().sort());
+
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_admin", null, null, null, null,
+                        LocalDate.of(2026, 12, 11), LocalDate.of(2026, 12, 10), null, 0, 20)).code());
+        assertEquals(ErrorCode.VALIDATION_ERROR, assertThrows(BusinessException.class,
+                () -> service.listAdminReviews("clerk_admin", null, null, null, null,
+                        null, null, "bad,desc", 0, 20)).code());
     }
 
     private long insertUser(String clerkId, String fullName, String email, String role) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h, act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-let server, api, userProfile, AccountProfile, AuthContext, createRoot, root, requests;
+let server, api, userProfile, AccountProfile, ToastViewport, clearToasts, AuthContext, createRoot, root, requests;
 
 before(async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' });
@@ -29,6 +29,8 @@ before(async () => {
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
   userProfile = await server.ssrLoadModule('/src/lib/userProfile.ts');
   ({ AccountProfile } = await server.ssrLoadModule('/src/pages/AccountProfile.tsx'));
+  ({ ToastViewport } = await server.ssrLoadModule('/src/components/ToastViewport.tsx'));
+  ({ clearToasts } = await server.ssrLoadModule('/src/lib/toast.ts'));
   ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
 });
 
@@ -37,11 +39,16 @@ after(async () => {
   await server?.close();
 });
 
-beforeEach(async () => {
+afterEach(async () => {
   if (root) {
     await act(async () => { root.unmount(); });
     root = null;
   }
+  clearToasts();
+});
+
+beforeEach(async () => {
+  clearToasts();
   document.getElementById('root').innerHTML = '';
   requests = [];
   api.defaults.adapter = async config => {
@@ -159,7 +166,7 @@ test('AccountProfile loads profile & addresses, validates client-side, updates p
   await mount(
     h(QueryClientProvider, { client },
       h(AuthContext.Provider, { value: authValue() },
-        h(MemoryRouter, null, h(AccountProfile)))),
+        h(MemoryRouter, null, h(AccountProfile), h(ToastViewport)))),
   );
   await flush();
 
@@ -280,7 +287,7 @@ test('AccountProfile disables default checkbox for first address and closes edit
   await mount(
     h(QueryClientProvider, { client },
       h(AuthContext.Provider, { value: authValue() },
-        h(MemoryRouter, null, h(AccountProfile)))),
+        h(MemoryRouter, null, h(AccountProfile), h(ToastViewport)))),
   );
   await flush();
 
@@ -315,4 +322,124 @@ test('AccountProfile disables default checkbox for first address and closes edit
   await act(async () => { confirmBtn.click(); });
   await flush();
   assert.equal(rootEl.querySelector('form[aria-label="Chỉnh sửa địa chỉ"]'), null);
+});
+
+test('AccountProfile shows setDefault and delete errors inline above address list without error toast and clears on retry or another address action', async () => {
+  clearToasts();
+  const profile = {
+    id: 10, clerkUserId: 'user_10', fullName: 'Nguyễn Văn A', email: 'a@soopi.vn',
+    phone: '0901234567', role: 'CUSTOMER', status: 'ACTIVE',
+  };
+  let addresses = [
+    {
+      id: 1, recipientName: 'Nguyễn Văn A', recipientPhone: '0901234567',
+      province: 'TP.HCM', district: 'Thủ Đức', ward: 'Linh Trung',
+      streetAddress: '123 Võ Văn Ngân', isDefault: true,
+    },
+    {
+      id: 2, recipientName: 'Văn phòng', recipientPhone: '0912345678',
+      province: 'TP.HCM', district: 'Quận 1', ward: 'Bến Nghé',
+      streetAddress: '2 Lê Lợi', isDefault: false,
+    },
+  ];
+  let failSetDefault = true;
+  let failDelete = true;
+
+  api.defaults.adapter = async config => {
+    requests.push(config);
+    if (config.method === 'get' && config.url === '/users/me') {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: profile } };
+    }
+    if (config.method === 'get' && config.url === '/users/me/addresses') {
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: addresses } };
+    }
+    if (config.method === 'patch' && config.url === '/users/me/addresses/2/default') {
+      if (failSetDefault) {
+        const err = new Error('Set default failed');
+        err.isAxiosError = true;
+        err.config = config;
+        err.response = { status: 500, data: { error: { message: 'Không thể đặt địa chỉ mặc định.' } } };
+        throw err;
+      }
+      addresses = addresses.map(a => ({ ...a, isDefault: a.id === 2 }));
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: addresses.find(a => a.id === 2) } };
+    }
+    if (config.method === 'delete' && config.url === '/users/me/addresses/1') {
+      if (failDelete) {
+        const err = new Error('Delete failed');
+        err.isAxiosError = true;
+        err.config = config;
+        err.response = { status: 409, data: { error: { message: 'Không thể xóa địa chỉ này.' } } };
+        throw err;
+      }
+      addresses = addresses.filter(a => a.id !== 1);
+      return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: null } };
+    }
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, data: {} } };
+  };
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await mount(
+    h(QueryClientProvider, { client },
+      h(AuthContext.Provider, { value: authValue() },
+        h(MemoryRouter, null, h(AccountProfile), h(ToastViewport)))),
+  );
+  await flush();
+
+  const rootEl = document.getElementById('root');
+
+  // 1. setDefault failure renders inline alert immediately above address list and no error toast
+  const setDefaultBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Đặt mặc định');
+  await act(async () => { setDefaultBtn.click(); });
+  await flush();
+
+  const addressList = rootEl.querySelector('ul');
+  assert.ok(addressList);
+  assert.equal(addressList.previousElementSibling?.getAttribute('role'), 'alert');
+  assert.match(addressList.previousElementSibling.textContent, /Không thể đặt địa chỉ mặc định\./);
+  assert.equal(Boolean(rootEl.querySelector('[data-toast-kind="error"]')), false);
+  assert.equal(rootEl.querySelectorAll('[role="alert"]').length, 1);
+
+  // 2. Retrying setDefault successfully clears the inline alert and shows success toast
+  failSetDefault = false;
+  await act(async () => { setDefaultBtn.click(); });
+  await flush();
+  assert.equal(Boolean(rootEl.querySelector('[role="alert"]')), false);
+  assert.match(rootEl.textContent, /Đã cập nhật địa chỉ giao hàng mặc định\./);
+
+  // 3. deleteAddress failure renders inline alert above address list without error toast
+  await act(async () => { clearToasts(); });
+  const firstDeleteBtn = [...rootEl.querySelectorAll('button')].filter(b => b.textContent === 'Xóa')[0];
+  await act(async () => { firstDeleteBtn.click(); });
+  let confirmDeleteBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Xác nhận xóa');
+  await act(async () => { confirmDeleteBtn.click(); });
+  await flush();
+
+  const currentAddressList = rootEl.querySelector('ul');
+  assert.ok(currentAddressList);
+  assert.equal(currentAddressList.previousElementSibling?.getAttribute('role'), 'alert');
+  assert.match(currentAddressList.previousElementSibling.textContent, /Không thể xóa địa chỉ này\./);
+  assert.equal(Boolean(rootEl.querySelector('[data-toast-kind="error"]')), false);
+  assert.equal(rootEl.querySelectorAll('[role="alert"]').length, 1);
+
+  // 4. Starting another address action (edit) clears the error immediately
+  const editBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Chỉnh sửa');
+  await act(async () => { editBtn.click(); });
+  assert.equal(Boolean(rootEl.querySelector('[role="alert"]')), false);
+  const cancelEditBtn = [...rootEl.querySelectorAll('form[aria-label="Chỉnh sửa địa chỉ"] button')]
+    .find(b => b.textContent === 'Hủy');
+  await act(async () => { cancelEditBtn.click(); });
+
+  // 5. Trigger delete error again, then retry successfully -> clears alert and shows success toast
+  confirmDeleteBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Xác nhận xóa');
+  await act(async () => { confirmDeleteBtn.click(); });
+  await flush();
+  assert.equal(rootEl.querySelectorAll('[role="alert"]').length, 1);
+
+  failDelete = false;
+  confirmDeleteBtn = [...rootEl.querySelectorAll('button')].find(b => b.textContent === 'Xác nhận xóa');
+  await act(async () => { confirmDeleteBtn.click(); });
+  await flush();
+  assert.equal(Boolean(rootEl.querySelector('[role="alert"]')), false);
+  assert.match(rootEl.textContent, /Đã xóa địa chỉ giao hàng\./);
 });

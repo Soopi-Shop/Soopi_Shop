@@ -17,6 +17,7 @@ import {
   validateProfileForm,
 } from '../lib/userProfile';
 import type { AddressInput, UserAddress } from '../lib/userProfile';
+import { showToast } from '../lib/toast';
 
 const fieldClass = 'w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900';
 const buttonClass = 'rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -57,13 +58,11 @@ export function AccountProfile() {
   const [fullNameDraft, setFullNameDraft] = useState<string | null>(null);
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [profileValidationError, setProfileValidationError] = useState<string | null>(null);
-  const [profileNotice, setProfileNotice] = useState<string | null>(null);
 
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<number | null>(null);
   const [addressForm, setAddressForm] = useState<AddressInput>(emptyAddressForm);
   const [addressValidationError, setAddressValidationError] = useState<string | null>(null);
-  const [addressNotice, setAddressNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const fullName = fullNameDraft ?? profileQuery.data?.fullName ?? '';
@@ -82,10 +81,7 @@ export function AccountProfile() {
       setFullNameDraft(null);
       setPhoneDraft(null);
       setProfileValidationError(null);
-      setProfileNotice('Đã cập nhật hồ sơ cá nhân.');
-    },
-    onError: () => {
-      setProfileNotice(null);
+      showToast({ kind: 'success', text: 'Đã cập nhật hồ sơ cá nhân.' });
     },
   });
 
@@ -94,32 +90,39 @@ export function AccountProfile() {
       addressId !== null
         ? updateMyAddress(getToken, addressId, input)
         : createMyAddress(getToken, input),
+    onMutate: () => {
+      setDefaultMutation.reset();
+      deleteAddressMutation.reset();
+    },
     onSuccess: (_, variables) => {
       invalidateAddresses();
       setShowAddressForm(false);
       setEditingAddressId(null);
       setAddressForm(emptyAddressForm);
       setAddressValidationError(null);
-      setAddressNotice(variables.addressId !== null ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng mới.');
-    },
-    onError: () => {
-      setAddressNotice(null);
+      showToast({
+        kind: 'success',
+        text: variables.addressId !== null ? 'Đã cập nhật địa chỉ giao hàng.' : 'Đã thêm địa chỉ giao hàng mới.',
+      });
     },
   });
 
   const setDefaultMutation = useMutation({
     mutationFn: (addressId: number) => setDefaultMyAddress(getToken, addressId),
+    onMutate: () => {
+      deleteAddressMutation.reset();
+    },
     onSuccess: () => {
       invalidateAddresses();
-      setAddressNotice('Đã cập nhật địa chỉ giao hàng mặc định.');
-    },
-    onError: () => {
-      setAddressNotice(null);
+      showToast({ kind: 'success', text: 'Đã cập nhật địa chỉ giao hàng mặc định.' });
     },
   });
 
   const deleteAddressMutation = useMutation({
     mutationFn: (addressId: number) => deleteMyAddress(getToken, addressId),
+    onMutate: () => {
+      setDefaultMutation.reset();
+    },
     onSuccess: (_, deletedId) => {
       invalidateAddresses();
       setConfirmDeleteId(null);
@@ -130,19 +133,20 @@ export function AccountProfile() {
         setAddressValidationError(null);
         saveAddressMutation.reset();
       }
-      setAddressNotice('Đã xóa địa chỉ giao hàng.');
-    },
-    onError: () => {
-      setAddressNotice(null);
+      showToast({ kind: 'success', text: 'Đã xóa địa chỉ giao hàng.' });
     },
   });
 
   const addressActionPending = saveAddressMutation.isPending || setDefaultMutation.isPending || deleteAddressMutation.isPending;
+  const addressActionError = setDefaultMutation.error ?? deleteAddressMutation.error;
+  const clearAddressActionErrors = () => {
+    setDefaultMutation.reset();
+    deleteAddressMutation.reset();
+  };
 
   const handleProfileSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saveProfileMutation.isPending) return;
-    setProfileNotice(null);
     const input = { fullName, phone };
     const currentServerPhone = profileQuery.data?.phone;
     const err = validateProfileForm(input, currentServerPhone);
@@ -157,6 +161,7 @@ export function AccountProfile() {
 
   const openCreateAddress = () => {
     if (addressActionPending) return;
+    clearAddressActionErrors();
     saveAddressMutation.reset();
     setEditingAddressId(null);
     setAddressForm({
@@ -166,12 +171,12 @@ export function AccountProfile() {
       isDefault: (addressesQuery.data?.length ?? 0) === 0,
     });
     setAddressValidationError(null);
-    setAddressNotice(null);
     setShowAddressForm(true);
   };
 
   const openEditAddress = (address: UserAddress) => {
     if (addressActionPending) return;
+    clearAddressActionErrors();
     saveAddressMutation.reset();
     setEditingAddressId(address.id);
     setAddressForm({
@@ -184,14 +189,13 @@ export function AccountProfile() {
       isDefault: address.isDefault,
     });
     setAddressValidationError(null);
-    setAddressNotice(null);
     setShowAddressForm(true);
   };
 
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (addressActionPending) return;
-    setAddressNotice(null);
+    clearAddressActionErrors();
     const isFirst = editingAddressId === null && (addressesQuery.data?.length ?? 0) === 0;
     const payload: AddressInput = isFirst ? { ...addressForm, isDefault: true } : { ...addressForm };
     const err = validateAddressForm(payload);
@@ -200,8 +204,6 @@ export function AccountProfile() {
       setAddressValidationError(err);
       return;
     }
-    setDefaultMutation.reset();
-    deleteAddressMutation.reset();
     setAddressValidationError(null);
     saveAddressMutation.mutate({ addressId: editingAddressId, input: payload });
   };
@@ -290,9 +292,6 @@ export function AccountProfile() {
               ) : saveProfileMutation.isError ? (
                 <p role="alert" className="text-sm text-red-700">{userProfileError(saveProfileMutation.error)}</p>
               ) : null}
-              {profileNotice && (
-                <p role="status" className="text-sm text-green-700">{profileNotice}</p>
-              )}
               <button type="submit" className={primaryButtonClass} disabled={saveProfileMutation.isPending}>
                 {saveProfileMutation.isPending ? 'Đang lưu...' : 'Lưu hồ sơ'}
               </button>
@@ -331,17 +330,6 @@ export function AccountProfile() {
 
         {isCustomer && (
           <>
-            {addressNotice && (
-              <p role="status" className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-                {addressNotice}
-              </p>
-            )}
-            {(setDefaultMutation.isError || deleteAddressMutation.isError) && (
-              <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                {userProfileError(setDefaultMutation.error ?? deleteAddressMutation.error)}
-              </p>
-            )}
-
             {showAddressForm && (
               <form
                 aria-label={editingAddressId !== null ? 'Chỉnh sửa địa chỉ' : 'Thêm địa chỉ mới'}
@@ -472,9 +460,21 @@ export function AccountProfile() {
             {addressesQuery.isError && (
               <div role="alert" className="space-y-2 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
                 <p>{userProfileError(addressesQuery.error)}</p>
-                <button type="button" className={buttonClass} onClick={() => { void addressesQuery.refetch(); }}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => {
+                    clearAddressActionErrors();
+                    void addressesQuery.refetch();
+                  }}
+                >
                   Thử lại
                 </button>
+              </div>
+            )}
+            {addressActionError && (
+              <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                <p>{userProfileError(addressActionError)}</p>
               </div>
             )}
             {addressesQuery.data && addressesQuery.data.length === 0 && !showAddressForm && (
@@ -510,8 +510,6 @@ export function AccountProfile() {
                             className={buttonClass}
                             disabled={addressActionPending}
                             onClick={() => {
-                              deleteAddressMutation.reset();
-                              setAddressNotice(null);
                               setDefaultMutation.mutate(address.id);
                             }}
                           >
@@ -533,8 +531,6 @@ export function AccountProfile() {
                               className="rounded bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
                               disabled={addressActionPending}
                               onClick={() => {
-                                setDefaultMutation.reset();
-                                setAddressNotice(null);
                                 deleteAddressMutation.mutate(address.id);
                               }}
                             >
@@ -554,7 +550,10 @@ export function AccountProfile() {
                             type="button"
                             className="rounded border border-red-300 bg-white px-3 py-2 text-sm text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                             disabled={addressActionPending}
-                            onClick={() => setConfirmDeleteId(address.id)}
+                            onClick={() => {
+                              clearAddressActionErrors();
+                              setConfirmDeleteId(address.id);
+                            }}
                           >
                             Xóa
                           </button>

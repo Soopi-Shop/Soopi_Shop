@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useCart } from '../hooks/useCart';
 import { fetchProductVariants, parseCartError, parsePositiveInt } from '../lib/cart';
 import type { ProductVariantOption } from '../lib/cart';
 import { formatPrice } from '../lib/productSearch';
+import { showToast } from '../lib/toast';
 
 interface AddToCartButtonProps {
   productId: number;
@@ -33,7 +33,7 @@ export function AddToCartButton({
   const [variants, setVariants] = useState<ProductVariantOption[] | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [pickerQtyText, setPickerQtyText] = useState('1');
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
   const busyRef = useRef(false);
 
   const disabled = !inStock || isCartBlockedForSignedIn || loadingVariants || submitting;
@@ -47,14 +47,18 @@ export function AddToCartButton({
     if (busyRef.current) return;
     busyRef.current = true;
     setSubmitting(true);
-    setFeedback(null);
+    setErrorText(null);
     try {
       const outcome = await addItem(targetVariantId, targetQuantity, stock);
       if (outcome.ok) {
         setVariants(null);
-        setFeedback({ kind: 'success', text: 'Đã thêm vào giỏ hàng.' });
+        showToast({
+          kind: 'success',
+          text: 'Đã thêm vào giỏ hàng.',
+          action: { label: 'Xem giỏ hàng', to: '/cart' },
+        });
       } else if (outcome.error) {
-        setFeedback({ kind: 'error', text: outcome.error.message });
+        setErrorText(outcome.error.message);
       }
     } finally {
       busyRef.current = false;
@@ -64,7 +68,7 @@ export function AddToCartButton({
 
   async function handlePrimaryClick() {
     if (busyRef.current || disabled) return;
-    setFeedback(null);
+    setErrorText(null);
     if (variantId !== undefined) {
       await submitVariant(variantId, quantity, availableStock ?? 0);
       return;
@@ -76,7 +80,7 @@ export function AddToCartButton({
       const options = await fetchProductVariants(productId);
       const sellable = options.filter((v) => v.stockQuantity > 0);
       if (sellable.length === 0) {
-        setFeedback({ kind: 'error', text: 'Sản phẩm hiện đã hết hàng.' });
+        setErrorText('Sản phẩm hiện đã hết hàng.');
         return;
       }
       if (sellable.length === 1 && options.length === 1) {
@@ -89,7 +93,7 @@ export function AddToCartButton({
       setSelectedId(sellable[0].id);
       setPickerQtyText('1');
     } catch (err) {
-      setFeedback({ kind: 'error', text: parseCartError(err).message });
+      setErrorText(parseCartError(err).message);
     } finally {
       busyRef.current = false;
       setLoadingVariants(false);
@@ -100,9 +104,9 @@ export function AddToCartButton({
     const parsed = parsePositiveInt(pickerQtyText);
     if (!parsed.ok) {
       if (parsed.reason === 'overflow') {
-        setFeedback({ kind: 'error', text: `Chỉ còn ${selected.stockQuantity} sản phẩm trong kho.` });
+        setErrorText(`Chỉ còn ${selected.stockQuantity} sản phẩm trong kho.`);
       } else {
-        setFeedback({ kind: 'error', text: 'Số lượng phải là số nguyên lớn hơn hoặc bằng 1.' });
+        setErrorText('Số lượng phải là số nguyên lớn hơn hoặc bằng 1.');
       }
       return;
     }
@@ -141,7 +145,7 @@ export function AddToCartButton({
               onChange={(event) => {
                 setSelectedId(Number(event.target.value));
                 setPickerQtyText('1');
-                setFeedback(null);
+                setErrorText(null);
               }}
             >
               {variants.map((v) => (
@@ -162,7 +166,7 @@ export function AddToCartButton({
                   aria-label="Số lượng thêm vào giỏ"
                   onChange={(event) => {
                     setPickerQtyText(event.target.value);
-                    setFeedback(null);
+                    setErrorText(null);
                   }}
                   className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-center text-gray-900"
                 />
@@ -177,7 +181,7 @@ export function AddToCartButton({
               </button>
               <button
                 type="button"
-                onClick={() => { setVariants(null); setFeedback(null); }}
+                onClick={() => { setVariants(null); setErrorText(null); }}
                 className="rounded border border-gray-300 bg-white px-2 py-1.5 text-gray-700"
               >
                 Hủy
@@ -187,15 +191,9 @@ export function AddToCartButton({
         </div>
       )}
 
-      {feedback && (
-        <p
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
-          className={`text-xs ${feedback.kind === 'error' ? 'text-red-700' : 'text-green-700'}`}
-        >
-          {feedback.text}{' '}
-          {feedback.kind === 'success' && (
-            <Link to="/cart" className="font-semibold underline">Xem giỏ hàng</Link>
-          )}
+      {errorText && (
+        <p role="alert" className="text-xs text-red-700">
+          {errorText}
         </p>
       )}
     </div>

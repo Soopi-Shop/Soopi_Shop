@@ -1,22 +1,43 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { DatePicker } from '../components/DatePicker';
+import { InfoHint } from '../components/InfoHint';
 import { useAuthContext } from '../hooks/useAuthContext';
 import {
   DEFAULT_DASHBOARD_FILTERS,
   STATUS_META,
+  computeTrend,
   dashboardError,
   dashboardQueryKey,
   datePresetRange,
   fetchDashboardSummary,
+  formatDisplayDate,
+  formatIsoDateVietnam,
+  previousDateRange,
   validateDateRange,
 } from '../lib/dashboard';
-import type { DailyRevenuePoint, DashboardFilters, DatePreset, OrderStatusKey } from '../lib/dashboard';
+import type {
+  DailyRevenuePoint,
+  DashboardFilters,
+  DatePreset,
+  OrderStatusKey,
+  TrendIndicator,
+} from '../lib/dashboard';
 import { formatPrice } from '../lib/productSearch';
 
 const control = 'rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-900 transition hover:border-zinc-400 disabled:opacity-50';
 const ACTIVE_ORDER_STATUSES: ReadonlySet<OrderStatusKey> = new Set(['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING']);
+
+function formatTableProductName(item: { productName: string; variantName: string }): string {
+  const productName = item.productName.trim();
+  const variantName = item.variantName.trim();
+  if (!variantName || productName.toLocaleLowerCase('vi-VN').includes(variantName.toLocaleLowerCase('vi-VN'))) {
+    return productName;
+  }
+  return `${productName} – ${variantName}`;
+}
 
 function buildDailySeries(points: DailyRevenuePoint[]): { date: string; time: number; revenue: number; completedOrders: number }[] {
   const parsed = points
@@ -55,6 +76,62 @@ function buildDailySeries(points: DailyRevenuePoint[]): { date: string; time: nu
     }
   }
   return result;
+}
+
+function TrendBadge({ trend }: { trend: TrendIndicator }) {
+  const colorClass = trend.direction === 'up'
+    ? 'text-emerald-700'
+    : trend.direction === 'down'
+      ? 'text-rose-700'
+      : 'text-zinc-500';
+
+  return (
+    <span className={`inline-flex items-center gap-1 text-xs font-semibold ${colorClass}`}>
+      {trend.direction === 'up' && (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0-5 5m5-5 5 5" />
+        </svg>
+      )}
+      {trend.direction === 'down' && (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14m0 0-5-5m5 5 5-5" />
+        </svg>
+      )}
+      {trend.direction === 'flat' && (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14" />
+        </svg>
+      )}
+      <span aria-hidden="true">{trend.label}</span>
+      <span className="sr-only">{trend.srText}</span>
+    </span>
+  );
+}
+
+interface KpiCardProps {
+  title: string;
+  value: string;
+  hint: string;
+  trend: TrendIndicator | null;
+  cardClass: string;
+  valueClass?: string;
+}
+
+function KpiCard({ title, value, hint, trend, cardClass, valueClass = 'text-zinc-950' }: KpiCardProps) {
+  return (
+    <article className={`flex h-full min-w-0 flex-col justify-between rounded-2xl border p-4 ${cardClass}`}>
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-h-6 pt-0.5 text-xs font-semibold text-zinc-600">{title}</p>
+        <InfoHint label={title} content={hint} />
+      </div>
+      <p className={`mt-3 truncate text-xl font-extrabold leading-7 tabular-nums ${valueClass}`}>
+        {value}
+      </p>
+      <div className="mt-2 flex min-h-5 items-center">
+        {trend ? <TrendBadge trend={trend} /> : null}
+      </div>
+    </article>
+  );
 }
 
 function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
@@ -107,10 +184,10 @@ function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
             {coords.length > 0 && (
               <>
                 <text x={coords[0].x} y={height - 6} fontSize="10" fill="#71717a" textAnchor="start">
-                  {coords[0].pt.date}
+                  {formatDisplayDate(coords[0].pt.date)}
                 </text>
                 <text x={coords[coords.length - 1].x} y={height - 6} fontSize="10" fill="#71717a" textAnchor="end">
-                  {coords[coords.length - 1].pt.date}
+                  {formatDisplayDate(coords[coords.length - 1].pt.date)}
                 </text>
               </>
             )}
@@ -122,12 +199,12 @@ function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
         {points.map((point) => {
           const widthPct = maxRevenue > 0 ? Math.max(4, Math.round((point.revenue / maxRevenue) * 100)) : 0;
           return (
-            <li key={point.date} className="grid grid-cols-[96px_1fr_auto] items-center gap-3 text-sm">
-              <span className="font-mono text-xs text-zinc-500">{point.date}</span>
-              <div className="h-2.5 overflow-hidden rounded-full bg-zinc-100" aria-hidden="true">
+            <li key={point.date} className="grid min-w-0 grid-cols-[auto_1fr_auto] items-center gap-2 text-sm sm:gap-3">
+              <span className="whitespace-nowrap text-sm tabular-nums text-zinc-500">{formatDisplayDate(point.date)}</span>
+              <div className="h-2.5 min-w-0 overflow-hidden rounded-full bg-zinc-100" aria-hidden="true">
                 <div className="h-full rounded-full bg-teal-600" style={{ width: `${widthPct}%` }} />
               </div>
-              <span className="text-right font-mono text-xs font-semibold text-zinc-800">
+              <span className="whitespace-nowrap text-right text-sm tabular-nums text-zinc-800">
                 {`${formatPrice(point.revenue)} (${point.completedOrders} đơn)`}
               </span>
             </li>
@@ -144,12 +221,18 @@ function RevenueAreaChart({ points }: { points: DailyRevenuePoint[] }) {
  */
 export function AdminDashboard() {
   const { isLoaded, isSignedIn, isAdmin, isStaff, isStaffOrAdmin, currentUserId, getToken } = useAuthContext();
-  const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_DASHBOARD_FILTERS);
-  const [activePreset, setActivePreset] = useState<DatePreset | 'custom'>('all');
-  const [fromDraft, setFromDraft] = useState('');
-  const [toDraft, setToDraft] = useState('');
+  const [initialRange] = useState(() => datePresetRange('30d'));
+  const [filters, setFilters] = useState<DashboardFilters>(() => ({
+    ...DEFAULT_DASHBOARD_FILTERS,
+    from: initialRange.from,
+    to: initialRange.to,
+  }));
+  const [activePreset, setActivePreset] = useState<DatePreset | 'custom'>('30d');
+  const [fromDraft, setFromDraft] = useState(initialRange.from);
+  const [toDraft, setToDraft] = useState(initialRange.to);
   const [validationError, setValidationError] = useState<string | null>(null);
   const canQuery = isLoaded && isSignedIn && Boolean(isStaffOrAdmin || isAdmin);
+  const [todayIso] = useState(() => formatIsoDateVietnam(new Date()));
 
   const query = useQuery({
     queryKey: dashboardQueryKey(currentUserId, filters),
@@ -159,7 +242,31 @@ export function AdminDashboard() {
     retry: false,
   });
 
+  const previousRange = useMemo(
+    () => previousDateRange(filters.from, filters.to),
+    [filters.from, filters.to],
+  );
+  const previousFilters = useMemo<DashboardFilters | null>(
+    () => (previousRange ? { from: previousRange.from, to: previousRange.to, topLimit: 1, lowStockLimit: 1 } : null),
+    [previousRange],
+  );
+
+  const previousQuery = useQuery({
+    queryKey: previousFilters
+      ? dashboardQueryKey(currentUserId, previousFilters)
+      : (['dashboard-summary-previous-disabled', currentUserId ?? 'anonymous'] as const),
+    queryFn: ({ signal }) => {
+      if (!previousFilters) throw new Error('Không có kỳ so sánh.');
+      return fetchDashboardSummary(getToken, previousFilters, signal);
+    },
+    enabled: canQuery && previousFilters !== null,
+    retry: false,
+  });
+
   const data = query.data;
+  const previousData = !query.isPlaceholderData && previousRange && !previousQuery.isError
+    ? previousQuery.data
+    : undefined;
   const readOnly = Boolean(isStaff || data?.readOnly);
 
   function applyPreset(preset: DatePreset) {
@@ -173,49 +280,71 @@ export function AdminDashboard() {
 
   function submitCustomRange(event: FormEvent) {
     event.preventDefault();
-    const error = validateDateRange(fromDraft.trim(), toDraft.trim());
+    const fromTrimmed = fromDraft.trim();
+    const toTrimmed = toDraft.trim();
+    const error = validateDateRange(fromTrimmed, toTrimmed);
     if (error) {
       setValidationError(error);
       return;
     }
     setValidationError(null);
-    setActivePreset(fromDraft || toDraft ? 'custom' : 'all');
-    setFilters((prev) => ({ ...prev, from: fromDraft.trim(), to: toDraft.trim() }));
+    setActivePreset(fromTrimmed || toTrimmed ? 'custom' : 'all');
+    setFilters((prev) => ({ ...prev, from: fromTrimmed, to: toTrimmed }));
   }
 
   const inProgressOrders = (data?.ordersByStatus ?? [])
     .filter((entry) => ACTIVE_ORDER_STATUSES.has(entry.status))
     .reduce((sum, entry) => sum + entry.count, 0);
 
+  const comparisonSuffix = previousRange
+    ? ` Biến động so với ${formatDisplayDate(previousRange.from)} – ${formatDisplayDate(previousRange.to)}.`
+    : '';
+
+  const isAnyFetching = query.isFetching || previousQuery.isFetching;
+  const statusText = query.isPending && !data
+    ? 'Đang tải dữ liệu thống kê...'
+    : isAnyFetching
+      ? 'Đang cập nhật...'
+      : '';
+
+  const fromMaxDate = toDraft && toDraft < todayIso ? toDraft : todayIso;
+
   return (
-    <section className="mx-auto max-w-7xl space-y-5 text-left text-zinc-950">
+    <section className="mx-auto w-full min-w-0 max-w-7xl space-y-5 text-left text-zinc-950">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="m-0! text-2xl! font-extrabold! tracking-tight! text-zinc-950!">
-              Dashboard doanh thu &amp; đơn hàng
-            </h1>
-            {readOnly && (
-              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
-                Chế độ chỉ xem (Staff)
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-zinc-500" role="status" aria-live="polite">
-            {query.isPending && !data
-              ? 'Đang tải dữ liệu thống kê...'
-              : `Doanh thu thực tế chỉ tính trên các đơn hàng Hoàn tất (COMPLETED)${query.isFetching ? ' · Đang cập nhật...' : ''}`}
-          </p>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="m-0! text-2xl! font-extrabold! tracking-tight! text-zinc-950!">
+            Dashboard doanh thu &amp; đơn hàng
+          </h1>
+          {readOnly && (
+            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+              Chế độ chỉ xem
+            </span>
+          )}
         </div>
 
-        <button
-          type="button"
-          className={control}
-          disabled={query.isFetching}
-          onClick={() => { void query.refetch(); }}
-        >
-          Làm mới
-        </button>
+        <div className="flex items-center">
+          <span
+            className={`text-sm text-zinc-500${statusText ? ' mr-3' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            {statusText}
+          </span>
+          <button
+            type="button"
+            className={`${control} shrink-0`}
+            disabled={isAnyFetching}
+            onClick={() => {
+              void query.refetch();
+              if (previousFilters) {
+                void previousQuery.refetch();
+              }
+            }}
+          >
+            Làm mới
+          </button>
+        </div>
       </header>
 
       {/* Date Filter Bar */}
@@ -229,6 +358,7 @@ export function AdminDashboard() {
             <button
               key={preset}
               type="button"
+              aria-pressed={activePreset === preset}
               onClick={() => applyPreset(preset)}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                 activePreset === preset
@@ -242,26 +372,28 @@ export function AdminDashboard() {
         </div>
 
         <form className="flex flex-wrap items-end gap-2" onSubmit={submitCustomRange}>
-          <label className="flex flex-col text-xs font-semibold text-zinc-600">
-            Từ ngày (UTC)
-            <input
-              type="date"
-              aria-label="Từ ngày"
-              value={fromDraft}
-              onChange={(event) => { setFromDraft(event.target.value); setValidationError(null); }}
-              className={`${control} mt-1 text-xs`}
-            />
-          </label>
-          <label className="flex flex-col text-xs font-semibold text-zinc-600">
-            Đến ngày (UTC)
-            <input
-              type="date"
-              aria-label="Đến ngày"
-              value={toDraft}
-              onChange={(event) => { setToDraft(event.target.value); setValidationError(null); }}
-              className={`${control} mt-1 text-xs`}
-            />
-          </label>
+          <DatePicker
+            label="Từ ngày"
+            value={fromDraft}
+            onChange={(next) => {
+              setFromDraft(next);
+              setValidationError(null);
+            }}
+            min="2000-01-01"
+            max={fromMaxDate}
+            today={todayIso}
+          />
+          <DatePicker
+            label="Đến ngày"
+            value={toDraft}
+            onChange={(next) => {
+              setToDraft(next);
+              setValidationError(null);
+            }}
+            min={fromDraft || '2000-01-01'}
+            max="2100-12-31"
+            today={todayIso}
+          />
           <button
             type="submit"
             className="rounded-xl bg-zinc-950 px-4 py-1.5 text-sm font-semibold text-white transition hover:bg-zinc-800"
@@ -280,7 +412,16 @@ export function AdminDashboard() {
       {query.isError && (
         <div role="alert" className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <p>{dashboardError(query.error)}</p>
-          <button type="button" className={control} onClick={() => { void query.refetch(); }}>
+          <button
+            type="button"
+            className={control}
+            onClick={() => {
+              void query.refetch();
+              if (previousFilters) {
+                void previousQuery.refetch();
+              }
+            }}
+          >
             Thử lại
           </button>
         </div>
@@ -290,65 +431,47 @@ export function AdminDashboard() {
         <>
           {/* 4 Soft Pastel KPI Summary Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Chỉ số tổng quan">
-            <article className="flex min-w-0 flex-col justify-between rounded-2xl border border-sky-100 bg-[#eef8fc] p-4">
-              <p className="text-xs font-semibold text-zinc-600">Doanh thu thực thu</p>
-              <div className="mt-3 min-w-0">
-                <p className="break-words font-mono text-xl font-extrabold text-zinc-950">{formatPrice(data.totalRevenue)}</p>
-                <p className="mt-1 text-[11px] text-zinc-500">Đơn COMPLETED theo ngày hoàn tất (BR-OMS-02)</p>
-              </div>
-            </article>
+            <KpiCard
+              title="Doanh thu thực thu"
+              value={formatPrice(data.totalRevenue)}
+              hint={`Tổng tiền của các đơn đã hoàn tất, tính theo ngày hoàn tất.${comparisonSuffix}`}
+              trend={previousData ? computeTrend(data.totalRevenue, previousData.totalRevenue) : null}
+              cardClass="border-sky-100 bg-[#eef8fc]"
+            />
 
-            <article className="flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-100 bg-[#effbf3] p-4">
-              <p className="text-xs font-semibold text-zinc-600">Đơn hoàn tất trong kỳ</p>
-              <div className="mt-3 min-w-0">
-                <p className="font-mono text-2xl font-extrabold text-zinc-950">{data.completedOrders}</p>
-                <p className="mt-1 text-[11px] text-zinc-500">
-                  {`TB/đơn hoàn tất: ${formatPrice(data.averageOrderValue)} · Theo ngày hoàn tất`}
-                </p>
-              </div>
-            </article>
+            <KpiCard
+              title="Đơn hoàn tất trong kỳ"
+              value={String(data.completedOrders)}
+              hint={`Số đơn hoàn tất trong khoảng thời gian đã chọn. Giá trị trung bình mỗi đơn: ${formatPrice(data.averageOrderValue)}.${comparisonSuffix}`}
+              trend={previousData ? computeTrend(data.completedOrders, previousData.completedOrders) : null}
+              cardClass="border-emerald-100 bg-[#effbf3]"
+            />
 
-            <article className="flex min-w-0 flex-col justify-between rounded-2xl border border-indigo-100 bg-[#f3f4ff] p-4">
-              <p className="text-xs font-semibold text-zinc-600">Tổng đơn phát sinh</p>
-              <div className="mt-3 min-w-0">
-                <p className="font-mono text-2xl font-extrabold text-zinc-950">{data.totalOrders}</p>
-                <p className="mt-1 text-[11px] text-zinc-500">
-                  {`Đang vận hành: ${inProgressOrders} · Lọc theo ngày tạo đơn`}
-                </p>
-              </div>
-            </article>
+            <KpiCard
+              title="Tổng đơn phát sinh"
+              value={String(data.totalOrders)}
+              hint={`Số đơn được tạo trong khoảng thời gian đã chọn. Đang vận hành: ${inProgressOrders}.${comparisonSuffix}`}
+              trend={previousData ? computeTrend(data.totalOrders, previousData.totalOrders) : null}
+              cardClass="border-indigo-100 bg-[#f3f4ff]"
+            />
 
-            <article
-              className={`flex min-w-0 flex-col justify-between rounded-2xl border p-4 ${
-                data.lowStockTotalCount > 0
-                  ? 'border-rose-200 bg-[#fdf4f2]'
-                  : 'border-zinc-200 bg-white'
-              }`}
-            >
-              <p className="text-xs font-semibold text-zinc-600">SKU sắp hết / hết hàng</p>
-              <div className="mt-3 min-w-0">
-                <p className={`font-mono text-2xl font-extrabold ${data.lowStockTotalCount > 0 ? 'text-rose-700' : 'text-zinc-950'}`}>
-                  {data.lowStockTotalCount}
-                </p>
-                <p className="mt-1 text-[11px] text-zinc-500">Tồn kho ≤ ngưỡng cảnh báo (SKU đang hoạt động)</p>
-              </div>
-            </article>
+            <KpiCard
+              title="SKU sắp hết / hết hàng"
+              value={String(data.lowStockTotalCount)}
+              hint="Số SKU đang bán có tồn kho thấp, tính tại thời điểm hiện tại."
+              trend={null}
+              cardClass={data.lowStockTotalCount > 0 ? 'border-rose-200 bg-[#fdf4f2]' : 'border-zinc-200 bg-white'}
+              valueClass={data.lowStockTotalCount > 0 ? 'text-rose-700' : 'text-zinc-950'}
+            />
           </div>
 
           {/* 2-Column Main Analytics Grid */}
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1.6fr_1fr]">
             {/* Daily Realized Revenue Trend */}
-            <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Doanh thu thực thu theo ngày">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="m-0! text-base! font-bold! tracking-tight! text-zinc-950!">
-                    Xu hướng doanh thu thực thu theo ngày hoàn tất (COMPLETED)
-                  </h2>
-                  <p className="mt-0.5 font-mono text-lg font-extrabold text-zinc-950">
-                    {formatPrice(data.totalRevenue)}
-                  </p>
-                </div>
-              </div>
+            <section className="min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Doanh thu theo ngày">
+              <h2 className="mt-0! mx-0! mb-4! text-base! font-bold! tracking-tight! text-zinc-950!">
+                Doanh thu theo ngày
+              </h2>
               {data.revenueByDate.length === 0 ? (
                 <p className="py-6 text-center text-sm text-zinc-500">
                   Chưa có đơn hàng hoàn tất trong khoảng thời gian đã chọn.
@@ -359,13 +482,10 @@ export function AdminDashboard() {
             </section>
 
             {/* 6 Order Statuses Breakdown */}
-            <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Số lượng đơn hàng theo 6 trạng thái">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="m-0! text-base! font-bold! tracking-tight! text-zinc-950!">
-                  Phân bổ đơn phát sinh theo 6 trạng thái
-                </h2>
-                <span className="text-xs text-zinc-500">Lọc theo ngày tạo đơn</span>
-              </div>
+            <section className="min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Đơn hàng theo trạng thái">
+              <h2 className="mt-0! mx-0! mb-4! text-base! font-bold! tracking-tight! text-zinc-950!">
+                Đơn hàng theo trạng thái
+              </h2>
               <div className="space-y-3.5">
                 {data.ordersByStatus.map((entry) => {
                   const meta = STATUS_META[entry.status];
@@ -376,8 +496,9 @@ export function AdminDashboard() {
                         <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badgeClass}`}>
                           {meta.label}
                         </span>
-                        <span className="font-mono text-xs font-bold text-zinc-900">
-                          {entry.count} <span className="font-normal text-zinc-500">({`${pct}% · ${entry.status}`})</span>
+                        <span className="whitespace-nowrap text-sm font-bold tabular-nums text-zinc-900">
+                          {entry.count}{' '}
+                          <span className="font-normal text-zinc-500">{`(${pct}%)`}</span>
                         </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100" aria-hidden="true">
@@ -390,40 +511,44 @@ export function AdminDashboard() {
             </section>
           </div>
 
-          {/* Operational Tables: Top Selling & Low Stock */}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+          {/* Operational Tables Stacked Vertically */}
+          <div className="space-y-5">
             {/* Top Selling Products */}
-            <section className="space-y-3 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Top linh kiện bán chạy">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="m-0! text-base! font-bold! tracking-tight! text-zinc-950!">
-                  Top linh kiện bán chạy
-                </h2>
-                <span className="text-xs text-zinc-500">Chỉ tính đơn COMPLETED</span>
-              </div>
+            <section className="min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Top linh kiện bán chạy">
+              <h2 className="mt-0! mx-0! mb-4! text-base! font-bold! tracking-tight! text-zinc-950!">
+                Top linh kiện bán chạy
+              </h2>
 
               {data.topSellingProducts.length === 0 ? (
                 <p className="text-sm text-zinc-500">Chưa có dữ liệu bán chạy trong khoảng thời gian này.</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-sm">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-base">
                     <thead>
-                      <tr className="border-b border-zinc-200 bg-zinc-50/70 text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
-                        <th className="rounded-l-lg py-2.5 pl-3 pr-3">Linh kiện / SKU</th>
-                        <th className="px-2 py-2.5 text-right">Đã bán</th>
-                        <th className="px-2 py-2.5 text-right">Doanh số</th>
-                        <th className="rounded-r-lg py-2.5 pl-2 pr-3 text-right">Tồn</th>
+                      <tr className="border-b border-zinc-200 bg-zinc-50/70 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                        <th className="whitespace-nowrap rounded-l-lg py-2.5 pl-3 pr-3">Linh kiện</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right">Đã bán</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right">Doanh số</th>
+                        <th className="whitespace-nowrap rounded-r-lg py-2.5 pl-2 pr-3 text-right">Tồn kho</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {data.topSellingProducts.map((item) => (
                         <tr key={item.variantId} className="hover:bg-zinc-50/60">
                           <td className="py-3 pl-3 pr-3">
-                            <p className="font-semibold text-zinc-900">{item.productName}</p>
-                            <p className="font-mono text-xs text-zinc-500">{`${item.variantName} · ${item.sku}`}</p>
+                            <p className="font-semibold text-zinc-900">
+                              {formatTableProductName(item)}
+                            </p>
                           </td>
-                          <td className="px-2 py-3 text-right font-mono font-bold text-zinc-900">{item.totalQuantitySold}</td>
-                          <td className="px-2 py-3 text-right font-mono font-semibold text-emerald-700">{formatPrice(item.totalRevenue)}</td>
-                          <td className="py-3 pl-2 pr-3 text-right font-mono text-zinc-700">{item.currentStock}</td>
+                          <td className="whitespace-nowrap px-2 py-3 text-right font-bold tabular-nums text-zinc-900">
+                            {item.totalQuantitySold}
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums text-zinc-800">
+                            {formatPrice(item.totalRevenue)}
+                          </td>
+                          <td className="whitespace-nowrap py-3 pl-2 pr-3 text-right tabular-nums text-zinc-700">
+                            {item.currentStock}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -433,25 +558,22 @@ export function AdminDashboard() {
             </section>
 
             {/* Low Stock Variants */}
-            <section className="space-y-3 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Sản phẩm sắp hết hàng">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="m-0! text-base! font-bold! tracking-tight! text-zinc-950!">
-                  Sản phẩm sắp hết hàng (Low Stock)
-                </h2>
-                <span className="font-mono text-xs font-semibold text-zinc-500">{`${data.lowStockVariants.length} / ${data.lowStockTotalCount} SKU`}</span>
-              </div>
+            <section className="min-w-0 rounded-2xl border border-zinc-200/80 bg-white p-5" aria-label="Sản phẩm sắp hết hàng">
+              <h2 className="mt-0! mx-0! mb-4! text-base! font-bold! tracking-tight! text-zinc-950!">
+                Sản phẩm sắp hết hàng
+              </h2>
 
               {data.lowStockVariants.length === 0 ? (
                 <p className="text-sm text-emerald-700">Tất cả biến thể đang kinh doanh đều có tồn kho trên ngưỡng cảnh báo.</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-sm">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-base">
                     <thead>
-                      <tr className="border-b border-zinc-200 bg-zinc-50/70 text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
-                        <th className="rounded-l-lg py-2.5 pl-3 pr-3">Linh kiện / SKU</th>
-                        <th className="px-2 py-2.5 text-right">Tồn / Ngưỡng</th>
-                        <th className="px-2 py-2.5 text-right">Giá bán</th>
-                        {isAdmin && <th className="rounded-r-lg py-2.5 pl-2 pr-3 text-right">Quản lý</th>}
+                      <tr className="border-b border-zinc-200 bg-zinc-50/70 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                        <th className="whitespace-nowrap rounded-l-lg py-2.5 pl-3 pr-3">Linh kiện</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right">Tồn kho</th>
+                        <th className={`whitespace-nowrap px-2 py-2.5 text-right${isAdmin ? '' : ' rounded-r-lg pr-3'}`}>Giá bán</th>
+                        {isAdmin && <th className="whitespace-nowrap rounded-r-lg py-2.5 pl-2 pr-3 text-right">Quản lý</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
@@ -460,24 +582,31 @@ export function AdminDashboard() {
                         return (
                           <tr key={item.variantId} className="hover:bg-zinc-50/60">
                             <td className="py-3 pl-3 pr-3">
-                              <p className="font-semibold text-zinc-900">{item.productName}</p>
-                              <p className="font-mono text-xs text-zinc-500">{`${item.variantName} · ${item.sku}`}</p>
+                              <p className="font-semibold text-zinc-900">
+                                {formatTableProductName(item)}
+                              </p>
                             </td>
-                            <td className="px-2 py-3 text-right">
-                              <span
-                                className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                  outOfStock ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'
-                                }`}
-                              >
-                                {outOfStock ? 'Hết hàng (0)' : `${item.stockQuantity} / ${item.lowStockThreshold}`}
-                              </span>
+                            <td
+                              className={`whitespace-nowrap px-2 py-3 text-right font-semibold tabular-nums ${
+                                outOfStock ? 'text-red-700' : 'text-amber-700'
+                              }`}
+                            >
+                              {outOfStock ? (
+                                <>
+                                  <span className="sr-only">Hết hàng </span>0
+                                </>
+                              ) : (
+                                item.stockQuantity
+                              )}
                             </td>
-                            <td className="px-2 py-3 text-right font-mono text-zinc-800">{formatPrice(item.salePrice)}</td>
+                            <td className={`whitespace-nowrap px-2 py-3 text-right tabular-nums text-zinc-800${isAdmin ? '' : ' pr-3'}`}>
+                              {formatPrice(item.salePrice)}
+                            </td>
                             {isAdmin && (
-                              <td className="py-3 pl-2 pr-3 text-right">
+                              <td className="whitespace-nowrap py-3 pl-2 pr-3 text-right">
                                 <Link
                                   to={`/admin/products/${item.productId}`}
-                                  className="rounded-lg border border-zinc-200 px-2.5 py-1 text-xs font-semibold text-zinc-800 transition hover:border-zinc-900"
+                                  className="inline-block whitespace-nowrap rounded-lg border border-zinc-200 px-2.5 py-1 text-sm font-semibold text-zinc-800 transition hover:border-zinc-900"
                                 >
                                   Xem SP
                                 </Link>

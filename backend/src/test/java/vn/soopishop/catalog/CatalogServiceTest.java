@@ -84,7 +84,7 @@ class CatalogServiceTest {
         verify(repository).clearImages(1); verify(repository).clearSpecifications(1);
     }
     @Test void cannotChangeTypeOrDeleteUsedAttribute() {
-        when(repository.category(10)).thenReturn(Optional.of(new Category(10, null, "CPU", "cpu", "", true)));
+        when(repository.category(10)).thenReturn(Optional.of(new Category(10, null, "CPU", "cpu", "", true, 0)));
         when(repository.attribute(30)).thenReturn(Optional.of(attribute(30, "NUMBER")));
         when(repository.attributeUsed(30)).thenReturn(true);
         fails(ErrorCode.CATALOG_IN_USE, () -> service.saveAttribute(10, 30L, new AttributeInput("Spec", "spec", "", "TEXT", true, 0)));
@@ -92,15 +92,15 @@ class CatalogServiceTest {
         verify(repository, never()).deleteAttribute(anyLong());
     }
     @Test void categoryCannotBecomeItsOwnAncestor() {
-        when(repository.category(10)).thenReturn(Optional.of(new Category(10, null, "CPU", "cpu", "", true)));
-        when(repository.category(11)).thenReturn(Optional.of(new Category(11, 10L, "Child", "child", "", true)));
+        when(repository.category(10)).thenReturn(Optional.of(new Category(10, null, "CPU", "cpu", "", true, 0)));
+        when(repository.category(11)).thenReturn(Optional.of(new Category(11, 10L, "Child", "child", "", true, 0)));
         fails(ErrorCode.VALIDATION_ERROR, () -> service.saveCategory(10L, new CategoryInput(11L, "CPU", "cpu", "", true)));
         verify(repository, never()).saveCategory(any(), any());
     }
     @Test void cannotSwitchCategoryWithoutClearingExistingSpecs() {
         existingProduct();
-        when(repository.category(11)).thenReturn(Optional.of(new Category(11, null, "GPU", "gpu", "", true)));
-        when(repository.brand(20)).thenReturn(Optional.of(new Brand(20, "Brand", "brand", null, true)));
+        when(repository.category(11)).thenReturn(Optional.of(new Category(11, null, "GPU", "gpu", "", true, 0)));
+        when(repository.brand(20)).thenReturn(Optional.of(new Brand(20, "Brand", "brand", null, true, 0)));
         when(repository.specifications(1)).thenReturn(List.of(new Specification(1, 1, null, 30, "1", BigDecimal.ONE)));
         fails(ErrorCode.CATALOG_IN_USE, () -> service.saveProduct(1L, new ProductInput(11L, 20L, "P", "p", "", 36, "NEW_FULLBOX", "ACTIVE")));
     }

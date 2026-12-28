@@ -30,11 +30,15 @@ import vn.soopishop.verify.DatabaseVerifier;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -73,6 +77,14 @@ class ReviewControllerTest {
         when(decoder.decode("locked")).thenReturn(Jwt.withTokenValue("locked").header("alg", "RS256")
                 .subject("user_locked").issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build());
         when(accounts.loadOrProvision("user_locked")).thenReturn(locked);
+
+        User lockedAdmin = new User();
+        lockedAdmin.setId(98L);
+        lockedAdmin.setRole(User.Role.ADMIN);
+        lockedAdmin.setStatus(User.Status.LOCKED);
+        when(decoder.decode("locked_admin")).thenReturn(Jwt.withTokenValue("locked_admin").header("alg", "RS256")
+                .subject("user_locked_admin").issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build());
+        when(accounts.loadOrProvision("user_locked_admin")).thenReturn(lockedAdmin);
     }
 
     @Test
@@ -172,7 +184,7 @@ class ReviewControllerTest {
                 50L, "SOOPI-2026-0001", 3L, "Nguyễn Văn A", "a@soopi.vn",
                 5, "Rất tốt", true, true, now, now);
 
-        when(reviews.listAdminReviews("user_admin", true, 5, null, null, 0, 20))
+        when(reviews.listAdminReviews("user_admin", true, 5, null, null, null, null, null, 0, 20))
                 .thenReturn(new ReviewService.AdminReviewResult(
                         new AdminReviewList(List.of(item)), PageMeta.of(0, 20, 1, "createdAt,desc")));
 
@@ -180,6 +192,27 @@ class ReviewControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].productName").value("AMD Ryzen 7 7800X3D"))
                 .andExpect(jsonPath("$.meta.totalElements").value(1));
+
+        when(reviews.listAdminReviews("user_admin", null, null, null, null,
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10), "rating,desc", 0, 20))
+                .thenReturn(new ReviewService.AdminReviewResult(
+                        new AdminReviewList(List.of(item)), PageMeta.of(0, 20, 1, "rating,desc")));
+
+        mvc.perform(get("/api/v1/admin/reviews?fromDate=2026-12-01&toDate=2026-12-10&sort=rating,desc")
+                        .header("Authorization", "Bearer admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.meta.sort").value("rating,desc"));
+
+        when(reviews.listAdminReviews("user_admin", null, null, null, null, null, null, "invalid,desc", 0, 20))
+                .thenThrow(new BusinessException(ErrorCode.VALIDATION_ERROR, "Tham số sắp xếp đánh giá không hợp lệ", null));
+
+        mvc.perform(get("/api/v1/admin/reviews?sort=invalid,desc").header("Authorization", "Bearer admin"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+
+        mvc.perform(get("/api/v1/admin/reviews?fromDate=not-a-date").header("Authorization", "Bearer admin"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
         AdminReviewItem hidden = new AdminReviewItem(
                 1L, 10L, "AMD Ryzen 7 7800X3D", "ryzen-7800x3d", new BigDecimal("0.00"), 0,
@@ -192,5 +225,21 @@ class ReviewControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isVisible").value(false))
                 .andExpect(jsonPath("$.data.productReviewCount").value(0));
+    }
+
+    @Test
+    void lockedAdminWithInvalidSortReceivesAccountLockedNotValidationError() throws Exception {
+        mvc.perform(get("/api/v1/admin/reviews?sort=invalid,desc").header("Authorization", "Bearer locked_admin"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_ACCOUNT_LOCKED"));
+        verify(reviews, never()).listAdminReviews(
+                eq("user_locked_admin"), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt());
+
+        when(reviews.listAdminReviews("user_admin", null, null, null, null, null, null, "bad,sort", 0, 20))
+                .thenThrow(new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED));
+
+        mvc.perform(get("/api/v1/admin/reviews?sort=bad,sort").header("Authorization", "Bearer admin"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_ACCOUNT_LOCKED"));
     }
 }

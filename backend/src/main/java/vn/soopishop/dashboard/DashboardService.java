@@ -19,7 +19,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +41,7 @@ public class DashboardService {
             "PENDING", "CONFIRMED", "PROCESSING", "SHIPPING", "COMPLETED", "CANCELLED");
 
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final DashboardRepository repository;
     private final UserAccountService accounts;
@@ -77,8 +78,12 @@ public class DashboardService {
                     Map.of("field", "lowStockLimit"));
         }
 
-        OffsetDateTime fromInclusive = from == null ? null : from.atStartOfDay().atOffset(ZoneOffset.UTC);
-        OffsetDateTime toExclusive = to == null ? null : to.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        OffsetDateTime fromInclusive = from == null
+                ? null
+                : from.atStartOfDay(VIETNAM_ZONE).toOffsetDateTime();
+        OffsetDateTime toExclusive = to == null
+                ? null
+                : to.plusDays(1).atStartOfDay(VIETNAM_ZONE).toOffsetDateTime();
 
         RevenueTotals totals = repository.completedRevenueTotals(fromInclusive, toExclusive);
         BigDecimal totalRevenue = scale(totals.totalRevenue());

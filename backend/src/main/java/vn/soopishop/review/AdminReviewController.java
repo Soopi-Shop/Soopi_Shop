@@ -1,6 +1,7 @@
 package vn.soopishop.review;
 
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +15,8 @@ import vn.soopishop.common.ApiResponse;
 import vn.soopishop.review.ReviewDtos.AdminReviewItem;
 import vn.soopishop.review.ReviewDtos.AdminReviewList;
 import vn.soopishop.review.ReviewDtos.UpdateVisibilityRequest;
+
+import java.time.LocalDate;
 
 /**
  * Admin review moderation APIs (N1-37, BF-08, FR-OMS-03, API-ADM-REV-01).
@@ -30,15 +33,19 @@ public class AdminReviewController {
     }
 
     @GetMapping
-    public ApiResponse<AdminReviewList> list(Authentication auth,
-                                             @RequestParam(required = false) Boolean visible,
-                                             @RequestParam(required = false) Integer rating,
-                                             @RequestParam(required = false) Long productId,
-                                             @RequestParam(required = false) String keyword,
-                                             @RequestParam(defaultValue = "0") int page,
-                                             @RequestParam(defaultValue = "20") int size) {
+    public ApiResponse<AdminReviewList> list(
+            Authentication auth,
+            @RequestParam(required = false) Boolean visible,
+            @RequestParam(required = false) Integer rating,
+            @RequestParam(required = false) Long productId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) String sort,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
         ReviewService.AdminReviewResult result = service.listAdminReviews(
-                auth.getName(), visible, rating, productId, keyword, page, size);
+                auth.getName(), visible, rating, productId, keyword, fromDate, toDate, sort, page, size);
         return ApiResponse.ok("Lấy danh sách đánh giá thành công", result.data(), result.meta());
     }
 

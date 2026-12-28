@@ -62,22 +62,26 @@ public class VoucherRepository {
     private static final String FILTER = """
              WHERE (:query = '' OR POSITION(LOWER(:query) IN LOWER(v.code || ' ' || v.name)) > 0)
                AND (:activeFilter = '' OR (:activeFilter = 'true' AND v.is_active = TRUE) OR (:activeFilter = 'false' AND v.is_active = FALSE))
+               AND (:discountType = '' OR v.discount_type = :discountType)
             """;
 
     public VoucherRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 
-    public VoucherPage search(String query, Boolean active, int page, int size) {
+    public VoucherPage search(String query, Boolean active, DiscountType discountType, int page, int size) {
         String activeFilter = active == null ? "" : Boolean.toString(active);
+        String discountTypeFilter = discountType == null ? "" : discountType.name();
         long count = jdbc.sql("SELECT COUNT(*)" + FROM_VOUCHERS + FILTER)
                 .param("query", query)
                 .param("activeFilter", activeFilter)
+                .param("discountType", discountTypeFilter)
                 .query(Long.class)
                 .single();
         List<VoucherAdminView> items = jdbc.sql(SELECT_VOUCHERS + FILTER + " ORDER BY v.created_at DESC, v.id DESC LIMIT :limit OFFSET :offset")
                 .param("query", query)
                 .param("activeFilter", activeFilter)
+                .param("discountType", discountTypeFilter)
                 .param("limit", size)
                 .param("offset", (long) page * size)
                 .query(MAPPER)

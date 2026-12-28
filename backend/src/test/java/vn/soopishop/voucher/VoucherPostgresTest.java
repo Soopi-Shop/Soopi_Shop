@@ -185,11 +185,37 @@ class VoucherPostgresTest {
         )));
         assertEquals(ErrorCode.VOUCHER_CODE_ALREADY_EXISTS, dup.code());
 
-        VoucherPage page = service.list("SOOPI", true, 0, 20);
+        VoucherPage page = service.list("SOOPI", true, null, 0, 20);
         assertEquals(1, page.totalElements());
 
         VoucherAdminView toggled = service.updateStatus(created.id(), false);
         assertFalse(toggled.active());
+    }
+
+    @Test
+    void filterByDiscountTypeWorksOnRealPostgres() {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        service.create(new VoucherInput(
+                "PCT10", "Giảm 10%", DiscountType.PERCENT, new BigDecimal("10"),
+                new BigDecimal("500000"), new BigDecimal("1000000"), 50, 2, null,
+                now.minusHours(1), now.plusDays(7), true
+        ));
+        service.create(new VoucherInput(
+                "FIX100", "Giảm 100K", DiscountType.FIXED, new BigDecimal("100000"),
+                null, new BigDecimal("500000"), 20, 1, null,
+                now.minusHours(1), now.plusDays(7), true
+        ));
+
+        VoucherPage all = service.list("", null, null, 0, 20);
+        assertEquals(2, all.totalElements());
+
+        VoucherPage percentOnly = service.list("", null, DiscountType.PERCENT, 0, 20);
+        assertEquals(1, percentOnly.totalElements());
+        assertEquals("PCT10", percentOnly.items().getFirst().code());
+
+        VoucherPage fixedOnly = service.list("", null, DiscountType.FIXED, 0, 20);
+        assertEquals(1, fixedOnly.totalElements());
+        assertEquals("FIX100", fixedOnly.items().getFirst().code());
     }
 
     @Test

@@ -95,7 +95,7 @@ public class DashboardRepository {
         return counts;
     }
 
-    /** Daily realized revenue trend from COMPLETED orders grouped by UTC completion date (capped at 60 active days). */
+    /** Daily realized revenue trend from COMPLETED orders grouped by Asia/Ho_Chi_Minh completion date (capped at 60 active days). */
     public List<DailyRevenuePoint> completedRevenueByDate(OffsetDateTime fromInclusive, OffsetDateTime toExclusive) {
         Map<String, Object> params = new HashMap<>();
         String dateFilter = dateRangeClause(COMPLETED_AT_EXPR, fromInclusive, toExclusive, params);
@@ -103,7 +103,7 @@ public class DashboardRepository {
         String sql = """
                 SELECT day, revenue, completed_orders
                 FROM (
-                    SELECT (""" + COMPLETED_AT_EXPR + " AT TIME ZONE 'UTC')::date AS day,\n" + """
+                    SELECT (""" + COMPLETED_AT_EXPR + " AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day,\n" + """
                            COALESCE(SUM(o.final_total), 0) AS revenue,
                            COUNT(*) AS completed_orders
                     FROM orders o

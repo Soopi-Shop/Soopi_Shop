@@ -59,6 +59,26 @@ class CatalogPostgresTest {
         assertTrue(service.detail(productId).variants().getFirst().active());
         assertTrue(service.categories().getFirst().active()); assertTrue(service.brands().getFirst().active());
     }
+    @Test void categoryAndBrandProductCountsIncludeInactiveProductsAndZeroCounts() {
+        write(() -> service.saveProduct(null, new ProductInput(categoryId, brandId, "Hidden CPU", "hidden-cpu", "", 12, "TRAY", "INACTIVE")));
+        Category emptyCat = write(() -> service.saveCategory(null, new CategoryInput(null, "GPU", "gpu", "", true)));
+        Brand emptyBrand = write(() -> service.saveBrand(null, new BrandInput("AMD", "amd", null, true)));
+        assertEquals(0L, emptyCat.productCount());
+        assertEquals(0L, emptyBrand.productCount());
+
+        var categoriesById = service.categories().stream().collect(java.util.stream.Collectors.toMap(Category::id, Category::productCount));
+        assertEquals(2L, categoriesById.get(categoryId));
+        assertEquals(0L, categoriesById.get(emptyCat.id()));
+
+        var brandsById = service.brands().stream().collect(java.util.stream.Collectors.toMap(Brand::id, Brand::productCount));
+        assertEquals(2L, brandsById.get(brandId));
+        assertEquals(0L, brandsById.get(emptyBrand.id()));
+
+        Category updatedCat = write(() -> service.saveCategory(categoryId, new CategoryInput(null, "CPU Updated", "cpu", "", true)));
+        Brand updatedBrand = write(() -> service.saveBrand(brandId, new BrandInput("Intel Updated", "intel", null, true)));
+        assertEquals(2L, updatedCat.productCount());
+        assertEquals(2L, updatedBrand.productCount());
+    }
     @Test void typedSpecsAndImagesRoundTripAndRejectedReplacementPreservesData() {
         Attribute attribute = write(() -> service.saveAttribute(categoryId, null, new AttributeInput("Cores", "cores", "core", "NUMBER", true, 0)));
         assertTrue(service.attributes(categoryId).getFirst().filterable());

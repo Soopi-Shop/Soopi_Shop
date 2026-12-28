@@ -168,12 +168,12 @@ class DashboardPostgresTest {
 
     @Test
     void realizedRevenueUsesCompletionHistoryTimestampAndFallsBackForLegacyOrders() {
-        // Order created Nov 30, transitioned to COMPLETED on Dec 2 (updated_at touched later on Dec 5):
+        // Order created Nov 30 (22:00 VN), transitioned to COMPLETED on Dec 2 (updated_at touched later on Dec 5):
         // Must count in Dec 2 (completion time), NOT Nov 30 (created_at) and NOT Dec 5 (updated_at).
         long crossMonth = insertOrderWithTimestamps("ORD-NOV-TO-DEC", "COMPLETED", "PAID", "15000000",
-                "2026-11-30T22:00:00Z", "2026-12-05T10:00:00Z");
+                "2026-11-30T15:00:00Z", "2026-12-05T10:00:00Z");
         insertOrderItem(crossMonth, gpuProd, rtxSku, "RX 7800 XT", "16GB", "RX-7800XT", "15000000", 1, "15000000");
-        insertStatusHistory(crossMonth, "PENDING", "CONFIRMED", "2026-11-30T22:30:00Z");
+        insertStatusHistory(crossMonth, "PENDING", "CONFIRMED", "2026-11-30T15:30:00Z");
         insertStatusHistory(crossMonth, "SHIPPING", "COMPLETED", "2026-12-02T09:00:00Z");
 
         // Legacy COMPLETED order without order_status_history: falls back to orders.updated_at (Nov 29).
@@ -256,6 +256,47 @@ class DashboardPostgresTest {
         assertEquals(0, new BigDecimal("15000000.00").compareTo(decAfter.totalRevenue()));
         assertEquals(1, decAfter.revenueByDate().size());
         assertEquals(LocalDate.of(2026, 12, 2), decAfter.revenueByDate().getFirst().date());
+    }
+
+    @Test
+    void vietnamTimezoneGroupsLateUtcCompletionIntoNextLocalDay() {
+        // 2026-12-01T16:59:59Z = 2026-12-01T23:59:59+07:00 -> belongs to 2026-12-01 (Asia/Ho_Chi_Minh)
+        long beforeMidnightVn = insertOrderWithTimestamps("ORD-VN-DEC1", "COMPLETED", "PAID", "9890000",
+                "2026-12-01T16:00:00Z", "2026-12-01T16:59:59Z");
+        insertOrderItem(beforeMidnightVn, cpuProd, ryzenSku, "AMD Ryzen 7 7800X3D", "Box", "AMD-7800X3D", "9890000", 1, "9890000");
+        insertStatusHistory(beforeMidnightVn, "SHIPPING", "COMPLETED", "2026-12-01T16:59:59Z");
+
+        // 2026-12-01T18:00:00Z = 2026-12-02T01:00:00+07:00 -> belongs to 2026-12-02 in both filter and revenueByDate
+        long afterMidnightVn = insertOrderWithTimestamps("ORD-VN-DEC2", "COMPLETED", "PAID", "15000000",
+                "2026-12-01T17:30:00Z", "2026-12-01T18:00:00Z");
+        insertOrderItem(afterMidnightVn, gpuProd, rtxSku, "RX 7800 XT", "16GB", "RX-7800XT", "15000000", 1, "15000000");
+        insertStatusHistory(afterMidnightVn, "SHIPPING", "COMPLETED", "2026-12-01T18:00:00Z");
+
+        DashboardSummary dec1 = service.summary("clerk_admin",
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1), 5, 10);
+        assertEquals(0, new BigDecimal("9890000.00").compareTo(dec1.totalRevenue()));
+        assertEquals(1L, dec1.completedOrders());
+        assertEquals(1L, dec1.totalOrders());
+        assertEquals(1, dec1.revenueByDate().size());
+        assertEquals(LocalDate.of(2026, 12, 1), dec1.revenueByDate().getFirst().date());
+        assertEquals(0, new BigDecimal("9890000.00").compareTo(dec1.revenueByDate().getFirst().revenue()));
+
+        DashboardSummary dec2 = service.summary("clerk_admin",
+                LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 2), 5, 10);
+        assertEquals(0, new BigDecimal("15000000.00").compareTo(dec2.totalRevenue()));
+        assertEquals(1L, dec2.completedOrders());
+        assertEquals(1L, dec2.totalOrders());
+        assertEquals(1, dec2.revenueByDate().size());
+        assertEquals(LocalDate.of(2026, 12, 2), dec2.revenueByDate().getFirst().date());
+        assertEquals(0, new BigDecimal("15000000.00").compareTo(dec2.revenueByDate().getFirst().revenue()));
+        assertEquals(1L, dec2.revenueByDate().getFirst().completedOrders());
+
+        DashboardSummary all = service.summary("clerk_admin", null, null, 5, 10);
+        assertEquals(2, all.revenueByDate().size());
+        assertEquals(LocalDate.of(2026, 12, 1), all.revenueByDate().get(0).date());
+        assertEquals(0, new BigDecimal("9890000.00").compareTo(all.revenueByDate().get(0).revenue()));
+        assertEquals(LocalDate.of(2026, 12, 2), all.revenueByDate().get(1).date());
+        assertEquals(0, new BigDecimal("15000000.00").compareTo(all.revenueByDate().get(1).revenue()));
     }
 
     @Test

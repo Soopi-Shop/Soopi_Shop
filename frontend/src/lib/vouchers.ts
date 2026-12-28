@@ -34,6 +34,7 @@ export interface VoucherPage {
 export interface VoucherFilters {
   query: string;
   active: '' | 'true' | 'false';
+  discountType?: '' | DiscountType;
   page: number;
 }
 
@@ -103,6 +104,7 @@ export async function listVouchers(
     params: {
       query: filters.query,
       active: filters.active === '' ? undefined : filters.active === 'true',
+      discountType: filters.discountType || undefined,
       page: filters.page,
       size: 20,
     },

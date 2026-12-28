@@ -8,6 +8,7 @@ import vn.soopishop.common.ErrorCode;
 import vn.soopishop.common.PageMeta;
 import vn.soopishop.review.ReviewDtos.AdminReviewItem;
 import vn.soopishop.review.ReviewDtos.AdminReviewList;
+import vn.soopishop.review.ReviewDtos.AdminReviewSort;
 import vn.soopishop.review.ReviewDtos.CreateReviewRequest;
 import vn.soopishop.review.ReviewDtos.EligibleOrderItem;
 import vn.soopishop.review.ReviewDtos.ReviewEligibilityResponse;
@@ -15,7 +16,11 @@ import vn.soopishop.review.ReviewDtos.ReviewResponse;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 /** Business rules for N1-37: Verified Purchase reviews (BR-REV-01) and Admin moderation (FR-OMS-03). */
 @Service
@@ -23,6 +28,7 @@ public class ReviewService {
 
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_COMMENT_LENGTH = 2000;
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     public record AdminReviewResult(AdminReviewList data, PageMeta meta) {}
 
@@ -104,7 +110,8 @@ public class ReviewService {
 
     @Transactional(readOnly = true)
     public AdminReviewResult listAdminReviews(String clerkUserId, Boolean visible, Integer rating, Long productId,
-                                              String keyword, int page, int size) {
+                                              String keyword, LocalDate fromDate, LocalDate toDate, String sort,
+                                              int page, int size) {
         requireActiveAdmin(clerkUserId);
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Tham số phân trang không hợp lệ", null);
@@ -115,11 +122,26 @@ public class ReviewService {
         if (productId != null && productId <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mã sản phẩm không hợp lệ", null);
         }
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Ngày bắt đầu không được lớn hơn ngày kết thúc",
+                    Map.of("field", "fromDate")
+            );
+        }
+        AdminReviewSort resolvedSort = AdminReviewSort.parse(sort);
+        OffsetDateTime fromInclusive = fromDate == null
+                ? null
+                : fromDate.atStartOfDay(VIETNAM_ZONE).toOffsetDateTime();
+        OffsetDateTime toExclusive = toDate == null
+                ? null
+                : toDate.plusDays(1).atStartOfDay(VIETNAM_ZONE).toOffsetDateTime();
 
-        ReviewRepository.AdminReviewPage result = reviews.findAdminReviews(visible, rating, productId, keyword, page, size);
+        ReviewRepository.AdminReviewPage result = reviews.findAdminReviews(
+                visible, rating, productId, keyword, fromInclusive, toExclusive, resolvedSort, page, size);
         return new AdminReviewResult(
                 new AdminReviewList(result.items()),
-                PageMeta.of(page, size, result.totalElements(), "createdAt,desc")
+                PageMeta.of(page, size, result.totalElements(), resolvedSort.metaValue())
         );
     }
 

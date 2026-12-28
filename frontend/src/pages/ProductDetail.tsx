@@ -9,6 +9,7 @@ import { formatCategoryName, getCategoryProductFallback, resolveProductImage } f
 import { fetchProductDetail, fetchProductReviews, formatPrice } from '../lib/productSearch';
 import type { ImageItem, ProductDetailItem, SpecificationItem, VariantItem } from '../lib/productSearch';
 import { createProductReview, fetchReviewEligibility } from '../lib/reviews';
+import { showToast } from '../lib/toast';
 
 const CONDITION_LABELS: Record<string, string> = {
   NEW_FULLBOX: 'Mới Fullbox',
@@ -129,7 +130,6 @@ function ReviewComposer({ productId, productIdOrSlug }: { productId: number; pro
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const [rating, setRating] = useState<number>(5);
   const [comment, setComment] = useState('');
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isCustomer = isSignedIn && role === 'CUSTOMER';
@@ -150,14 +150,16 @@ function ReviewComposer({ productId, productIdOrSlug }: { productId: number; pro
         comment: comment.trim() || null,
       }),
     onMutate: () => {
-      setSuccessMsg(null);
       setErrorMsg(null);
     },
     onSuccess: () => {
       setComment('');
       setRating(5);
       setSelectedOrderId(null);
-      setSuccessMsg('Cảm ơn bạn! Đánh giá của bạn đã được ghi nhận và hiển thị.');
+      showToast({
+        kind: 'success',
+        text: 'Cảm ơn bạn! Đánh giá của bạn đã được ghi nhận và hiển thị.',
+      });
       queryClient.invalidateQueries({ queryKey: ['catalog', 'product-reviews', productIdOrSlug] });
       queryClient.invalidateQueries({ queryKey: ['catalog', 'product-detail'] });
       queryClient.invalidateQueries({ queryKey: ['reviews', 'eligibility', userScope, productId] });
@@ -203,11 +205,6 @@ function ReviewComposer({ productId, productIdOrSlug }: { productId: number; pro
   if (!eligibility || !eligibility.canReview) {
     return (
       <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
-        {successMsg && (
-          <p role="status" className="font-medium text-green-700">
-            {successMsg}
-          </p>
-        )}
         <p>
           {eligibility?.alreadyReviewedAll
             ? 'Bạn đã đánh giá sản phẩm này cho tất cả đơn hàng đã hoàn tất.'
@@ -293,11 +290,6 @@ function ReviewComposer({ productId, productIdOrSlug }: { productId: number; pro
         <span className="block text-right text-xs text-gray-500">{comment.length}/2000 ký tự</span>
       </label>
 
-      {successMsg && (
-        <p role="status" className="rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
-          {successMsg}
-        </p>
-      )}
       {errorMsg && (
         <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {errorMsg}
@@ -395,7 +387,7 @@ function ReviewsSection({ productId, productIdOrSlug }: { productId: number; pro
   );
 }
 
-function ProductDetailContent({ product }: { product: ProductDetailItem }) {
+export function ProductDetailContent({ product, preview = false }: { product: ProductDetailItem; preview?: boolean }) {
   const [selectedVariantId, setSelectedVariantId] = useState<number | null>(
     () => product.variants.find(v => v.stockQuantity > 0)?.id ?? product.variants[0]?.id ?? null,
   );
@@ -419,13 +411,14 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
       : 0;
   const stock = selectedVariant ? stockLabel(selectedVariant) : null;
   const { items: compareItems } = useCompare();
-  const inCompare = compareItems.some(item => item.id === product.id);
+  const inCompare = preview ? false : compareItems.some(item => item.id === product.id);
   const primaryImg = product.images.find(img => img.primaryImage)?.imageUrl ?? product.images[0]?.imageUrl ?? null;
   const minSalePrice = product.variants[0]?.salePrice ?? 0;
   const inStock = product.variants.some(v => v.stockQuantity > 0);
   const accessoryType =
     product.specifications.find(s => s.variantId === null && s.attributeCode === 'accessory_type')?.valueText ?? null;
   const handleToggleCompare = () => {
+    if (preview) return;
     toggleCompareItem({
       id: product.id,
       name: product.name,
@@ -443,11 +436,19 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
   return (
     <article className="mx-auto max-w-7xl space-y-8 rounded-lg bg-white p-4 text-left text-gray-900 md:p-6">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-gray-500">
-        <Link to="/products" className="hover:text-blue-700 hover:underline">Sản phẩm</Link>
+        {preview ? (
+          <span>Sản phẩm</span>
+        ) : (
+          <Link to="/products" className="hover:text-blue-700 hover:underline">Sản phẩm</Link>
+        )}
         <span aria-hidden="true">/</span>
-        <Link to={`/products?categoryId=${product.categoryId}`} className="hover:text-blue-700 hover:underline">
-          {formatCategoryName(product.categoryName)}
-        </Link>
+        {preview ? (
+          <span>{formatCategoryName(product.categoryName)}</span>
+        ) : (
+          <Link to={`/products?categoryId=${product.categoryId}`} className="hover:text-blue-700 hover:underline">
+            {formatCategoryName(product.categoryName)}
+          </Link>
+        )}
         <span aria-hidden="true">/</span>
         <span className="text-gray-900">{product.name}</span>
       </nav>
@@ -480,12 +481,15 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
               <span>Tình trạng: {CONDITION_LABELS[product.conditionType] ?? product.conditionType}</span>
               <button
                 type="button"
-                onClick={handleToggleCompare}
+                disabled={preview}
+                onClick={preview ? undefined : handleToggleCompare}
                 aria-pressed={inCompare}
                 className={`rounded border px-3 py-1 text-xs font-semibold transition ${
-                  inCompare
-                    ? 'border-blue-600 bg-blue-50 text-blue-700'
-                    : 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+                  preview
+                    ? 'cursor-not-allowed border-gray-300 bg-white text-gray-800 opacity-50'
+                    : inCompare
+                      ? 'border-blue-600 bg-blue-50 text-blue-700'
+                      : 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
                 }`}
               >
                 {inCompare ? '✓ Đang so sánh' : '+ So sánh sản phẩm'}
@@ -521,13 +525,25 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
               </div>
 
               <div className="pt-1">
-                <AddToCartButton
-                  key={selectedVariant.id}
-                  productId={product.id}
-                  inStock={selectedVariant.active && selectedVariant.stockQuantity > 0}
-                  variantId={selectedVariant.id}
-                  availableStock={selectedVariant.stockQuantity}
-                />
+                {preview ? (
+                  <div className="mt-2 space-y-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full rounded-lg border border-zinc-950 bg-zinc-950 px-3 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400"
+                    >
+                      {selectedVariant.active && selectedVariant.stockQuantity > 0 ? 'Thêm vào giỏ' : 'Hết hàng'}
+                    </button>
+                  </div>
+                ) : (
+                  <AddToCartButton
+                    key={selectedVariant.id}
+                    productId={product.id}
+                    inStock={selectedVariant.active && selectedVariant.stockQuantity > 0}
+                    variantId={selectedVariant.id}
+                    availableStock={selectedVariant.stockQuantity}
+                  />
+                )}
               </div>
             </div>
           ) : (
@@ -588,7 +604,11 @@ function ProductDetailContent({ product }: { product: ProductDetailItem }) {
         <h2 id="reviews-heading" className="m-0! text-xl! font-bold! text-gray-900!">
           Đánh giá từ khách hàng ({product.reviewCount})
         </h2>
-        <ReviewsSection productId={product.id} productIdOrSlug={product.slug} />
+        {preview ? (
+          <p className="text-sm text-gray-500">Đánh giá của khách hàng sẽ hiển thị tại đây.</p>
+        ) : (
+          <ReviewsSection productId={product.id} productIdOrSlug={product.slug} />
+        )}
       </section>
     </article>
   );

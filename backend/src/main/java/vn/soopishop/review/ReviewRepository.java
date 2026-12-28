@@ -3,6 +3,7 @@ package vn.soopishop.review;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import vn.soopishop.review.ReviewDtos.AdminReviewItem;
+import vn.soopishop.review.ReviewDtos.AdminReviewSort;
 import vn.soopishop.review.ReviewDtos.EligibleOrderItem;
 
 import java.math.BigDecimal;
@@ -200,7 +201,9 @@ public class ReviewRepository {
                 .optional();
     }
 
-    public AdminReviewPage findAdminReviews(Boolean visible, Integer rating, Long productId, String keyword, int page, int size) {
+    public AdminReviewPage findAdminReviews(Boolean visible, Integer rating, Long productId, String keyword,
+                                            OffsetDateTime fromInclusive, OffsetDateTime toExclusive,
+                                            AdminReviewSort sort, int page, int size) {
         List<String> where = new ArrayList<>();
         Map<String, Object> params = new HashMap<>();
 
@@ -226,6 +229,14 @@ public class ReviewRepository {
                     """);
             params.put("kw", "%" + escapeLike(keyword.trim()) + "%");
         }
+        if (fromInclusive != null) {
+            where.add("r.created_at >= :fromInclusive");
+            params.put("fromInclusive", fromInclusive);
+        }
+        if (toExclusive != null) {
+            where.add("r.created_at < :toExclusive");
+            params.put("toExclusive", toExclusive);
+        }
 
         String whereClause = where.isEmpty() ? "" : "WHERE " + String.join(" AND ", where);
         String fromJoin = """
@@ -243,6 +254,7 @@ public class ReviewRepository {
             return new AdminReviewPage(List.of(), 0);
         }
 
+        AdminReviewSort resolvedSort = sort == null ? AdminReviewSort.CREATED_AT_DESC : sort;
         params.put("limit", size);
         params.put("offset", (long) page * size);
 
@@ -254,10 +266,7 @@ public class ReviewRepository {
                        u.email AS reviewer_email,
                        r.rating, r.comment, r.is_verified_purchase, r.is_visible,
                        r.created_at, r.updated_at
-                """ + fromJoin + whereClause + """
-                 ORDER BY r.created_at DESC, r.id DESC
-                LIMIT :limit OFFSET :offset
-                """)
+                """ + fromJoin + whereClause + "\n" + resolvedSort.orderByClause() + "\nLIMIT :limit OFFSET :offset")
                 .params(params)
                 .query(ReviewRepository::mapAdminReview)
                 .list();

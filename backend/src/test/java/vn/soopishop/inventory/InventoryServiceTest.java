@@ -10,11 +10,13 @@ import vn.soopishop.inventory.InventoryDtos.StockAdjustmentRequest;
 import vn.soopishop.inventory.InventoryDtos.StockInRequest;
 import vn.soopishop.inventory.InventoryDtos.StockMutationResult;
 import vn.soopishop.inventory.InventoryRepository.LockedVariant;
+import vn.soopishop.inventory.InventoryRepository.StockSummaryCounts;
 import vn.soopishop.user.User;
 import vn.soopishop.user.UserAccountService;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -50,8 +52,43 @@ class InventoryServiceTest {
         when(accounts.loadOrProvision("cust_1")).thenReturn(customer);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.listSkus("cust_1", "", "ALL", null, 0, 20));
+                () -> service.listSkus("cust_1", "", "ALL", null, null, 0, 20));
         assertEquals(ErrorCode.AUTH_FORBIDDEN, ex.code());
+    }
+
+    @Test
+    void listSkusRejectsInvalidSort() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.listSkus("staff_1", "", "ALL", null, "name; DROP TABLE products", 0, 20));
+        assertEquals(ErrorCode.VALIDATION_ERROR, ex.code());
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void lockedOperatorWithInvalidSortReceivesAccountLocked() {
+        User locked = new User();
+        locked.setId(8L);
+        locked.setRole(User.Role.STAFF);
+        locked.setStatus(User.Status.LOCKED);
+        when(accounts.loadOrProvision("locked_staff")).thenReturn(locked);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.listSkus("locked_staff", "", "ALL", null, "unknown,asc", 0, 20));
+        assertEquals(ErrorCode.AUTH_ACCOUNT_LOCKED, ex.code());
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void listSkusReturnsPageAndParsedSortMeta() {
+        when(repository.countSkuMetrics("", InventoryDtos.StockStatusFilter.ALL, null))
+                .thenReturn(new StockSummaryCounts(0, 0, 0));
+
+        InventoryService.InventorySkuResult result = service.listSkus("staff_1", "", "ALL", null, "price,desc", 0, 20);
+        assertEquals(List.of(), result.page().items());
+        assertEquals(0L, result.page().totalElements());
+        assertEquals("price,desc", result.meta().sort());
+        assertEquals(0, result.meta().page());
+        assertEquals(20, result.meta().size());
     }
 
     @Test

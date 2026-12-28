@@ -13,8 +13,16 @@ import static vn.soopishop.catalog.CatalogDtos.*;
 @Repository
 public class CatalogRepository {
     private final JdbcClient jdbc;
-    private static final String CATEGORY = "SELECT id, parent_id, name, slug, description, is_active AS active FROM categories";
-    private static final String BRAND = "SELECT id, name, slug, logo_url, is_active AS active FROM brands";
+    private static final String CATEGORY = """
+            SELECT c.id, c.parent_id, c.name, c.slug, c.description, c.is_active AS active,
+                   (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS product_count
+            FROM categories c
+            """;
+    private static final String BRAND = """
+            SELECT b.id, b.name, b.slug, b.logo_url, b.is_active AS active,
+                   (SELECT COUNT(*) FROM products p WHERE p.brand_id = b.id) AS product_count
+            FROM brands b
+            """;
     private static final String VARIANT = "SELECT id, product_id, sku, variant_name, list_price, sale_price, stock_quantity, low_stock_threshold, is_active AS active FROM product_variants";
     private static final String IMAGE = "SELECT id, product_id, variant_id, image_url, is_primary AS primary_image, sort_order FROM product_images";
     private static final String ATTRIBUTE = "SELECT id, category_id, name, code, unit, data_type, is_filterable AS filterable, display_order FROM category_spec_attributes";
@@ -41,8 +49,8 @@ public class CatalogRepository {
     public void lockCatalog() {
         jdbc.sql("SELECT pg_advisory_xact_lock(301030)").query(rs -> { rs.next(); return true; });
     }
-    public List<Category> categories() { return jdbc.sql(CATEGORY + " ORDER BY name, id").query(Category.class).list(); }
-    public Optional<Category> category(long id) { return jdbc.sql(CATEGORY + " WHERE id = :id").param("id", id).query(Category.class).optional(); }
+    public List<Category> categories() { return jdbc.sql(CATEGORY + " ORDER BY c.name, c.id").query(Category.class).list(); }
+    public Optional<Category> category(long id) { return jdbc.sql(CATEGORY + " WHERE c.id = :id").param("id", id).query(Category.class).optional(); }
     public Category saveCategory(Long id, CategoryInput input) {
         long key = id == null ? jdbc.sql("""
                 INSERT INTO categories (parent_id, name, slug, description, is_active)
@@ -55,8 +63,8 @@ public class CatalogRepository {
         return category(key).orElseThrow();
     }
     public void hideCategory(long id) { jdbc.sql("UPDATE categories SET is_active = FALSE, updated_at = NOW() WHERE id = :id").param("id", id).update(); }
-    public List<Brand> brands() { return jdbc.sql(BRAND + " ORDER BY name, id").query(Brand.class).list(); }
-    public Optional<Brand> brand(long id) { return jdbc.sql(BRAND + " WHERE id = :id").param("id", id).query(Brand.class).optional(); }
+    public List<Brand> brands() { return jdbc.sql(BRAND + " ORDER BY b.name, b.id").query(Brand.class).list(); }
+    public Optional<Brand> brand(long id) { return jdbc.sql(BRAND + " WHERE b.id = :id").param("id", id).query(Brand.class).optional(); }
     public Brand saveBrand(Long id, BrandInput input) {
         long key = id == null ? jdbc.sql("INSERT INTO brands (name, slug, logo_url, is_active) VALUES (:name, :slug, :logoUrl, :active) RETURNING id")
                 .params(parameters(input)).query(Long.class).single() : id;

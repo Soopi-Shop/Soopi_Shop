@@ -12,6 +12,8 @@ import vn.soopishop.user.UserAccountService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -101,6 +103,23 @@ class DashboardServiceTest {
                 () -> service.summary("clerk_admin", null, null, null, 0));
         assertEquals("lowStockLimit", badLowStock.metadata().get("field"));
         verifyNoInteractions(repo);
+    }
+
+    @Test
+    void dateFilterBoundsUseVietnamTimeZone() {
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        LocalDate to = LocalDate.of(2026, 12, 2);
+
+        service.summary("clerk_admin", from, to, null, null);
+
+        ZoneId vietnam = ZoneId.of("Asia/Ho_Chi_Minh");
+        OffsetDateTime expectedFrom = from.atStartOfDay(vietnam).toOffsetDateTime();
+        OffsetDateTime expectedTo = to.plusDays(1).atStartOfDay(vietnam).toOffsetDateTime();
+
+        verify(repo).completedRevenueTotals(expectedFrom, expectedTo);
+        verify(repo).orderCountsByStatus(expectedFrom, expectedTo);
+        verify(repo).completedRevenueByDate(expectedFrom, expectedTo);
+        verify(repo).topSellingProducts(expectedFrom, expectedTo, DashboardService.DEFAULT_TOP_LIMIT);
     }
 
     private static User user(long id, User.Role role) {

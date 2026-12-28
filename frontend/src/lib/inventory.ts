@@ -3,6 +3,7 @@ import api from './axios';
 import { getApiErrorMessage } from './apiFeedback';
 
 export type StockStatusFilter = 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'IN_STOCK';
+export type InventorySkuSort = '' | 'name,asc' | 'name,desc' | 'price,asc' | 'price,desc' | 'stock,asc' | 'stock,desc';
 export type InventoryTransactionType = 'STOCK_IN' | 'ADJUSTMENT' | 'ORDER_DEDUCT' | 'ORDER_CANCEL_RESTOCK';
 
 export interface InventorySkuItem {
@@ -86,7 +87,14 @@ export const TRANSACTION_TYPE_META: Record<InventoryTransactionType, { label: st
 
 export async function fetchInventorySkus(
   getToken: () => Promise<string | null>,
-  params: { query: string; stockFilter: StockStatusFilter; activeOnly?: boolean; page: number; size: number },
+  params: {
+    query: string;
+    stockFilter: StockStatusFilter;
+    activeOnly?: boolean;
+    sort?: InventorySkuSort;
+    page: number;
+    size: number;
+  },
   signal?: AbortSignal,
 ): Promise<InventorySkuPage> {
   const token = await getToken();
@@ -99,6 +107,7 @@ export async function fetchInventorySkus(
       query: params.query || undefined,
       stockFilter: params.stockFilter,
       activeOnly: params.activeOnly,
+      sort: params.sort || undefined,
       page: params.page,
       size: params.size,
     },

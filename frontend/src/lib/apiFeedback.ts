@@ -1,7 +1,13 @@
 import axios from 'axios';
+import { dismissToast, showToast } from './toast';
 
 let message: string | null = null;
+let activeToastId: number | null = null;
 const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
 
 export const getApiErrorMessage = (error: unknown): string => {
   if (axios.isAxiosError(error)) {
@@ -14,13 +20,35 @@ export const getApiErrorMessage = (error: unknown): string => {
 };
 
 export const showApiError = (text: string) => {
+  const prevId = activeToastId;
+  const prevMessage = message;
   message = text;
-  listeners.forEach((listener) => listener());
+  if (prevId !== null && prevMessage !== text) {
+    activeToastId = null;
+    dismissToast(prevId);
+  }
+  activeToastId = showToast({
+    kind: 'error',
+    text,
+    onDismiss: (id) => {
+      if (activeToastId === id) {
+        activeToastId = null;
+        message = null;
+        notify();
+      }
+    },
+  });
+  notify();
 };
 
 export const clearApiError = () => {
+  const toastId = activeToastId;
+  activeToastId = null;
   message = null;
-  listeners.forEach((listener) => listener());
+  if (toastId !== null) {
+    dismissToast(toastId);
+  }
+  notify();
 };
 
 export const getApiError = () => message;

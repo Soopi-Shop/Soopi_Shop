@@ -8,7 +8,7 @@ import { ProductSearch } from './pages/ProductSearch';
 import { Cart } from './pages/Cart';
 import { RequireAdmin } from './components/RequireAdmin';
 import { RequireStaffOrAdmin } from './components/RequireStaffOrAdmin';
-import { ApiErrorNotice } from './components/ApiErrorNotice';
+import { ToastViewport } from './components/ToastViewport';
 import { AdminLoginRedirect } from './components/AdminLoginRedirect';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 
@@ -44,7 +44,7 @@ function LazyRoute({ children }: { children: ReactNode }) {
 function App() {
   return (
     <BrowserRouter>
-      <ApiErrorNotice />
+      <ToastViewport />
       <AdminLoginRedirect />
       <Routes>
         <Route path="/" element={<MainLayout />}>
