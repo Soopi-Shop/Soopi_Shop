@@ -7,8 +7,8 @@ import { createElement as h, act } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-let dom, server, createRoot, root, client, api, AuthContext, Reference, Editor, Products, ToastViewport, clearToasts, catalogRequest, formatPrice;
-let requests, category, brand, attributesList, product, variants, specs, images, rejectVariant, rejectAttributes, rejectDelete, rejectSave;
+let dom, server, createRoot, root, client, api, AuthContext, Reference, Editor, Products, ToastViewport, clearToasts, catalogRequest, uploadCatalogImage, uploadCatalogImages, catalogError, formatPrice;
+let requests, category, brand, attributesList, product, variants, specs, images, rejectVariant, rejectAttributes, rejectDelete, rejectSave, uploadHandler;
 const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); }); };
 const waitFor = async predicate => {
   for (let i = 0; i < 60; i++) { if (predicate()) return; await settle(); }
@@ -50,7 +50,9 @@ const selectComboboxOption = async (labelText, optionLabel, scope = document) =>
 before(async () => {
   dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost:5173' });
   globalThis.window = dom.window; globalThis.document = dom.window.document;
-  globalThis.HTMLElement = dom.window.HTMLElement; globalThis.Node = dom.window.Node; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.HTMLElement = dom.window.HTMLElement; globalThis.Node = dom.window.Node;
+  globalThis.FormData = dom.window.FormData; globalThis.File = dom.window.File;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // jsdom has no native modal implementation; exercise the dialog lifecycle.
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
@@ -71,11 +73,11 @@ before(async () => {
   ({ clearToasts } = await server.ssrLoadModule('/src/lib/toast.ts'));
   ({ AuthContext } = await server.ssrLoadModule('/src/hooks/useAuthContext.ts'));
   ({ default: api } = await server.ssrLoadModule('/src/lib/axios.ts'));
-  ({ catalogRequest } = await server.ssrLoadModule('/src/lib/catalog.ts'));
+  ({ catalogRequest, uploadCatalogImage, uploadCatalogImages, catalogError } = await server.ssrLoadModule('/src/lib/catalog.ts'));
   ({ formatPrice } = await server.ssrLoadModule('/src/lib/productSearch.ts'));
 });
 beforeEach(() => {
-  requests = []; specs = []; images = []; rejectVariant = false; rejectAttributes = false; rejectDelete = false; rejectSave = false;
+  requests = []; specs = []; images = []; rejectVariant = false; rejectAttributes = false; rejectDelete = false; rejectSave = false; uploadHandler = null;
   category = { id: 10, parentId: null, name: 'CPU', slug: 'cpu', description: '', active: true };
   brand = { id: 20, name: 'Intel', slug: 'intel', logoUrl: null, active: true };
   attributesList = [
@@ -90,7 +92,14 @@ beforeEach(() => {
     requests.push(config);
     assert.equal(config.headers.get('Authorization'), 'Bearer catalog-token');
     const path = config.url.split('?')[0];
-    const data = config.data ? JSON.parse(config.data) : undefined;
+    if (path === '/admin/images' && config.method === 'post') {
+      if (uploadHandler) return uploadHandler(config);
+      assert.equal(config.data instanceof FormData, true);
+      const uploadedFile = config.data.get('file');
+      const fileName = uploadedFile && typeof uploadedFile === 'object' && 'name' in uploadedFile ? uploadedFile.name : 'image.png';
+      return { config, data: { success: true, data: { url: `https://cdn.example.com/${fileName}` } }, status: 200, statusText: 'OK', headers: {} };
+    }
+    const data = typeof config.data === 'string' && config.data ? JSON.parse(config.data) : undefined;
     if (config.method === 'delete' && rejectDelete) {
       throw typeof rejectDelete === 'object'
         ? { isAxiosError: true, config, ...rejectDelete }
@@ -418,7 +427,7 @@ test('customer preview reflects unsaved edits without API writes or reviews fetc
   assert.equal(field(document.querySelector('form'), 'Tên sản phẩm').value, 'CPU Box Bản Nháp');
 });
 
-test('selecting local image file warns upload is unavailable and saving never sends blob URLs', async () => {
+test('selecting local image file blocks save until removed or uploaded and never sends blob URLs', async () => {
   const originalCreateObjectURL = URL.createObjectURL;
   const originalRevokeObjectURL = URL.revokeObjectURL;
   URL.createObjectURL = () => 'blob:https://localhost/mock-preview';
@@ -437,11 +446,20 @@ test('selecting local image file warns upload is unavailable and saving never se
     });
     await settle();
 
-    const status = [...imageForm.querySelectorAll('[role="status"]')].find(item =>
-      item.textContent.includes('Chưa thể tải ảnh lên. Các ảnh này sẽ không được lưu, hãy dùng địa chỉ ảnh.'),
-    );
-    assert.ok(status);
+    assert.equal(imageForm.textContent.includes('Chưa thể tải ảnh lên'), false);
+    assert.ok(button('Tải ảnh lên', imageForm));
     assert.ok(imageForm.textContent.includes('cpu-front.png'));
+
+    await click(button('Lưu ảnh', imageForm));
+    assert.equal(requests.some(item => item.method === 'put' && item.url.endsWith('/images')), false);
+    assert.equal(
+      imageForm.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.',
+    );
+    assert.equal(requests.some(item => String(item.data ?? '').includes('blob:')), false);
+
+    await click(button('Bỏ', imageForm));
+    assert.equal(imageForm.querySelector('[role="alert"]'), null);
 
     await click(button('Lưu ảnh', imageForm));
     await waitFor(() => requests.some(item => item.method === 'put' && item.url.endsWith('/images')));
@@ -899,7 +917,7 @@ test('brand form uses cooler-master slug placeholder and hide dialog shows toggl
   assert.ok(dialog.textContent.includes('"Intel" sẽ bị ẩn, bạn có thể bật lại bất cứ lúc nào. Sản phẩm thuộc thương hiệu này cũng không còn hiện với khách hàng.'));
 });
 
-test('brand dialog local logo warns upload is unavailable, replaces previous file, revokes URL, and never submits blob URLs', async () => {
+test('brand dialog local logo blocks save until removed or uploaded, replaces previous file, revokes URL, and never submits blob URLs', async () => {
   const originalCreateObjectURL = URL.createObjectURL;
   const originalRevokeObjectURL = URL.revokeObjectURL;
   let seq = 0;
@@ -934,10 +952,8 @@ test('brand dialog local logo warns upload is unavailable, replaces previous fil
     });
     await settle();
 
-    const status = [...dialog.querySelectorAll('[role="status"]')].find(item =>
-      item.textContent.includes('Chưa thể tải ảnh lên. Ảnh này sẽ không được lưu, hãy dùng địa chỉ logo.'),
-    );
-    assert.ok(status);
+    assert.equal(dialog.textContent.includes('Chưa thể tải ảnh lên'), false);
+    assert.ok(button('Tải ảnh lên', dialog));
     assert.ok(dialog.textContent.includes('logo-one.png'));
 
     const secondFile = new window.File(['second'], 'logo-two.webp', { type: 'image/webp' });
@@ -956,6 +972,18 @@ test('brand dialog local logo warns upload is unavailable, replaces previous fil
     const form = dialog.querySelector('form');
     await setValue(field(form, 'Tên'), 'Cooler Master');
     await setValue(field(form, 'Đường dẫn'), 'cooler-master');
+    await click(button('Lưu thương hiệu', form));
+    assert.equal(requests.some(item => item.method === 'post' && item.url === '/admin/brands'), false);
+    assert.equal(requests.some(item => String(item.data ?? '').includes('blob:')), false);
+    assert.equal(document.querySelector('dialog'), dialog);
+    assert.equal(
+      dialog.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.',
+    );
+
+    await click(button('Bỏ', dialog));
+    assert.equal(dialog.querySelector('[role="alert"]'), null);
+
     await click(button('Lưu thương hiệu', form));
     await waitFor(() => requests.some(item => item.method === 'post' && item.url === '/admin/brands'));
 
@@ -1357,4 +1385,586 @@ test('product editor compares imagesDirty against normalized images, syncs saved
   await waitFor(() => document.body.textContent.includes('Đã lưu sản phẩm.'));
   await click(button('Xem như khách hàng'));
   assert.equal(document.body.textContent.includes('Đang xem cả thay đổi chưa lưu.'), false);
+});
+
+test('uploadCatalogImage sends FormData overriding JSON content-type and uploadCatalogImages uploads sequentially in order', async () => {
+  const seen = [];
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const resolvers = [];
+
+  uploadHandler = (config) => {
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    assert.equal(config.data instanceof FormData, true);
+    assert.equal(typeof config.data, 'object');
+    assert.notEqual(config.headers.getContentType(), 'application/json');
+    const file = config.data.get('file');
+    assert.equal(file instanceof window.File, true);
+    seen.push(file.name);
+    return new Promise((resolve) => {
+      resolvers.push(() => {
+        inFlight -= 1;
+        resolve({
+          config,
+          data: { success: true, data: { url: `https://cdn.example.com/${file.name}` } },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+        });
+      });
+    });
+  };
+
+  const singleFile = new window.File(['single'], 'single.png', { type: 'image/png' });
+  const singlePromise = uploadCatalogImage(async () => 'catalog-token', singleFile);
+  await settle();
+  assert.deepEqual(seen, ['single.png']);
+  resolvers.shift()();
+  assert.equal(await singlePromise, 'https://cdn.example.com/single.png');
+
+  seen.length = 0;
+  const files = [
+    new window.File(['1'], 'first.png', { type: 'image/png' }),
+    new window.File(['2'], 'second.webp', { type: 'image/webp' }),
+    new window.File(['3'], 'third.jpg', { type: 'image/jpeg' }),
+  ];
+  const batchPromise = uploadCatalogImages(async () => 'catalog-token', files);
+  await settle();
+  assert.deepEqual(seen, ['first.png']);
+
+  resolvers.shift()();
+  await settle();
+  assert.deepEqual(seen, ['first.png', 'second.webp']);
+
+  resolvers.shift()();
+  await settle();
+  assert.deepEqual(seen, ['first.png', 'second.webp', 'third.jpg']);
+
+  resolvers.shift()();
+  const urls = await batchPromise;
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(urls, [
+    'https://cdn.example.com/first.png',
+    'https://cdn.example.com/second.webp',
+    'https://cdn.example.com/third.jpg',
+  ]);
+
+  assert.equal(
+    catalogError({
+      isAxiosError: true,
+      response: {
+        status: 503,
+        data: { error: { code: 'MEDIA_STORAGE_UNAVAILABLE', message: 'Kho ảnh tạm thời không khả dụng.' } },
+      },
+    }),
+    'Kho ảnh tạm thời không khả dụng.',
+  );
+});
+
+test('product image upload adds uploaded images with first as primary, locks save while uploading, and requires clicking Lưu ảnh', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  let seq = 0;
+  URL.createObjectURL = () => `blob:https://localhost/prod-${++seq}`;
+  URL.revokeObjectURL = () => {};
+
+  const uploadResolvers = [];
+  const uploadedNames = [];
+  uploadHandler = (config) => {
+    assert.equal(config.data instanceof FormData, true);
+    const file = config.data.get('file');
+    uploadedNames.push(file.name);
+    return new Promise((resolve) => {
+      uploadResolvers.push(() => resolve({
+        config,
+        data: { success: true, data: { url: `https://cdn.example.com/${file.name}` } },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+      }));
+    });
+  };
+
+  try {
+    await mount('/admin/products/1', h(Editor), '/admin/products/:id');
+    await waitFor(() => button('Lưu ảnh'));
+    const imageForm = document.querySelector('form[aria-label="Ảnh sản phẩm"]');
+    const fileInput = imageForm.querySelector('input[type="file"]');
+
+    const f1 = new window.File(['one'], 'gpu-1.png', { type: 'image/png' });
+    const f2 = new window.File(['two'], 'gpu-2.webp', { type: 'image/webp' });
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { value: [f1, f2], configurable: true });
+      fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    // Attempt saving before upload -> blocked with alert
+    await click(button('Lưu ảnh', imageForm));
+    assert.equal(requests.some(item => item.method === 'put' && item.url.endsWith('/images')), false);
+    assert.equal(
+      imageForm.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.',
+    );
+
+    await act(async () => {
+      button('Tải ảnh lên', imageForm)?.click();
+    });
+    await settle();
+
+    // Save and Add buttons are locked while uploading and 2nd file has not started yet
+    assert.equal(button('Thêm ảnh', imageForm)?.disabled, true);
+    assert.equal(button('Lưu ảnh', imageForm)?.disabled, true);
+    assert.deepEqual(uploadedNames, ['gpu-1.png']);
+
+    await act(async () => { uploadResolvers.shift()(); });
+    await settle();
+    assert.deepEqual(uploadedNames, ['gpu-1.png', 'gpu-2.webp']);
+    assert.equal(button('Thêm ảnh', imageForm)?.disabled, true);
+    assert.equal(button('Lưu ảnh', imageForm)?.disabled, true);
+
+    await act(async () => { uploadResolvers.shift()(); });
+    await settle();
+
+    // Uploaded images added to list with first as primary, pending alert cleared, and NOT auto-saved yet
+    assert.equal(imageForm.querySelector('[role="alert"]'), null);
+    assert.equal(button('Thêm ảnh', imageForm)?.disabled, false);
+    assert.equal(button('Lưu ảnh', imageForm)?.disabled, false);
+    assert.equal(requests.some(item => item.method === 'put' && item.url.endsWith('/images')), false);
+    const urlInputs = [...imageForm.querySelectorAll('input[type="url"]')];
+    assert.deepEqual(urlInputs.map(el => el.value), [
+      'https://cdn.example.com/gpu-1.png',
+      'https://cdn.example.com/gpu-2.webp',
+    ]);
+    const radios = [...imageForm.querySelectorAll('input[type="radio"][name="primary-image"]')];
+    assert.equal(radios[0].checked, true);
+    assert.equal(radios[1].checked, false);
+
+    await click(button('Lưu ảnh', imageForm));
+    await waitFor(() => requests.some(item => item.method === 'put' && item.url.endsWith('/images')));
+    const putReq = requests.find(item => item.method === 'put' && item.url.endsWith('/images'));
+    assert.deepEqual(JSON.parse(putReq.data), {
+      items: [
+        { variantId: null, imageUrl: 'https://cdn.example.com/gpu-1.png', primaryImage: true, sortOrder: 1 },
+        { variantId: null, imageUrl: 'https://cdn.example.com/gpu-2.webp', primaryImage: false, sortOrder: 2 },
+      ],
+    });
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});
+
+test('product image upload enforces 50-image limit before sending and keeps selected files on mid-batch error', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:https://localhost/limit-preview';
+  URL.revokeObjectURL = () => {};
+
+  images = Array.from({ length: 48 }, (_, index) => ({
+    id: index + 1,
+    variantId: null,
+    imageUrl: `https://example.com/img-${index + 1}.png`,
+    primaryImage: index === 0,
+    sortOrder: index + 1,
+  }));
+
+  let uploadCalls = 0;
+  let failSecond = true;
+  uploadHandler = async (config) => {
+    uploadCalls += 1;
+    const file = config.data.get('file');
+    if (failSecond && file.name === 'two.png') {
+      throw {
+        isAxiosError: true,
+        config,
+        response: { status: 400, data: { error: { code: 'VALIDATION_ERROR', message: 'Ảnh thứ hai không hợp lệ.' } } },
+      };
+    }
+    return {
+      config,
+      data: { success: true, data: { url: `https://cdn.example.com/${file.name}` } },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+    };
+  };
+
+  try {
+    await mount('/admin/products/1', h(Editor), '/admin/products/:id');
+    await waitFor(() => button('Lưu ảnh'));
+    const imageForm = document.querySelector('form[aria-label="Ảnh sản phẩm"]');
+    const fileInput = imageForm.querySelector('input[type="file"]');
+
+    // 48 existing + 3 selected = 51 -> blocked before sending any request, reports remaining 2
+    const f1 = new window.File(['1'], 'one.png', { type: 'image/png' });
+    const f2 = new window.File(['2'], 'two.png', { type: 'image/png' });
+    const f3 = new window.File(['3'], 'three.png', { type: 'image/png' });
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { value: [f1, f2, f3], configurable: true });
+      fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await click(button('Tải ảnh lên', imageForm));
+    assert.equal(uploadCalls, 0);
+    assert.match(imageForm.querySelector('[role="alert"]')?.textContent ?? '', /50.*2 ảnh/);
+    assert.equal(imageForm.querySelectorAll('ul li').length, 3);
+
+    // Remove 3rd file so 48 + 2 = 50 -> 1st succeeds, 2nd fails -> keeps selected files for retry
+    const removeButtons = [...imageForm.querySelectorAll('ul li button')];
+    await click(removeButtons[2]);
+    assert.equal(imageForm.querySelectorAll('ul li').length, 2);
+
+    await click(button('Tải ảnh lên', imageForm));
+    assert.equal(uploadCalls, 2);
+    assert.equal(imageForm.querySelector('[role="alert"]')?.textContent?.trim(), 'Ảnh thứ hai không hợp lệ.');
+    assert.equal(imageForm.querySelectorAll('ul li').length, 2);
+    assert.equal(imageForm.querySelectorAll('input[type="url"]').length, 48);
+
+    // Retry succeeds and appends both images to reach 50
+    failSecond = false;
+    await click(button('Tải ảnh lên', imageForm));
+    assert.equal(imageForm.querySelectorAll('ul li').length, 0);
+    assert.equal(imageForm.querySelectorAll('input[type="url"]').length, 50);
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});
+
+test('product image upload preserves user edits made while upload is in progress', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:https://localhost/concurrent-preview';
+  URL.revokeObjectURL = () => {};
+
+  images = [
+    { id: 101, variantId: null, imageUrl: 'https://example.com/original.png', primaryImage: true, sortOrder: 1 },
+  ];
+  let resolveUpload;
+  uploadHandler = (config) => new Promise((resolve) => {
+    resolveUpload = () => resolve({
+      config,
+      data: { success: true, data: { url: 'https://cdn.example.com/fresh.png' } },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+    });
+  });
+
+  try {
+    await mount('/admin/products/1', h(Editor), '/admin/products/:id');
+    await waitFor(() => document.querySelector('form[aria-label="Ảnh sản phẩm"] input[type="url"]'));
+    const imageForm = document.querySelector('form[aria-label="Ảnh sản phẩm"]');
+    const fileInput = imageForm.querySelector('input[type="file"]');
+
+    const file = new window.File(['img'], 'fresh.png', { type: 'image/png' });
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+      fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await act(async () => {
+      button('Tải ảnh lên', imageForm)?.click();
+    });
+    await settle();
+
+    // User edits existing image URL while upload is still in flight
+    const existingInput = imageForm.querySelector('input[type="url"]');
+    await setValue(existingInput, 'https://example.com/edited-during-upload.png');
+
+    await act(async () => { resolveUpload(); });
+    await settle();
+
+    const urls = [...imageForm.querySelectorAll('input[type="url"]')].map(el => el.value);
+    assert.deepEqual(urls, [
+      'https://example.com/edited-during-upload.png',
+      'https://cdn.example.com/fresh.png',
+    ]);
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});
+
+test('brand dialog logo upload locks save and dialog close while uploading, preserves typed fields, updates preview, and submits logoUrl', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:https://localhost/brand-upload';
+  URL.revokeObjectURL = () => {};
+
+  let resolveUpload;
+  uploadHandler = (config) => {
+    assert.equal(config.data instanceof FormData, true);
+    return new Promise((resolve) => {
+      resolveUpload = () => resolve({
+        config,
+        data: { success: true, data: { url: 'https://cdn.example.com/cm-logo.png' } },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+      });
+    });
+  };
+
+  try {
+    await mount('/admin/brands', h(Reference, { kind: 'brands' }));
+    await waitFor(() => button('Thêm thương hiệu'));
+    await click(button('Thêm thương hiệu'));
+
+    const dialog = document.querySelector('dialog');
+    const form = dialog.querySelector('form');
+    const fileInput = dialog.querySelector('input[type="file"]');
+
+    const logoFile = new window.File(['logo'], 'cm-logo.png', { type: 'image/png' });
+    await act(async () => {
+      Object.defineProperty(fileInput, 'files', { value: [logoFile], configurable: true });
+      fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await act(async () => {
+      button('Tải ảnh lên', dialog)?.click();
+    });
+    await settle();
+
+    // Save and Cancel locked, Escape/cancel cannot close dialog while uploading
+    assert.equal(button('Lưu thương hiệu', form)?.disabled, true);
+    assert.equal(button('Hủy', form)?.disabled, true);
+    await act(async () => {
+      document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      dialog.dispatchEvent(new window.Event('cancel', { cancelable: true }));
+    });
+    await settle();
+    assert.equal(document.querySelector('dialog'), dialog);
+
+    // User types name and slug while logo is uploading
+    await setValue(field(form, 'Tên'), 'Cooler Master');
+    await setValue(field(form, 'Đường dẫn'), 'cooler-master');
+
+    await act(async () => { resolveUpload(); });
+    await settle();
+
+    // Name & slug preserved, logoUrl filled, preview updated, actions unlocked
+    assert.equal(field(form, 'Tên').value, 'Cooler Master');
+    assert.equal(field(form, 'Đường dẫn').value, 'cooler-master');
+    assert.equal(field(form, 'Địa chỉ logo').value, 'https://cdn.example.com/cm-logo.png');
+    assert.equal(dialog.querySelector('img.h-16.w-16')?.getAttribute('src'), 'https://cdn.example.com/cm-logo.png');
+    assert.equal(button('Lưu thương hiệu', form)?.disabled, false);
+
+    await click(button('Lưu thương hiệu', form));
+    await waitFor(() => requests.some(item => item.method === 'post' && item.url === '/admin/brands'));
+    const postReq = requests.find(item => item.method === 'post' && item.url === '/admin/brands');
+    assert.deepEqual(JSON.parse(postReq.data), {
+      name: 'Cooler Master',
+      slug: 'cooler-master',
+      logoUrl: 'https://cdn.example.com/cm-logo.png',
+      active: true,
+    });
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});
+
+test('503 MEDIA_STORAGE_UNAVAILABLE shows server error and still allows manual URL entry for products and brands', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:https://localhost/503-preview';
+  URL.revokeObjectURL = () => {};
+
+  uploadHandler = async (config) => {
+    throw {
+      isAxiosError: true,
+      config,
+      response: {
+        status: 503,
+        data: { error: { code: 'MEDIA_STORAGE_UNAVAILABLE', message: 'Dịch vụ lưu trữ ảnh chưa được cấu hình.' } },
+      },
+    };
+  };
+
+  try {
+    // Product editor fallback to manual URL
+    await mount('/admin/products/1', h(Editor), '/admin/products/:id');
+    await waitFor(() => button('Lưu ảnh'));
+    const imageForm = document.querySelector('form[aria-label="Ảnh sản phẩm"]');
+    const productFileInput = imageForm.querySelector('input[type="file"]');
+
+    await act(async () => {
+      Object.defineProperty(productFileInput, 'files', {
+        value: [new window.File(['img'], 'cpu.png', { type: 'image/png' })],
+        configurable: true,
+      });
+      productFileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await click(button('Tải ảnh lên', imageForm));
+    assert.equal(
+      imageForm.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Dịch vụ lưu trữ ảnh chưa được cấu hình.',
+    );
+    assert.ok(imageForm.textContent.includes('cpu.png'));
+
+    await click(button('Bỏ', imageForm));
+    await click(button('Thêm ảnh', imageForm));
+    await setValue(field(imageForm, 'Địa chỉ ảnh'), 'https://example.com/manual-cpu.png');
+    await click(button('Lưu ảnh', imageForm));
+    await waitFor(() => images.length === 1);
+    assert.equal(images[0].imageUrl, 'https://example.com/manual-cpu.png');
+
+    // Brand dialog fallback to manual URL
+    await act(async () => root.unmount());
+    root = createRoot(document.getElementById('root'));
+    await mount('/admin/brands', h(Reference, { kind: 'brands' }));
+    await waitFor(() => button('Thêm thương hiệu'));
+    await click(button('Thêm thương hiệu'));
+    const dialog = document.querySelector('dialog');
+    const brandForm = dialog.querySelector('form');
+    const brandFileInput = dialog.querySelector('input[type="file"]');
+
+    await act(async () => {
+      Object.defineProperty(brandFileInput, 'files', {
+        value: [new window.File(['logo'], 'brand.png', { type: 'image/png' })],
+        configurable: true,
+      });
+      brandFileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await click(button('Tải ảnh lên', dialog));
+    assert.equal(
+      dialog.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Dịch vụ lưu trữ ảnh chưa được cấu hình.',
+    );
+    assert.ok(dialog.textContent.includes('brand.png'));
+
+    await click(button('Bỏ', dialog));
+    await setValue(field(brandForm, 'Tên'), 'Gigabyte');
+    await setValue(field(brandForm, 'Đường dẫn'), 'gigabyte');
+    await setValue(field(brandForm, 'Địa chỉ logo'), 'https://example.com/gigabyte.png');
+    await click(button('Lưu thương hiệu', brandForm));
+    await waitFor(() => requests.some(item => item.method === 'post' && item.url === '/admin/brands'));
+    const postReq = requests.find(item => item.method === 'post' && item.url === '/admin/brands');
+    assert.deepEqual(JSON.parse(postReq.data), {
+      name: 'Gigabyte',
+      slug: 'gigabyte',
+      logoUrl: 'https://example.com/gigabyte.png',
+      active: true,
+    });
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});
+
+test('brand dialog clears pending logo error on upload or cancel, allows cancel when idle, and resets state across dialog opens', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:https://localhost/brand-guard';
+  URL.revokeObjectURL = () => {};
+
+  const brandItems = [
+    { id: 20, name: 'Intel', slug: 'intel', logoUrl: null, active: true, productCount: 2 },
+    { id: 21, name: 'AMD', slug: 'amd', logoUrl: null, active: true, productCount: 1 },
+  ];
+  const baseAdapter = api.defaults.adapter;
+  api.defaults.adapter = async config => {
+    const reqPath = config.url.split('?')[0];
+    if (reqPath === '/admin/brands' && config.method === 'get') {
+      requests.push(config);
+      return { config, data: { success: true, data: brandItems }, status: 200, statusText: 'OK', headers: {} };
+    }
+    if (reqPath === '/admin/brands/21' && config.method === 'put') {
+      requests.push(config);
+      const data = JSON.parse(config.data);
+      brandItems[1] = { ...brandItems[1], ...data };
+      return { config, data: { success: true, data: brandItems[1] }, status: 200, statusText: 'OK', headers: {} };
+    }
+    return baseAdapter(config);
+  };
+
+  uploadHandler = async (config) => ({
+    config,
+    data: { success: true, data: { url: 'https://cdn.example.com/amd-logo.png' } },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+  });
+
+  try {
+    await mount('/admin/brands', h(Reference, { kind: 'brands' }));
+    await waitFor(() => document.querySelectorAll('tbody tr').length === 2);
+
+    // Open Intel edit dialog, pick logo without uploading, click save -> blocked with alert
+    const rows = [...document.querySelectorAll('tbody tr')];
+    await click(button('Sửa', rows[0]));
+    const firstDialog = document.querySelector('dialog');
+    assert.ok(firstDialog && firstDialog.open);
+    const firstFileInput = firstDialog.querySelector('input[type="file"]');
+    await act(async () => {
+      Object.defineProperty(firstFileInput, 'files', {
+        value: [new window.File(['intel'], 'intel.png', { type: 'image/png' })],
+        configurable: true,
+      });
+      firstFileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await click(button('Lưu thương hiệu', firstDialog));
+    assert.equal(requests.some(item => item.method === 'put' || item.method === 'post'), false);
+    assert.equal(
+      firstDialog.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.',
+    );
+
+    // Clicking Cancel closes dialog normally when not uploading
+    assert.equal(button('Hủy', firstDialog)?.disabled, false);
+    await click(button('Hủy', firstDialog));
+    assert.equal(document.querySelector('dialog'), null);
+
+    // Opening another brand (AMD) has no stale error; saving after upload succeeds
+    const updatedRows = [...document.querySelectorAll('tbody tr')];
+    await click(button('Sửa', updatedRows[1]));
+    const secondDialog = document.querySelector('dialog');
+    assert.ok(secondDialog && secondDialog.open);
+    assert.equal(secondDialog.querySelector('[role="alert"]'), null);
+
+    const secondFileInput = secondDialog.querySelector('input[type="file"]');
+    await act(async () => {
+      Object.defineProperty(secondFileInput, 'files', {
+        value: [new window.File(['amd'], 'amd.png', { type: 'image/png' })],
+        configurable: true,
+      });
+      secondFileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await settle();
+
+    await click(button('Lưu thương hiệu', secondDialog));
+    assert.equal(requests.some(item => item.method === 'put'), false);
+    assert.equal(
+      secondDialog.querySelector('[role="alert"]')?.textContent?.trim(),
+      'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.',
+    );
+
+    await click(button('Tải ảnh lên', secondDialog));
+    await waitFor(() => secondDialog.querySelector('[role="alert"]') === null);
+    await click(button('Lưu thương hiệu', secondDialog));
+    await waitFor(() => requests.some(item => item.method === 'put' && item.url === '/admin/brands/21'));
+    const putReq = requests.find(item => item.method === 'put' && item.url === '/admin/brands/21');
+    assert.equal(putReq.data.includes('blob:'), false);
+    assert.deepEqual(JSON.parse(putReq.data), {
+      name: 'AMD',
+      slug: 'amd',
+      logoUrl: 'https://cdn.example.com/amd-logo.png',
+      active: true,
+    });
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
 });

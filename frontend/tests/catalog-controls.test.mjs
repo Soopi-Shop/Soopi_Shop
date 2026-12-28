@@ -181,3 +181,103 @@ test('RecordForm preserves formatted VND string 100.123 as integer 100123', asyn
   await click(submitBtn);
   assert.deepEqual(saved, [{ price: 100123 }]);
 });
+
+test('RecordForm supports ReactNode and render-prop extra with latest-value setValue and actionsDisabled', async () => {
+  const saved = [];
+  const changes = [];
+  let capturedSetValue;
+  const fields = [
+    { name: 'name', label: 'Tên', required: true },
+    { name: 'slug', label: 'Đường dẫn', required: true },
+    { name: 'logoUrl', label: 'Địa chỉ logo', type: 'url', nullable: true },
+  ];
+
+  // ReactNode extra still renders as before
+  await act(async () => {
+    root.render(
+      h(RecordForm, {
+        title: 'Thương hiệu',
+        fields,
+        initial: { name: '', slug: '', logoUrl: '' },
+        busy: false,
+        extra: h('p', { 'data-testid': 'node-extra' }, 'Nội dung bổ sung'),
+        onSave: (values) => saved.push(values),
+      }),
+    );
+  });
+  assert.equal(document.querySelector('[data-testid="node-extra"]')?.textContent, 'Nội dung bổ sung');
+
+  // Function extra with setValue and actionsDisabled
+  const renderForm = (actionsDisabled) =>
+    h(RecordForm, {
+      title: 'Thương hiệu',
+      fields,
+      initial: { name: '', slug: '', logoUrl: '' },
+      busy: false,
+      actionsDisabled,
+      onCancel: () => {},
+      onChange: (values) => changes.push(values),
+      onSave: (values) => saved.push(values),
+      extra: ({ setValue }) => {
+        capturedSetValue = setValue;
+        return h('p', { 'data-testid': 'fn-extra' }, 'Vùng tải logo');
+      },
+    });
+
+  await act(async () => {
+    root.render(renderForm(true));
+  });
+  assert.equal(document.querySelector('[data-testid="fn-extra"]')?.textContent, 'Vùng tải logo');
+
+  const form = document.querySelector('form');
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const cancelBtn = [...form.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Hủy');
+  const inputs = [...form.querySelectorAll('input')];
+  assert.equal(submitBtn.disabled, true);
+  assert.equal(cancelBtn.disabled, true);
+  assert.equal(inputs[0].disabled, false);
+
+  // Capture setValue before user types
+  const staleSetValue = capturedSetValue;
+  const setInput = async (el, val) => {
+    await act(async () => {
+      const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+      desc.set.call(el, val);
+      el.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  };
+  await setInput(inputs[0], 'Cooler Master');
+  await setInput(inputs[1], 'cooler-master');
+
+  // Form submit blocked while actionsDisabled is true
+  await act(async () => {
+    form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  });
+  assert.equal(saved.length, 0);
+
+  // Invoking earlier-captured setValue preserves latest name and slug
+  await act(async () => {
+    staleSetValue('logoUrl', 'https://cdn.example.com/cm.png');
+  });
+  assert.equal(inputs[0].value, 'Cooler Master');
+  assert.equal(inputs[1].value, 'cooler-master');
+  assert.equal(inputs[2].value, 'https://cdn.example.com/cm.png');
+  assert.deepEqual(changes[changes.length - 1], {
+    name: 'Cooler Master',
+    slug: 'cooler-master',
+    logoUrl: 'https://cdn.example.com/cm.png',
+  });
+
+  // Unlock actions and submit
+  await act(async () => {
+    root.render(renderForm(false));
+  });
+  assert.equal(submitBtn.disabled, false);
+  assert.equal(cancelBtn.disabled, false);
+  await click(submitBtn);
+  assert.deepEqual(saved, [{
+    name: 'Cooler Master',
+    slug: 'cooler-master',
+    logoUrl: 'https://cdn.example.com/cm.png',
+  }]);
+});

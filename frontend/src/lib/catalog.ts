@@ -21,6 +21,42 @@ export async function catalogRequest<T>(getToken: () => Promise<string | null>, 
   return response.data.data;
 }
 
+export async function uploadCatalogImage(
+  getToken: () => Promise<string | null>,
+  file: File,
+  signal?: AbortSignal,
+): Promise<string> {
+  const token = await getToken();
+  if (!token) throw new Error('Vui lòng đăng nhập lại.');
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post<{ success: boolean; data: { url: string } }>('/admin/images', formData, {
+    signal,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'multipart/form-data',
+    },
+    notifyOnError: false,
+  });
+  const url = response.data?.data?.url;
+  if (!response.data?.success || typeof url !== 'string' || !url.trim()) {
+    throw new Error('Không thể tải ảnh lên. Vui lòng thử lại.');
+  }
+  return url;
+}
+
+export async function uploadCatalogImages(
+  getToken: () => Promise<string | null>,
+  files: readonly File[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const urls: string[] = [];
+  for (const file of files) {
+    urls.push(await uploadCatalogImage(getToken, file, signal));
+  }
+  return urls;
+}
+
 const messages: Record<string, string> = {
   CATALOG_NOT_FOUND: 'Không tìm thấy bản ghi. Vui lòng tải lại danh sách.',
   CATALOG_DUPLICATE_SKU: 'Mã SKU đã tồn tại, kể cả trong danh sách đã ẩn.',
@@ -32,6 +68,7 @@ export function catalogError(error: unknown): string {
     const payload = error.response?.data;
     const code = payload?.error?.code;
     if (code === 'CATALOG_IN_USE' || code === 'VALIDATION_ERROR') return payload?.error?.message || 'Thông tin chưa hợp lệ. Kiểm tra các trường và thử lại.';
+    if (code === 'MEDIA_STORAGE_UNAVAILABLE') return payload?.error?.message || 'Dịch vụ lưu trữ ảnh tạm thời không khả dụng. Vui lòng dùng địa chỉ ảnh.';
     if (typeof code === 'string' && messages[code]) return messages[code];
   }
   return getApiErrorMessage(error);

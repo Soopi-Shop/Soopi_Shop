@@ -1,5 +1,7 @@
+import axios from 'axios';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
+import { catalogError } from '../lib/catalog';
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -16,9 +18,20 @@ interface SelectedFileItem {
 export interface ImageUploadBoxProps {
   disabled?: boolean;
   multiple?: boolean;
-  unavailableMessage?: string;
+  onBusyChange?: (busy: boolean) => void;
+  onPendingChange?: (count: number) => void;
   onUpload?: (files: File[]) => Promise<string[]>;
   onUploaded?: (urls: string[]) => void;
+}
+
+function getUploadErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    return catalogError(error);
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim();
+  }
+  return 'Không thể tải ảnh lên lúc này. Vui lòng thử lại.';
 }
 
 function createPreviewUrl(file: File): string | null {
@@ -55,7 +68,8 @@ function formatFileSize(bytes: number): string {
 export function ImageUploadBox({
   disabled = false,
   multiple = true,
-  unavailableMessage,
+  onBusyChange,
+  onPendingChange,
   onUpload,
   onUploaded,
 }: ImageUploadBoxProps) {
@@ -63,14 +77,50 @@ export function ImageUploadBox({
   const inputRef = useRef<HTMLInputElement>(null);
   const seqRef = useRef(0);
   const urlsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  const uploadingRef = useRef(false);
+  const lastPendingRef = useRef(0);
+  const onBusyChangeRef = useRef(onBusyChange);
+  const onPendingChangeRef = useRef(onPendingChange);
+  const onUploadedRef = useRef(onUploaded);
   const [selectedFiles, setSelectedFiles] = useState<SelectedFileItem[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
+    onBusyChangeRef.current = onBusyChange;
+  }, [onBusyChange]);
+
+  useEffect(() => {
+    onPendingChangeRef.current = onPendingChange;
+  }, [onPendingChange]);
+
+  useEffect(() => {
+    onUploadedRef.current = onUploaded;
+  }, [onUploaded]);
+
+  useEffect(() => {
+    const count = selectedFiles.length;
+    if (count !== lastPendingRef.current) {
+      lastPendingRef.current = count;
+      onPendingChangeRef.current?.(count);
+    }
+  }, [selectedFiles.length]);
+
+  useEffect(() => {
+    mountedRef.current = true;
     const urls = urlsRef.current;
     return () => {
+      mountedRef.current = false;
+      if (uploadingRef.current) {
+        uploadingRef.current = false;
+        onBusyChangeRef.current?.(false);
+      }
+      if (lastPendingRef.current !== 0) {
+        lastPendingRef.current = 0;
+        onPendingChangeRef.current?.(0);
+      }
       urls.forEach(url => revokePreviewUrl(url));
       urls.clear();
     };
@@ -169,12 +219,15 @@ export function ImageUploadBox({
   };
 
   const handleUpload = async () => {
-    if (!onUpload || !selectedFiles.length || disabled || uploading) return;
+    if (!onUpload || !selectedFiles.length || disabled || uploadingRef.current) return;
+    uploadingRef.current = true;
     setUploading(true);
+    onBusyChangeRef.current?.(true);
     setDragging(false);
     setErrors([]);
     try {
       const urls = await onUpload(selectedFiles.map(item => item.file));
+      if (!mountedRef.current) return;
       selectedFiles.forEach(item => {
         if (item.previewUrl && urlsRef.current.has(item.previewUrl)) {
           revokePreviewUrl(item.previewUrl);
@@ -182,11 +235,18 @@ export function ImageUploadBox({
         }
       });
       setSelectedFiles([]);
-      onUploaded?.(urls);
-    } catch {
-      setErrors(['Không thể tải ảnh lên lúc này. Vui lòng thử lại.']);
+      onUploadedRef.current?.(urls);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setErrors([getUploadErrorMessage(error)]);
     } finally {
-      setUploading(false);
+      if (uploadingRef.current) {
+        uploadingRef.current = false;
+        onBusyChangeRef.current?.(false);
+      }
+      if (mountedRef.current) {
+        setUploading(false);
+      }
     }
   };
 
@@ -234,7 +294,7 @@ export function ImageUploadBox({
         <div className="space-y-2.5">
           {!onUpload && (
             <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-900">
-              {unavailableMessage ?? DEFAULT_UNAVAILABLE_MESSAGE}
+              {DEFAULT_UNAVAILABLE_MESSAGE}
             </p>
           )}
           <ul className="space-y-2">

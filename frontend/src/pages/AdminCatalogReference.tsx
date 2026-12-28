@@ -6,8 +6,9 @@ import type { Field, Values } from '../components/CatalogControls';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ImageUploadBox } from '../components/ImageUploadBox';
 import { SortableHeader } from '../components/SortableHeader';
+import { useAuthContext } from '../hooks/useAuthContext';
 import { useCatalog, useCatalogMutation } from '../hooks/useCatalog';
-import { catalogError } from '../lib/catalog';
+import { catalogError, uploadCatalogImages } from '../lib/catalog';
 import type { Attribute, Brand, Category } from '../lib/catalog';
 import { showToast } from '../lib/toast';
 
@@ -29,6 +30,7 @@ type FormDialogState =
 
 const rowAction = 'inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-800 transition hover:border-zinc-400 disabled:cursor-not-allowed disabled:opacity-50';
 const dangerRowAction = 'inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-red-300 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 transition hover:border-red-500 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50';
+const PENDING_UPLOAD_ERROR = 'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.';
 
 const DATA_TYPE_LABELS: Record<Attribute['dataType'], string> = {
   TEXT: 'Chữ',
@@ -218,6 +220,7 @@ function FormDialog({
 
 export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
   const { categoryId } = useParams();
+  const { getToken } = useAuthContext();
   const path = kind === 'attributes' ? `/categories/${categoryId}/attributes` : `/${kind}`;
   const records = useCatalog<CatalogRecord[]>(path);
   const categories = useCatalog<Category[]>(kind === 'brands' ? null : '/categories');
@@ -225,6 +228,22 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
   const formTitleId = useId();
   const revisionRef = useRef(0);
   const inFlightRef = useRef(false);
+  const logoUploadingRef = useRef(false);
+  const logoPendingCountRef = useRef(0);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoPendingErrorState, setLogoPendingErrorState] = useState<{ scope: string; key: number; message: string } | null>(null);
+
+  const handleLogoBusyChange = (busy: boolean) => {
+    logoUploadingRef.current = busy;
+    setLogoUploading(busy);
+  };
+
+  const handleLogoPendingChange = (count: number) => {
+    logoPendingCountRef.current = count;
+    if (count === 0) {
+      setLogoPendingErrorState(null);
+    }
+  };
 
   const [prevPath, setPrevPath] = useState(path);
   const [searchQuery, setSearchQuery] = useState('');
@@ -335,6 +354,8 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
   const openCreateDialog = (opener: HTMLElement | null) => {
     if (mutation.isPending || inFlightRef.current) return;
     mutation.reset();
+    logoPendingCountRef.current = 0;
+    setLogoPendingErrorState(null);
     revisionRef.current += 1;
     setFormDialogState({ scope: path, dialog: { mode: 'create', key: revisionRef.current, opener } });
   };
@@ -342,18 +363,28 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
   const openEditDialog = (record: CatalogRecord, opener: HTMLElement | null) => {
     if (mutation.isPending || inFlightRef.current) return;
     mutation.reset();
+    logoPendingCountRef.current = 0;
+    setLogoPendingErrorState(null);
     revisionRef.current += 1;
     setFormDialogState({ scope: path, dialog: { mode: 'edit', record, key: revisionRef.current, opener } });
   };
 
   const closeFormDialog = () => {
-    if (mutation.isPending || inFlightRef.current) return;
+    if (mutation.isPending || logoUploadingRef.current || inFlightRef.current) return;
     mutation.reset();
+    logoPendingCountRef.current = 0;
+    setLogoPendingErrorState(null);
     setFormDialogState({ scope: path, dialog: null });
   };
 
   const save = async (data: Values) => {
-    if (mutation.isPending || inFlightRef.current) return;
+    if (mutation.isPending || logoUploadingRef.current || inFlightRef.current) return;
+    if (kind === 'brands' && logoPendingCountRef.current > 0) {
+      mutation.reset();
+      setLogoPendingErrorState(formDialog ? { scope: path, key: formDialog.key, message: PENDING_UPLOAD_ERROR } : null);
+      return;
+    }
+    setLogoPendingErrorState(null);
     inFlightRef.current = true;
     const isEdit = editingRecord !== null;
     const savedName = String(data.name ?? '').trim() || editingRecord?.name || '';
@@ -472,6 +503,11 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
   const brandPreviewLogoUrl = formDialog && kind === 'brands'
     ? (brandDraft?.key === formDialog.key ? brandDraft.logoUrl : (editingRecord ? ((editingRecord as Brand).logoUrl ?? '') : ''))
     : '';
+  const logoPendingError = formDialog && kind === 'brands'
+    && logoPendingErrorState?.scope === path
+    && logoPendingErrorState.key === formDialog.key
+    ? logoPendingErrorState.message
+    : null;
 
   return (
     <section className="mx-auto w-full min-w-0 max-w-7xl space-y-5 text-left text-zinc-950">
@@ -743,7 +779,7 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
         <FormDialog
           key={`${path}-${formDialog.key}`}
           titleId={formTitleId}
-          busy={isBusy}
+          busy={isBusy || logoUploading}
           opener={formDialog.opener}
           onClose={closeFormDialog}
         >
@@ -755,6 +791,7 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
             fields={fields}
             initial={editingRecord ? { ...editingRecord } as unknown as Values : defaults}
             busy={isBusy}
+            actionsDisabled={logoUploading}
             error={mutation.error}
             submitLabel={submitLabel}
             onChange={kind === 'brands' ? values => {
@@ -764,17 +801,27 @@ export function AdminCatalogReference({ kind }: { kind: CatalogKind }) {
                 logoUrl: String(values.logoUrl ?? ''),
               });
             } : undefined}
-            extra={kind === 'brands' ? (
+            extra={kind === 'brands' ? ({ setValue }) => (
               <div className="space-y-2">
                 <span className="block text-sm font-medium text-zinc-700">Logo</span>
                 <div className="flex flex-col items-start gap-3 sm:flex-row">
                   <BrandLogo name={brandPreviewName} logoUrl={brandPreviewLogoUrl} size="lg" />
-                  <div className="w-full min-w-0 flex-1">
+                  <div className="w-full min-w-0 flex-1 space-y-2">
                     <ImageUploadBox
                       multiple={false}
                       disabled={isBusy}
-                      unavailableMessage="Chưa thể tải ảnh lên. Ảnh này sẽ không được lưu, hãy dùng địa chỉ logo."
+                      onBusyChange={handleLogoBusyChange}
+                      onPendingChange={handleLogoPendingChange}
+                      onUpload={files => uploadCatalogImages(getToken, files)}
+                      onUploaded={urls => {
+                        if (urls[0]) setValue('logoUrl', urls[0]);
+                      }}
                     />
+                    {logoPendingError && (
+                      <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                        {logoPendingError}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
