@@ -32,7 +32,10 @@ public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor 
         Dotenv dotenv = Dotenv.configure()
                 .ignoreIfMissing()
                 .load();
+        applyDotenv(environment, dotenv);
+    }
 
+    void applyDotenv(ConfigurableEnvironment environment, Dotenv dotenv) {
         Map<String, Object> props = new HashMap<>();
 
         String databaseUrl = resolveValue(environment, dotenv, "DATABASE_URL");
@@ -65,6 +68,9 @@ public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor 
         copyDotenvIfAbsent(environment, dotenv, props, "CLERK_SECRET_KEY");
         copyDotenvIfAbsent(environment, dotenv, props, "CLERK_WEBHOOK_SECRET");
         copyDotenvIfAbsent(environment, dotenv, props, "CORS_ALLOWED_ORIGINS");
+        copyDotenvIfAbsent(environment, dotenv, props, "CLOUDINARY_CLOUD_NAME");
+        copyDotenvIfAbsent(environment, dotenv, props, "CLOUDINARY_API_KEY");
+        copyDotenvIfAbsent(environment, dotenv, props, "CLOUDINARY_API_SECRET");
 
         if (!props.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("dotenvDatabaseUrl", props));

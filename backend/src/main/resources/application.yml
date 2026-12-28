@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8000}
+  tomcat:
+    max-swallow-size: 20MB
 
 spring:
   application:
@@ -8,6 +10,10 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   main:
     web-application-type: servlet
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
 
   # ==============================================================================
   # 2. DATABASE SERVICE (PostgreSQL)
@@ -78,6 +84,11 @@ app:
     issuer-uri: ${CLERK_ISSUER_URI:}         # vd: https://<your-app>.clerk.accounts.dev
     secret-key: ${CLERK_SECRET_KEY:}         # sk_... — Clerk Backend API, dùng cho JIT provisioning
     webhook-secret: ${CLERK_WEBHOOK_SECRET:} # whsec_... — Signing secret của endpoint /api/v1/webhooks/clerk
+  cloudinary:
+    cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+    api-key: ${CLOUDINARY_API_KEY:}
+    api-secret: ${CLOUDINARY_API_SECRET:}
+    api-url: ${CLOUDINARY_API_URL:https://api.cloudinary.com/v1_1}
 
 springdoc:
   api-docs:

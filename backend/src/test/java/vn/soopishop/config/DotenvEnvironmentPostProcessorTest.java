@@ -1,10 +1,13 @@
 package vn.soopishop.config;
 
+import io.github.cdimascio.dotenv.Dotenv;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class DotenvEnvironmentPostProcessorTest {
 
@@ -61,5 +64,22 @@ class DotenvEnvironmentPostProcessorTest {
         assertThrows(IllegalStateException.class, () ->
                 DotenvEnvironmentPostProcessor.parseDatabaseUrl("postgresql://localhost:5432/soopi_shop")
         );
+    }
+
+    @Test
+    void copiesCloudinaryVariablesFromDotenvWhenAbsentAndPreservesExistingEnv() {
+        Dotenv dotenv = mock(Dotenv.class);
+        when(dotenv.get("CLOUDINARY_CLOUD_NAME")).thenReturn("dotenv-cloud");
+        when(dotenv.get("CLOUDINARY_API_KEY")).thenReturn("dotenv-key");
+        when(dotenv.get("CLOUDINARY_API_SECRET")).thenReturn("dotenv-secret");
+
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("CLOUDINARY_CLOUD_NAME", "env-cloud");
+
+        new DotenvEnvironmentPostProcessor().applyDotenv(env, dotenv);
+
+        assertEquals("env-cloud", env.getProperty("CLOUDINARY_CLOUD_NAME"));
+        assertEquals("dotenv-key", env.getProperty("CLOUDINARY_API_KEY"));
+        assertEquals("dotenv-secret", env.getProperty("CLOUDINARY_API_SECRET"));
     }
 }
