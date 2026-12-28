@@ -23,6 +23,7 @@ Base: `/api/v1/admin`. Dùng JWT Clerk và envelope `ApiResponse` hiện có.
 | Sản phẩm | GET `/products`, GET `/products/{id}` | POST `/products` | PUT `/products/{id}` | DELETE `/products/{id}` → `status=INACTIVE` |
 | SKU | Trong GET chi tiết sản phẩm | POST `/products/{productId}/variants` | PUT `.../variants/{id}` | DELETE `.../variants/{id}` → `active=false` |
 | Ảnh | Trong GET chi tiết sản phẩm | PUT `/products/{id}/images` | Thay toàn bộ danh sách | Gửi `{"items":[]}` |
+| Tải ảnh | — | POST `/images` (`/api/v1/admin/images`, `multipart/form-data`, 1 part `file` → `data.url`; chỉ ADMIN) | — | — |
 | Thông số | Trong GET chi tiết sản phẩm | PUT `/products/{id}/specifications` | Thay toàn bộ danh sách | Gửi `{"items":[]}` |
 
 GET danh sách sản phẩm nhận `query` (tối đa 150 ký tự), `categoryId`, `brandId`, `status`, `page` (từ 0), `size` (1–100, mặc định 20). Bỏ lọc ID bằng cách không truyền hoặc dùng 0. Kết quả gồm `items`, `page`, `size`, `totalElements`, `totalPages`; sắp xếp ngày tạo và ID giảm dần. Tìm kiếm chuỗi con không phân biệt hoa/thường; `%`, `_` là ký tự thường.
@@ -37,7 +38,10 @@ GET chi tiết gồm `product`, `variants`, `images`, `specifications`, bao gồ
 - Sản phẩm: `categoryId`, `brandId`, `name`, `slug`, `description`, `warrantyMonths`, `conditionType` (NEW_FULLBOX/TRAY), `status` (ACTIVE/OUT_OF_STOCK/INACTIVE). Slug chữ thường dạng kebab-case. Sản phẩm hiển thị phải chọn danh mục/thương hiệu đang hoạt động. Muốn đổi danh mục khi đã có thông số: xóa thông số cũ và lưu trước.
 - SKU: `sku`, `variantName`, `listPrice`, `salePrice`, `lowStockThreshold`, `active`. Chặn giá âm, giá bán vượt niêm yết, quá 12 chữ số nguyên/2 số thập phân. SKU không được trùng (không phân biệt hoa/thường), kể cả SKU đã ẩn.
 - Tồn kho là dữ liệu chỉ đọc trong N1-30. SKU tạo mới có tồn kho 0; cập nhật SKU không ghi `stock_quantity` và không tạo/sửa giao dịch kho. Nhập/điều chỉnh kho thuộc N1-39.
-- Danh sách ảnh: `{"items":[{"variantId":null,"imageUrl":"https://example.com/cpu.png","primaryImage":true,"sortOrder":0}]}`. Tối đa 50 ảnh, đúng một ảnh đại diện nếu danh sách không rỗng. Quản lý bằng URL; chưa có dịch vụ upload file.
+- Danh sách ảnh: `{"items":[{"variantId":null,"imageUrl":"https://example.com/cpu.png","primaryImage":true,"sortOrder":0}]}`. Tối đa 50 ảnh, đúng một ảnh đại diện nếu danh sách không rỗng. Hỗ trợ tải tệp qua `POST /images` hoặc nhập trực tiếp URL HTTPS.
+- Tải ảnh (`POST /images`): nhận JPG, PNG, WebP theo nội dung tệp, tối đa 5 MB (đúng 5 MB được nhận). Tải lên chỉ trả `data.url`, phải bấm Lưu mới ghi vào sản phẩm/thương hiệu; vẫn nhập URL thủ công được.
+- Cấu hình Cloudinary: dùng các biến môi trường `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
+- Ảnh thừa: `public_id` là SHA-256 của nội dung tệp trong thư mục `soopi-shop` nên tải lại cùng ảnh không tạo bản mới. Không tự động xóa ảnh trên Cloudinary; dọn thủ công và phải đối chiếu `product_images.image_url` và `brands.logo_url` trước khi xóa.
 - Danh sách thông số: `{"items":[{"variantId":null,"specAttributeId":1,"valueText":"8"}]}`. Tối đa 500 dòng; thuộc tính phải thuộc danh mục sản phẩm. NUMBER lưu thêm `value_number` phục vụ bộ lọc (tối đa 14 chữ số nguyên/4 số thập phân); BOOLEAN chỉ nhận `true` hoặc `false`. Không lặp cùng thuộc tính ở cùng cấp sản phẩm/SKU. Khuôn hiện tại không có cờ bắt buộc, nên không bắt buộc điền mọi thuộc tính.
 - `variantId=null` là cấp sản phẩm; nếu có variantId thì SKU phải thuộc đúng sản phẩm, áp dụng cho cả ảnh và thông số.
 - Mỗi PUT ảnh/thông số kiểm tra toàn bộ danh sách trước khi thay thế, nằm trong một transaction. Các cập nhật catalog dùng PostgreSQL advisory transaction lock `301030` để tránh tranh chấp giữa thay đổi khuôn, danh mục và dữ liệu sản phẩm.
@@ -53,6 +57,7 @@ GET chi tiết gồm `product`, `variants`, `images`, `specifications`, bao gồ
 | CATALOG_DUPLICATE_SKU | 409 | SKU đã tồn tại |
 | CATALOG_DUPLICATE_VALUE | 409 | Vi phạm ràng buộc unique của tên/slug/mã thuộc tính |
 | CATALOG_IN_USE | 409 | Dữ liệu đang được sử dụng, không thể xóa/đổi kiểu/đổi danh mục |
+| MEDIA_STORAGE_UNAVAILABLE | 503 | Chưa cấu hình Cloudinary hoặc dịch vụ lưu trữ ảnh lỗi |
 
 ## Phối hợp task khác
 
@@ -72,3 +77,4 @@ GET chi tiết gồm `product`, `variants`, `images`, `specifications`, bao gồ
 7. Ẩn sản phẩm/SKU có đơn hàng, GET Admin vẫn xem được; mở lại thành công, snapshot và tồn kho không đổi.
 8. Dùng Guest/Customer/Staff để gọi GET/POST/PUT/DELETE Admin và mở URL Admin trực tiếp: bị chặn.
 9. Kiểm tra desktop/mobile: biểu mẫu xuống dòng, danh sách không tràn ngang, thông báo lỗi và nút xác nhận/huỷ đọc được.
+10. Tải ảnh (`POST /api/v1/admin/images` và màn hình sản phẩm/thương hiệu): tải JPG/PNG/WebP hợp lệ (gồm tệp đúng 5 MB) trả `data.url`, chỉ ghi DB sau khi bấm Lưu và vẫn nhập URL được; tệp sai loại (nhận dạng theo nội dung) hoặc quá 5 MB bị từ chối; Guest/Customer/Staff gọi tải ảnh bị chặn (401/403).

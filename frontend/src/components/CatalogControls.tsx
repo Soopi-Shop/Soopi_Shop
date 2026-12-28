@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { catalogError } from '../lib/catalog';
 import { formatMoneyInput, parseMoneyInput } from '../lib/moneyInput';
@@ -11,7 +11,11 @@ export const action = 'inline-flex items-center justify-center whitespace-nowrap
 export const primaryAction = 'inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-zinc-950 bg-zinc-950 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50';
 export const panel = 'space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-5 text-left text-zinc-950';
 export const fieldLabel = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium text-zinc-700';
-export type Values = Record<string, string | number | boolean | null>;
+export type RecordFormValue = string | number | boolean | null;
+export type Values = Record<string, RecordFormValue>;
+export interface RecordFormExtraHelpers {
+  setValue: (name: string, value: RecordFormValue) => void;
+}
 export interface Field {
   name: string; label: string; type?: 'text' | 'number' | 'money' | 'url' | 'textarea' | 'checkbox' | 'select';
   options?: { value: string | number; label: string }[]; required?: boolean; nullable?: boolean;
@@ -49,18 +53,42 @@ function normalizeValues(fields: Field[], initial: Values, values: Values): Valu
   });
   return result;
 }
-export function RecordForm({ fields, initial, onSave, onChange, onCancel, busy, title, heading, headingId, submitLabel, error, extra, className = panel }: {
+export function RecordForm({ fields, initial, onSave, onChange, onCancel, busy, actionsDisabled = false, title, heading, headingId, submitLabel, error, extra, className = panel }: {
   fields: Field[]; initial: Values; onSave: (values: Values) => void; onChange?: (values: Values) => void; onCancel?: () => void;
-  busy: boolean; title: string; heading?: string; headingId?: string; submitLabel?: string; error?: unknown; extra?: ReactNode; className?: string;
+  busy: boolean; actionsDisabled?: boolean; title: string; heading?: string; headingId?: string; submitLabel?: string; error?: unknown;
+  extra?: ReactNode | ((helpers: RecordFormExtraHelpers) => ReactNode); className?: string;
 }) {
-  const [values, setValues] = useState<Values>(() => formatInitialValues(fields, initial));
-  const updateValue = (name: string, value: string | number | boolean | null) => {
-    const next = { ...values, [name]: value };
-    setValues(next);
-    onChange?.(normalizeValues(fields, initial, next));
-  };
+  const [valuesState, setValuesState] = useState<{ values: Values; revision: number }>(() => ({
+    values: formatInitialValues(fields, initial),
+    revision: 0,
+  }));
+  const values = valuesState.values;
+  const fieldsRef = useRef(fields);
+  const initialRef = useRef(initial);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    fieldsRef.current = fields;
+    initialRef.current = initial;
+    onChangeRef.current = onChange;
+  }, [fields, initial, onChange]);
+
+  useEffect(() => {
+    if (valuesState.revision === 0) return;
+    onChangeRef.current?.(normalizeValues(fieldsRef.current, initialRef.current, valuesState.values));
+  }, [valuesState]);
+
+  const updateValue = useCallback((name: string, value: RecordFormValue) => {
+    setValuesState(prev => ({
+      values: { ...prev.values, [name]: value },
+      revision: prev.revision + 1,
+    }));
+  }, []);
+
+  const actionsLocked = busy || actionsDisabled;
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (actionsLocked) return;
     const result = normalizeValues(fields, initial, values);
     const missingRequiredMoney = fields.some(field => field.type === 'money' && field.required && result[field.name] === '');
     const missingRequiredSelect = fields.some(field => {
@@ -71,6 +99,7 @@ export function RecordForm({ fields, initial, onSave, onChange, onCancel, busy, 
     if (missingRequiredMoney || missingRequiredSelect) return;
     onSave(result);
   };
+  const extraContent = typeof extra === 'function' ? extra({ setValue: updateValue }) : extra;
   return <form onSubmit={submit} className={className} aria-label={title}>
     <h2 id={headingId} className="mt-0! mx-0! mb-4! text-lg! font-bold! tracking-tight! text-zinc-950!">{heading ?? title}</h2>
     <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
@@ -113,16 +142,16 @@ export function RecordForm({ fields, initial, onSave, onChange, onCancel, busy, 
               maxLength={field.maxLength} placeholder={field.placeholder} title={field.title} value={String(values[field.name] ?? '')} onChange={event => updateValue(field.name, event.target.value)} />}
         </label>;
       })}
-      {extra ? <div className="min-w-0 sm:col-span-2">{extra}</div> : null}
+      {extraContent ? <div className="min-w-0 sm:col-span-2">{extraContent}</div> : null}
     </fieldset>
     <Notice error={error} />
     {onCancel ? (
       <div className="mt-1 flex justify-end gap-2">
-        <button className={action} disabled={busy} type="button" onClick={onCancel}>Hủy</button>
-        <button className={primaryAction} disabled={busy} type="submit">{busy ? 'Đang lưu...' : (submitLabel ?? 'Lưu thay đổi')}</button>
+        <button className={action} disabled={actionsLocked} type="button" onClick={onCancel}>Hủy</button>
+        <button className={primaryAction} disabled={actionsLocked} type="submit">{busy ? 'Đang lưu...' : (submitLabel ?? 'Lưu thay đổi')}</button>
       </div>
     ) : (
-      <button className={primaryAction} disabled={busy} type="submit">{busy ? 'Đang lưu...' : (submitLabel ?? 'Lưu thay đổi')}</button>
+      <button className={primaryAction} disabled={actionsLocked} type="submit">{busy ? 'Đang lưu...' : (submitLabel ?? 'Lưu thay đổi')}</button>
     )}
   </form>;
 }

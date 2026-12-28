@@ -7,11 +7,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
@@ -44,6 +48,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     ResponseEntity<ErrorResponse> typeMismatch(MethodArgumentTypeMismatchException ex, HttpServletRequest req) {
         return respond(ErrorCode.VALIDATION_ERROR, null, null, null, req);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ErrorResponse> maxUploadSize(MaxUploadSizeExceededException ex, HttpServletRequest req) {
+        return respond(ErrorCode.VALIDATION_ERROR, "Kích thước ảnh vượt quá giới hạn 5 MB", null, null, req);
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    ResponseEntity<ErrorResponse> missingPart(MissingServletRequestPartException ex, HttpServletRequest req) {
+        return respond(ErrorCode.VALIDATION_ERROR, "Thiếu tệp ảnh cần tải lên", null, null, req);
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    ResponseEntity<ErrorResponse> multipart(MultipartException ex, HttpServletRequest req) {
+        return respond(ErrorCode.VALIDATION_ERROR, "Yêu cầu tải tệp không hợp lệ", null, null, req);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ErrorResponse> unsupportedMediaType(HttpMediaTypeNotSupportedException ex, HttpServletRequest req) {
+        return respond(ErrorCode.VALIDATION_ERROR, "Định dạng yêu cầu không được hỗ trợ", null, null, req);
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

@@ -204,3 +204,192 @@ test('rejects GIF and files larger than 5 MB, and accepts files of exactly 5 MB'
   assert.equal(document.querySelectorAll('li').length, 1);
   assert.match(document.body.textContent ?? '', /exact-5mb\.png/);
 });
+
+test('reports busy state, shows specific upload errors, preserves selected files on failure, and allows retry', async () => {
+  const busyEvents = [];
+  const uploadedResults = [];
+  let attempt = 0;
+  let rejectFirst;
+  let resolveRetry;
+
+  const onUpload = () => {
+    attempt += 1;
+    if (attempt === 1) {
+      return new Promise((_, reject) => {
+        rejectFirst = reject;
+      });
+    }
+    if (attempt === 2) {
+      return Promise.reject({
+        isAxiosError: true,
+        response: {
+          status: 503,
+          data: { error: { code: 'MEDIA_STORAGE_UNAVAILABLE', message: 'Dịch vụ lưu trữ ảnh đang bảo trì.' } },
+        },
+      });
+    }
+    return new Promise((resolve) => {
+      resolveRetry = resolve;
+    });
+  };
+
+  await act(async () => {
+    root.render(
+      h(ImageUploadBox, {
+        onBusyChange: (busy) => busyEvents.push(busy),
+        onUpload,
+        onUploaded: (urls) => uploadedResults.push(urls),
+      }),
+    );
+  });
+
+  const fileInput = document.querySelector('input[type="file"]');
+  assert.ok(fileInput);
+  const fileA = new window.File(['a'], 'alpha.png', { type: 'image/png' });
+  const fileB = new window.File(['b'], 'beta.webp', { type: 'image/webp' });
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', { value: [fileA, fileB], configurable: true });
+    fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(document.querySelectorAll('li').length, 2);
+
+  await act(async () => {
+    button('Tải ảnh lên')?.click();
+  });
+  assert.deepEqual(busyEvents, [true]);
+
+  await act(async () => {
+    rejectFirst(new Error('Tối đa 50 ảnh cho mỗi sản phẩm, chỉ còn thêm được 1 ảnh.'));
+  });
+  assert.deepEqual(busyEvents, [true, false]);
+  assert.equal(
+    document.querySelector('[role="alert"]')?.textContent?.trim(),
+    'Tối đa 50 ảnh cho mỗi sản phẩm, chỉ còn thêm được 1 ảnh.',
+  );
+  assert.equal(document.querySelectorAll('li').length, 2);
+  assert.equal(revokedUrls.length, 0);
+
+  await act(async () => {
+    button('Tải ảnh lên')?.click();
+  });
+  assert.deepEqual(busyEvents, [true, false, true, false]);
+  assert.equal(
+    document.querySelector('[role="alert"]')?.textContent?.trim(),
+    'Dịch vụ lưu trữ ảnh đang bảo trì.',
+  );
+  assert.equal(document.querySelectorAll('li').length, 2);
+  assert.equal(revokedUrls.length, 0);
+
+  await act(async () => {
+    button('Tải ảnh lên')?.click();
+  });
+  assert.deepEqual(busyEvents, [true, false, true, false, true]);
+
+  await act(async () => {
+    resolveRetry(['https://cdn.example.com/a.png', 'https://cdn.example.com/b.webp']);
+  });
+  assert.deepEqual(busyEvents, [true, false, true, false, true, false]);
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  assert.equal(document.querySelectorAll('li').length, 0);
+  assert.deepEqual(revokedUrls, ['blob:https://localhost/preview-1', 'blob:https://localhost/preview-2']);
+  assert.deepEqual(uploadedResults, [['https://cdn.example.com/a.png', 'https://cdn.example.com/b.webp']]);
+});
+
+test('reports pending file count changes without duplicate calls, including remove, upload, replace, and unmount', async () => {
+  const pendingEvents = [];
+  let resolveUpload;
+  const onUpload = () => new Promise((resolve) => {
+    resolveUpload = resolve;
+  });
+
+  await act(async () => {
+    root.render(
+      h(ImageUploadBox, {
+        multiple: true,
+        onPendingChange: (count) => pendingEvents.push(count),
+        onUpload,
+      }),
+    );
+  });
+  assert.deepEqual(pendingEvents, []);
+
+  const fileInput = document.querySelector('input[type="file"]');
+  assert.ok(fileInput);
+
+  // Invalid file does not change count
+  const gifFile = new window.File(['gif'], 'bad.gif', { type: 'image/gif' });
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', { value: [gifFile], configurable: true });
+    fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.deepEqual(pendingEvents, []);
+
+  // Select 2 valid files -> 2
+  const f1 = new window.File(['1'], 'one.png', { type: 'image/png' });
+  const f2 = new window.File(['2'], 'two.webp', { type: 'image/webp' });
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', { value: [f1, f2], configurable: true });
+    fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.deepEqual(pendingEvents, [2]);
+
+  // Remove 1 -> 1, remove last -> 0
+  await act(async () => {
+    document.querySelectorAll('li button')[0]?.click();
+  });
+  assert.deepEqual(pendingEvents, [2, 1]);
+  await act(async () => {
+    document.querySelectorAll('li button')[0]?.click();
+  });
+  assert.deepEqual(pendingEvents, [2, 1, 0]);
+
+  // Select 1 and upload -> 1 then 0
+  const f3 = new window.File(['3'], 'three.png', { type: 'image/png' });
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', { value: [f3], configurable: true });
+    fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.deepEqual(pendingEvents, [2, 1, 0, 1]);
+
+  await act(async () => {
+    button('Tải ảnh lên')?.click();
+  });
+  await act(async () => {
+    resolveUpload(['https://cdn.example.com/three.png']);
+  });
+  assert.deepEqual(pendingEvents, [2, 1, 0, 1, 0]);
+
+  // Unmount when count is already 0 does not emit 0 again
+  await act(async () => {
+    root.unmount();
+  });
+  assert.deepEqual(pendingEvents, [2, 1, 0, 1, 0]);
+
+  // Single-file mode: replacing file does not duplicate count=1, unmount while pending emits 0
+  root = createRoot(document.getElementById('root'));
+  const singleEvents = [];
+  await act(async () => {
+    root.render(
+      h(ImageUploadBox, {
+        multiple: false,
+        onPendingChange: (count) => singleEvents.push(count),
+      }),
+    );
+  });
+  const singleInput = document.querySelector('input[type="file"]');
+  assert.ok(singleInput);
+  await act(async () => {
+    Object.defineProperty(singleInput, 'files', { value: [f1], configurable: true });
+    singleInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  await act(async () => {
+    Object.defineProperty(singleInput, 'files', { value: [f2], configurable: true });
+    singleInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.deepEqual(singleEvents, [1]);
+
+  await act(async () => {
+    root.unmount();
+  });
+  assert.deepEqual(singleEvents, [1, 0]);
+});

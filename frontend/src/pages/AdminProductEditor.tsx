@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { action, control, fieldLabel, Notice, panel, primaryAction, QueryState, RecordForm } from '../components/CatalogControls';
@@ -9,7 +9,9 @@ import { ImageUploadBox } from '../components/ImageUploadBox';
 import { InfoHint } from '../components/InfoHint';
 import { ProductPreview } from '../components/ProductPreview';
 import type { VariantDraft } from '../components/ProductPreview';
+import { useAuthContext } from '../hooks/useAuthContext';
 import { useCatalog, useCatalogMutation } from '../hooks/useCatalog';
+import { uploadCatalogImages } from '../lib/catalog';
 import { addImage, canMoveImage, changeImageVariant, moveImage, normalizeImages, removeImage, setPrimaryImage } from '../lib/imageOrder';
 import { formatPrice } from '../lib/productSearch';
 import { showToast } from '../lib/toast';
@@ -481,6 +483,9 @@ function toDraftImages(list: Image[]): DraftImage[] {
   }));
 }
 
+const MAX_PRODUCT_IMAGES = 50;
+const PENDING_UPLOAD_ERROR = 'Còn ảnh chưa tải lên. Hãy bấm Tải ảnh lên hoặc bỏ ảnh đó.';
+
 function ImageEditor({ productId, variants, initial, hasDraft = false, onChange, onSaved }: {
   productId: number;
   variants: Variant[];
@@ -489,25 +494,60 @@ function ImageEditor({ productId, variants, initial, hasDraft = false, onChange,
   onChange?: (items: Image[]) => void;
   onSaved?: () => void;
 }) {
+  const { getToken } = useAuthContext();
   const [syncedInitial, setSyncedInitial] = useState(initial);
   const [items, setItems] = useState<DraftImage[]>(() => toDraftImages(initial));
+  const [uploading, setUploading] = useState(false);
+  const [pendingUploadError, setPendingUploadError] = useState<string | null>(null);
   if (!hasDraft && initial !== syncedInitial) {
     setSyncedInitial(initial);
     setItems(toDraftImages(initial));
   }
+  const itemsRef = useRef(items);
   const nextKeyRef = useRef(0);
+  const pendingUploadCountRef = useRef(0);
   const mutation = useCatalogMutation();
+
+  const handlePendingChange = (count: number) => {
+    pendingUploadCountRef.current = count;
+    if (count === 0) {
+      setPendingUploadError(null);
+    }
+  };
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const makeLocalKey = () => {
     nextKeyRef.current += 1;
     return `new-${nextKeyRef.current}`;
   };
   const applyItems = (next: DraftImage[]) => {
+    itemsRef.current = next;
     setItems(next);
     onChange?.(next.map(toImagePayload));
   };
   const updateUrl = (index: number, imageUrl: string) => {
-    applyItems(items.map((item, i) => (i === index ? { ...item, imageUrl } : item)));
+    applyItems(itemsRef.current.map((item, i) => (i === index ? { ...item, imageUrl } : item)));
+  };
+  const handleUploadImages = async (files: File[]) => {
+    const remaining = Math.max(0, MAX_PRODUCT_IMAGES - itemsRef.current.length);
+    if (files.length > remaining) {
+      throw new Error(
+        remaining === 0
+          ? `Đã đạt tối đa ${MAX_PRODUCT_IMAGES} ảnh, không còn thêm được ảnh nào.`
+          : `Tối đa ${MAX_PRODUCT_IMAGES} ảnh cho mỗi sản phẩm, chỉ còn thêm được ${remaining} ảnh.`,
+      );
+    }
+    return uploadCatalogImages(getToken, files);
+  };
+  const handleUploadedImages = (urls: string[]) => {
+    let next = itemsRef.current;
+    for (const imageUrl of urls) {
+      next = addImage(next, { imageUrl, _localKey: makeLocalKey() });
+    }
+    applyItems(next);
   };
 
   const distinctGroupCount = new Set(items.map(item => item.variantId ?? null)).size;
@@ -628,8 +668,14 @@ function ImageEditor({ productId, variants, initial, hasDraft = false, onChange,
 
   return <form className={panel} aria-label="Ảnh sản phẩm" onSubmit={event => {
     event.preventDefault();
+    if (mutation.isPending || uploading) return;
+    if (pendingUploadCountRef.current > 0) {
+      setPendingUploadError(PENDING_UPLOAD_ERROR);
+      return;
+    }
+    setPendingUploadError(null);
     mutation.mutate(
-      { method: 'PUT', path: `/products/${productId}/images`, data: { items: items.map(toImagePayload) } },
+      { method: 'PUT', path: `/products/${productId}/images`, data: { items: itemsRef.current.map(toImagePayload) } },
       { onSuccess: () => { showToast({ kind: 'success', text: 'Đã lưu ảnh.' }); onSaved?.(); } },
     );
   }}>
@@ -642,20 +688,32 @@ function ImageEditor({ productId, variants, initial, hasDraft = false, onChange,
     </div>
     <Notice error={mutation.error} />
     <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3">
-      <ImageUploadBox disabled={mutation.isPending} />
+      <ImageUploadBox
+        disabled={mutation.isPending}
+        onBusyChange={setUploading}
+        onPendingChange={handlePendingChange}
+        onUpload={handleUploadImages}
+        onUploaded={handleUploadedImages}
+      />
       {renderedItems}
+      {pendingUploadError && (
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          {pendingUploadError}
+        </p>
+      )}
       <div className="flex flex-wrap gap-3">
         <button
           className={action}
           type="button"
-          disabled={items.length >= 50}
+          disabled={items.length >= MAX_PRODUCT_IMAGES || uploading}
           onClick={() => {
-            applyItems(addImage(items, { _localKey: makeLocalKey() }));
+            if (uploading || itemsRef.current.length >= MAX_PRODUCT_IMAGES) return;
+            applyItems(addImage(itemsRef.current, { _localKey: makeLocalKey() }));
           }}
         >
           Thêm ảnh
         </button>
-        <button className={primaryAction} type="submit">Lưu ảnh</button>
+        <button className={primaryAction} type="submit" disabled={mutation.isPending || uploading}>Lưu ảnh</button>
       </div>
     </fieldset>
   </form>;

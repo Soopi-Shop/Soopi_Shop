@@ -12,6 +12,7 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -37,6 +38,8 @@ import vn.soopishop.inventory.InventoryController;
 import vn.soopishop.inventory.InventoryDtos.InventorySkuPage;
 import vn.soopishop.inventory.InventoryDtos.InventoryTransactionPage;
 import vn.soopishop.inventory.InventoryService;
+import vn.soopishop.media.AdminImageController;
+import vn.soopishop.media.ImageStorageService;
 import vn.soopishop.order.AdminOrderController;
 import vn.soopishop.order.OrderController;
 import vn.soopishop.order.OrderService;
@@ -67,7 +70,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -80,6 +85,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @WebMvcTest(controllers = {
         AdminCatalogController.class,
+        AdminImageController.class,
         AdminUserController.class,
         AdminVoucherController.class,
         AdminReviewController.class,
@@ -99,7 +105,11 @@ class AdminRbacPenetrationTest {
 
     enum AccessLevel { ADMIN_ONLY, STAFF_OR_ADMIN }
 
-    record EndpointSpec(HttpMethod method, String pattern, String samplePath, AccessLevel access, String body) {
+    record EndpointSpec(HttpMethod method, String pattern, String samplePath, AccessLevel access, String body, String multipartField) {
+        EndpointSpec(HttpMethod method, String pattern, String samplePath, AccessLevel access, String body) {
+            this(method, pattern, samplePath, access, body, null);
+        }
+
         String key() {
             return method.name() + " " + pattern;
         }
@@ -129,6 +139,8 @@ class AdminRbacPenetrationTest {
             new EndpointSpec(HttpMethod.DELETE, "/api/v1/admin/products/{productId}/variants/{id}", "/api/v1/admin/products/1/variants/2", AccessLevel.ADMIN_ONLY, null),
             new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/products/{productId}/images", "/api/v1/admin/products/1/images", AccessLevel.ADMIN_ONLY, "{}"),
             new EndpointSpec(HttpMethod.PUT, "/api/v1/admin/products/{productId}/specifications", "/api/v1/admin/products/1/specifications", AccessLevel.ADMIN_ONLY, "{}"),
+            // AdminImageController (1 endpoint — ADMIN only)
+            new EndpointSpec(HttpMethod.POST, "/api/v1/admin/images", "/api/v1/admin/images", AccessLevel.ADMIN_ONLY, null, "file"),
             // AdminUserController (3 endpoints — ADMIN only)
             new EndpointSpec(HttpMethod.GET, "/api/v1/admin/users", "/api/v1/admin/users", AccessLevel.ADMIN_ONLY, null),
             new EndpointSpec(HttpMethod.PATCH, "/api/v1/admin/users/{id}/role", "/api/v1/admin/users/1/role", AccessLevel.ADMIN_ONLY, "{}"),
@@ -162,6 +174,7 @@ class AdminRbacPenetrationTest {
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean UserAccountService accounts;
     @MockitoBean CatalogService catalogService;
+    @MockitoBean ImageStorageService imageStorageService;
     @MockitoBean AdminUserService adminUserService;
     @MockitoBean VoucherService voucherService;
     @MockitoBean ReviewService reviewService;
@@ -199,6 +212,8 @@ class AdminRbacPenetrationTest {
                         PageMeta.of(0, 20, 0, "outOfStock,desc;lowStock,desc;stockQuantity,asc")));
         when(inventoryService.listTransactions(any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new InventoryTransactionPage(List.of(), 0, 20, 0, 0));
+        when(imageStorageService.uploadImage(any()))
+                .thenReturn("https://res.cloudinary.com/demo/image/upload/v1/probe.png");
     }
 
     @Test
@@ -364,6 +379,7 @@ class AdminRbacPenetrationTest {
                     .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.error.code").value("AUTH_TOKEN_EXPIRED"));
         }
+        verifyNoInteractions(imageStorageService);
     }
 
     @Test
@@ -387,6 +403,7 @@ class AdminRbacPenetrationTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error.code").value("AUTH_ACCOUNT_LOCKED"));
         }
+        verifyNoInteractions(imageStorageService);
     }
 
     @Test
@@ -403,6 +420,7 @@ class AdminRbacPenetrationTest {
                 assertNotEquals(403, statusCode, "Staff must not get 403 on " + spec.key());
             }
         }
+        verifyNoInteractions(imageStorageService);
     }
 
     @Test
@@ -416,12 +434,19 @@ class AdminRbacPenetrationTest {
     }
 
     private static MockHttpServletRequestBuilder buildRequest(EndpointSpec spec, String bearerToken) {
-        MockHttpServletRequestBuilder req = request(spec.method(), spec.samplePath());
+        MockHttpServletRequestBuilder req;
+        if (spec.multipartField() != null) {
+            MockMultipartFile part = new MockMultipartFile(
+                    spec.multipartField(), "probe.png", MediaType.IMAGE_PNG_VALUE, new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47});
+            req = multipart(spec.method(), spec.samplePath()).file(part);
+        } else {
+            req = request(spec.method(), spec.samplePath());
+            if (spec.body() != null) {
+                req.contentType(MediaType.APPLICATION_JSON).content(spec.body());
+            }
+        }
         if (bearerToken != null) {
             req.header("Authorization", "Bearer " + bearerToken);
-        }
-        if (spec.body() != null) {
-            req.contentType(MediaType.APPLICATION_JSON).content(spec.body());
         }
         return req;
     }
